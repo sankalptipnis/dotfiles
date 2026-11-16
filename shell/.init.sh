@@ -7,8 +7,8 @@ else
 	HOMEBREW_PREFIX=/usr/local
 fi
 
-# Load exports, aliases, functions, and PATH
-for file in "$DOTFILES_DIR"/shell/.{colors,exports,aliases,functions,path}.sh; do
+# Load the terminal palette, exports, aliases, functions, and PATH
+for file in "$DOTFILES_DIR"/shell/.{palette,colors,exports,aliases,functions,path}.sh; do
 	[[ -r "$file" ]] && source "$file"
 done
 unset file
