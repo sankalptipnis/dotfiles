@@ -21,9 +21,9 @@ PALETTE=(
 	"#c7c7c7" # 7  white
 	"#686868" # 8  bright black
 	"#e8918d" # 9  bright red (lighter salmon)
-	"#8ee19d" # 10 bright green (pastel)
+	"#58e790" # 10 bright green
 	"#f7f297" # 11 bright yellow (pastel)
-	"#bfc2f7" # 12 bright blue (lighter)
+	"#a7abf2" # 12 bright blue
 	"#e591e5" # 13 bright magenta (pastel)
 	"#85f3f5" # 14 bright cyan (pastel)
 	"#ffffff" # 15 bright white
