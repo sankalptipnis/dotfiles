@@ -1,5 +1,3 @@
-#!/usr/bin/env bash
-
 COLOR tty
 
 TERM alacritty
@@ -204,7 +202,6 @@ STICKY 01;94					# st: dir with the sticky bit set (+t) and not other-writable
 .bak 2;97
 .BAK 2;97
 .log 2;97
-.log 2;97
 .old 2;97
 .OLD 2;97
 .orig 2;97
@@ -241,7 +238,6 @@ STICKY 01;94					# st: dir with the sticky bit set (+t) and not other-writable
 .xbm 0;34
 .xcf 0;34
 .xpm 0;34
-.xwd 0;34
 .xwd 0;34
 .yuv 0;34
 

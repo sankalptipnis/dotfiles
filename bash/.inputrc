@@ -1,9 +1,7 @@
-#!/usr/bin/env bash
-
 $include /etc/inputrc
 
-"\e[A": history-search-backward # down key
-"\e[B": history-search-forward  # up key
+"\e[A": history-search-backward # up key
+"\e[B": history-search-forward  # down key
 
 set colored-stats On
 set completion-ignore-case On
