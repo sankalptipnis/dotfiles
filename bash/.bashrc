@@ -16,19 +16,20 @@ export DOTFILES_DIR="${DOTFILES_DIR:-$HOME/dotfiles}"
 # Add tab completion for Bash commands
 [[ -r "$HOMEBREW_PREFIX/etc/profile.d/bash_completion.sh" ]] && source "$HOMEBREW_PREFIX/etc/profile.d/bash_completion.sh"
 
-# Add tab completion for SSH hostnames based on ~/.ssh/config, ignoring wildcards (pure Bash, no forks)
-if [[ -r "$HOME/.ssh/config" ]]; then
-	_ssh_hosts=""
+# Add tab completion for SSH hostnames based on ~/.ssh/config{,.local}, ignoring wildcards (pure Bash, no forks)
+_ssh_hosts=""
+for _ssh_cfg in "$HOME/.ssh/config" "$HOME/.ssh/config.local"; do
+	[[ -r "$_ssh_cfg" ]] || continue
 	while read -r _kw _rest; do
 		if [[ "$_kw" == "Host" ]]; then
 			for _h in $_rest; do
 				[[ "$_h" != *[\*\?]* ]] && _ssh_hosts+=" $_h"
 			done
 		fi
-	done < "$HOME/.ssh/config"
-	complete -o "default" -o "nospace" -W "$_ssh_hosts" scp sftp ssh
-	unset _ssh_hosts _kw _rest _h
-fi
+	done < "$_ssh_cfg"
+done
+[[ -n "$_ssh_hosts" ]] && complete -o "default" -o "nospace" -W "$_ssh_hosts" scp sftp ssh
+unset _ssh_hosts _ssh_cfg _kw _rest _h
 
 # Case-insensitive globbing (used in pathname expansion)
 shopt -s nocaseglob
