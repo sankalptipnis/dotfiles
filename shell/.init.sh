@@ -25,9 +25,9 @@ if [[ $- == *i* ]]; then
 	# Load LS_COLORS (cached; regenerated automatically when .dircolors.sh changes)
 	if command -v dircolors >/dev/null 2>&1 && [[ -r "$DOTFILES_DIR/shell/.dircolors.sh" ]]; then
 		_dc_cache="${XDG_CACHE_HOME:-$HOME/.cache}/dot/dircolors.sh"
-		if [[ ! -r "$_dc_cache" || "$DOTFILES_DIR/shell/.dircolors.sh" -nt "$_dc_cache" ]]; then
+		if [[ ! -s "$_dc_cache" || "$DOTFILES_DIR/shell/.dircolors.sh" -nt "$_dc_cache" || "$DOTFILES_DIR/shell/.init.sh" -nt "$_dc_cache" ]]; then
 			mkdir -p "${_dc_cache%/*}"
-			if dircolors "$DOTFILES_DIR/shell/.dircolors.sh" > "${_dc_cache}.tmp" 2>/dev/null; then
+			if TERM=xterm-256color dircolors -b "$DOTFILES_DIR/shell/.dircolors.sh" > "${_dc_cache}.tmp" 2>/dev/null; then
 				mv -f "${_dc_cache}.tmp" "$_dc_cache"
 			else
 				rm -f "${_dc_cache}.tmp"
