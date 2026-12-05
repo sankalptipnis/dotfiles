@@ -1,35 +1,39 @@
 #!/usr/bin/env bash
 
-# Get Homebrew prefix
-if [[ "$(uname -m)" == "arm64" ]]; then 
+# Detect Homebrew prefix without forking `uname`
+if [[ -d /opt/homebrew ]]; then
 	HOMEBREW_PREFIX=/opt/homebrew
+elif [[ -d /home/linuxbrew/.linuxbrew ]]; then
+	HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew
 else
 	HOMEBREW_PREFIX=/usr/local
 fi
 
-# Load the terminal palette, exports, aliases, functions, and PATH
-for file in "$DOTFILES_DIR"/shell/.{palette,colors,exports,aliases,functions,path}.sh; do
+# Always initialize PATH, colors (static, 0ms), and exports
+for file in "$DOTFILES_DIR"/shell/.{path,colors,exports}.sh; do
 	[[ -r "$file" ]] && source "$file"
 done
 unset file
 
-# Load LS_COLORS
-if is-executable -q dircolors; then
-	[[ -r "$DOTFILES_DIR/shell/.dircolors.sh" ]] && eval "$(dircolors "$DOTFILES_DIR/shell/.dircolors.sh")"
-fi
+# Interactive-only setup
+if [[ $- == *i* ]]; then
+	for file in "$DOTFILES_DIR"/shell/.{palette,functions,aliases}.sh; do
+		[[ -r "$file" ]] && source "$file"
+	done
+	unset file
 
-# Initialize conda
-# >>> conda initialize >>>
-# !! Contents within this block are managed by 'conda init' !!
-__conda_setup="$('/opt/homebrew/Caskroom/miniforge/base/bin/conda' 'shell.bash' 'hook' 2> /dev/null)"
-if [ $? -eq 0 ]; then
-    eval "$__conda_setup"
-else
-    if [ -f "/opt/homebrew/Caskroom/miniforge/base/etc/profile.d/conda.sh" ]; then
-        . "/opt/homebrew/Caskroom/miniforge/base/etc/profile.d/conda.sh"
-    else
-        export PATH="/opt/homebrew/Caskroom/miniforge/base/bin:$PATH"
-    fi
+	# Load LS_COLORS (cached; regenerated automatically when .dircolors.sh changes)
+	if command -v dircolors >/dev/null 2>&1 && [[ -r "$DOTFILES_DIR/shell/.dircolors.sh" ]]; then
+		_dc_cache="${XDG_CACHE_HOME:-$HOME/.cache}/dot/dircolors.sh"
+		if [[ ! -r "$_dc_cache" || "$DOTFILES_DIR/shell/.dircolors.sh" -nt "$_dc_cache" ]]; then
+			mkdir -p "${_dc_cache%/*}"
+			if dircolors "$DOTFILES_DIR/shell/.dircolors.sh" > "${_dc_cache}.tmp" 2>/dev/null; then
+				mv -f "${_dc_cache}.tmp" "$_dc_cache"
+			else
+				rm -f "${_dc_cache}.tmp"
+			fi
+		fi
+		[[ -r "$_dc_cache" ]] && source "$_dc_cache"
+		unset _dc_cache
+	fi
 fi
-unset __conda_setup
-# <<< conda initialize <<<

@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 
+# Static ANSI escape codes (avoids 18 `tput` subprocess forks on every shell start)
+export BOLD=$'\033[1m'
+export RESET=$'\033[0m'
 
-export BOLD=$(tput bold)
-export RESET=$(tput sgr0)
+export BLACK=$'\033[30m'
+export RED=$'\033[31m'
+export GREEN=$'\033[32m'
+export YELLOW=$'\033[33m'
+export BLUE=$'\033[34m'
+export MAGENTA=$'\033[35m'
+export CYAN=$'\033[36m'
+export WHITE=$'\033[37m'
 
-export BLACK=$(tput setaf 0)
-export RED=$(tput setaf 1)
-export GREEN=$(tput setaf 2)
-export YELLOW=$(tput setaf 3)
-export BLUE=$(tput setaf 4)
-export MAGENTA=$(tput setaf 5)
-export CYAN=$(tput setaf 6)
-export WHITE=$(tput setaf 7)
-
-export BRIGHTBLACK=$(tput setaf 8)
-export BRIGHTRED=$(tput setaf 9)
-export BRIGHTGREEN=$(tput setaf 10)
-export BRIGHTYELLOW=$(tput setaf 11)
-export BRIGHTBLUE=$(tput setaf 12)
-export BRIGHTMAGENTA=$(tput setaf 13)
-export BRIGHTCYAN=$(tput setaf 14)
-export BRIGHTWHITE=$(tput setaf 15)
+export BRIGHTBLACK=$'\033[90m'
+export BRIGHTRED=$'\033[91m'
+export BRIGHTGREEN=$'\033[92m'
+export BRIGHTYELLOW=$'\033[93m'
+export BRIGHTBLUE=$'\033[94m'
+export BRIGHTMAGENTA=$'\033[95m'
+export BRIGHTCYAN=$'\033[96m'
+export BRIGHTWHITE=$'\033[97m'
