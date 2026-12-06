@@ -75,6 +75,30 @@ unset _zoxide_bin
 # Initialize fzf (native `fzf --bash`, cached — replaces slow fzf/.fzf.bash + fzf-obc)
 if _fzf_bin="$(command -v fzf)"; then
 	_source_cached_init fzf "$_fzf_bin" --bash
+
+	# Register fzf **<Tab> completion for custom file/dir helper functions
+	_fzf_setup_completion path s v o subl
+	_fzf_setup_completion dir cdls
+
+	# Context-aware previews for **<Tab> completion (FZF_CTRL_T_OPTS only applies to Ctrl-T)
+	_fzf_comprun() {
+		local command="$1"
+		shift
+		local _bat="bat"
+		command -v bat >/dev/null 2>&1 || _bat="batcat"
+		case "$command" in
+			cd|cdls|rmdir)
+				fzf --preview 'if command -v tree >/dev/null 2>&1; then tree -C -L 2 {} | head -200; else ls -la --color=always {}; fi' --preview-window=right:50% "$@" ;;
+			export|unset)
+				fzf --preview "eval 'echo \$'{}" "$@" ;;
+			ssh)
+				fzf --preview "ssh -G {} 2>/dev/null | grep -E '^(hostname|user|port|proxyjump|identityfile) '" --preview-window=right:50% "$@" ;;
+			kill)
+				fzf "$@" ;;
+			*)
+				fzf --preview "if [ -d {} ]; then ls -la --color=always {}; elif command -v $_bat >/dev/null 2>&1; then $_bat --color=always --style=numbers --line-range :200 {}; else head -n 200 {}; fi" --preview-window=right:50% "$@" ;;
+		esac
+	}
 fi
 unset _fzf_bin _dot_cache_dir
 unset -f _source_cached_init
