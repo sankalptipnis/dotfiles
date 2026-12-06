@@ -76,9 +76,30 @@ unset _zoxide_bin
 if _fzf_bin="$(command -v fzf)"; then
 	_source_cached_init fzf "$_fzf_bin" --bash
 
-	# Register fzf **<Tab> completion for custom file/dir helper functions
+	# Register fzf completion for custom file/dir helper functions
 	_fzf_setup_completion path s v o subl
 	_fzf_setup_completion dir cdls
+
+	# Depth-ordered completion (top-level files & dirs first, then depth 2, then 3+)
+	if command -v fd >/dev/null 2>&1 || command -v fdfind >/dev/null 2>&1; then
+		_fzf_fd_depth() {
+			local dir="$1"; shift
+			local fd_cmd="fd"
+			command -v fd >/dev/null 2>&1 || fd_cmd="fdfind"
+			local common=(--hidden --follow --exclude .git "$@")
+			if [[ "$dir" == "." ]]; then
+				"$fd_cmd" --exact-depth 1 "${common[@]}" --strip-cwd-prefix
+				"$fd_cmd" --exact-depth 2 "${common[@]}" --strip-cwd-prefix
+				"$fd_cmd" --min-depth 3   "${common[@]}" --strip-cwd-prefix
+			else
+				"$fd_cmd" --exact-depth 1 "${common[@]}" . "$dir"
+				"$fd_cmd" --exact-depth 2 "${common[@]}" . "$dir"
+				"$fd_cmd" --min-depth 3   "${common[@]}" . "$dir"
+			fi
+		}
+		_fzf_compgen_path() { _fzf_fd_depth "$1"; }
+		_fzf_compgen_dir()  { _fzf_fd_depth "$1" --type d; }
+	fi
 
 	# Context-aware previews for **<Tab> completion (FZF_CTRL_T_OPTS only applies to Ctrl-T)
 	_fzf_comprun() {

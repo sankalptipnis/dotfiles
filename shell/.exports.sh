@@ -18,17 +18,20 @@ export BASH_SILENCE_DEPRECATION_WARNING=1
 # Highlight Grep matches in bold bright red
 export GREP_COLORS='ms=01;91'
 
-# fzf: inline drawer + fast `fd` search + side-by-side `bat`/directory previews
+# fzf: inline drawer + depth-ordered `fd` search (top-level first) + side-by-side previews
 export FZF_COMPLETION_TRIGGER=','
 export FZF_DEFAULT_OPTS='--height 40% --layout=reverse --border'
 if command -v fd >/dev/null 2>&1; then
-	export FZF_DEFAULT_COMMAND='fd --type f --hidden --follow --exclude .git'
-	export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
-	export FZF_ALT_C_COMMAND='fd --type d --hidden --follow --exclude .git'
+	_fzf_fd='fd'
 elif command -v fdfind >/dev/null 2>&1; then
-	export FZF_DEFAULT_COMMAND='fdfind --type f --hidden --follow --exclude .git'
+	_fzf_fd='fdfind'
+fi
+if [[ -n "${_fzf_fd:-}" ]]; then
+	_fzf_fd_opts='--hidden --follow --exclude .git --strip-cwd-prefix'
+	export FZF_DEFAULT_COMMAND="$_fzf_fd --exact-depth 1 $_fzf_fd_opts; $_fzf_fd --exact-depth 2 $_fzf_fd_opts; $_fzf_fd --min-depth 3 $_fzf_fd_opts"
 	export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
-	export FZF_ALT_C_COMMAND='fdfind --type d --hidden --follow --exclude .git'
+	export FZF_ALT_C_COMMAND="$_fzf_fd --type d --exact-depth 1 $_fzf_fd_opts; $_fzf_fd --type d --exact-depth 2 $_fzf_fd_opts; $_fzf_fd --type d --min-depth 3 $_fzf_fd_opts"
+	unset _fzf_fd _fzf_fd_opts
 fi
 if command -v bat >/dev/null 2>&1; then
 	export FZF_CTRL_T_OPTS="--preview 'if [ -d {} ]; then ls -la --color=always {}; else bat --color=always --style=numbers --line-range :200 {}; fi' --preview-window=right:50%"
