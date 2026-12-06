@@ -32,8 +32,8 @@ alias grep="grep --color=auto"
 alias fgrep="grep -F --color=auto"
 alias egrep="grep -E --color=auto"
 
-# Detect which `ls` flavor is in use
-if ls --color >/dev/null 2>&1; then # GNU `ls`
+# Detect which `ls` flavor is in use without forking `ls`
+if [[ "$OSTYPE" != darwin* || ":$PATH:" == *"/coreutils/libexec/gnubin:"* ]]; then # GNU `ls`
 	_ls_color_flag="--color=auto"
 	_ls_group_flag="--group-directories-first"
 else # BSD `ls`
