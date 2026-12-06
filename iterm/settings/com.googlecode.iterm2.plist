@@ -36,7 +36,7 @@
 	MzM0QiJ9XQ==
 	</data>
 	<key>Command</key>
-	<string>/opt/homebrew/bin/zsh</string>
+	<string>/opt/homebrew/bin/bash -l</string>
 	<key>Custom Color Presets</key>
 	<dict>
 		<key>3024 Day</key>
@@ -71331,7 +71331,7 @@
 			<key>Columns</key>
 			<integer>140</integer>
 			<key>Command</key>
-			<string></string>
+			<string>/opt/homebrew/bin/bash -l</string>
 			<key>Cursor Color</key>
 			<dict>
 				<key>Alpha Component</key>
@@ -71374,7 +71374,7 @@
 			<key>Cursor Type</key>
 			<integer>1</integer>
 			<key>Custom Command</key>
-			<string>No</string>
+			<string>Yes</string>
 			<key>Custom Directory</key>
 			<string>No</string>
 			<key>Default Bookmark</key>
@@ -72082,7 +72082,7 @@
 			<key>Columns</key>
 			<integer>140</integer>
 			<key>Command</key>
-			<string>/opt/homebrew/bin/bash</string>
+			<string>/opt/homebrew/bin/bash -l</string>
 			<key>Cursor Color</key>
 			<dict>
 				<key>Alpha Component</key>
@@ -72125,7 +72125,7 @@
 			<key>Cursor Type</key>
 			<integer>1</integer>
 			<key>Custom Command</key>
-			<string>Custom Shell</string>
+			<string>Yes</string>
 			<key>Custom Directory</key>
 			<string>No</string>
 			<key>Default Bookmark</key>
@@ -73586,34 +73586,35 @@
 	<false/>
 	<key>Workgroups</key>
 	<data>
-	W3sidW5pcXVlSWRlbnRpZmllciI6ImJ1aWx0aW4uY2xhdWRlQ29kZSIsIm5hbWUiOiJD
-	bGF1ZGUgQ29kZSIsInNlc3Npb25zIjpbeyJjb21tYW5kIjoiIiwidG9vbGJhckl0ZW1z
-	IjpbeyJraW5kIjoibW9kZVN3aXRjaGVyIn0seyJraW5kIjoiZ2l0U3RhdHVzIn0seyJr
-	aW5kIjoiYXV0b1JlcXVlc3RSZXZpZXdXaGVuSWRsZSJ9XSwibW9kZSI6InJlZ3VsYXIi
-	LCJwZXJGaWxlQ29tbWFuZCI6IiIsImtpbmQiOnsia2luZCI6InJvb3QifSwidW5pcXVl
-	SWRlbnRpZmllciI6ImJ1aWx0aW4uY2xhdWRlQ29kZS5tYWluIiwidXJsU3RyaW5nIjoi
-	IiwiZGlzcGxheU5hbWUiOiJDaGF0In0seyJwZXJGaWxlQ29tbWFuZCI6ImdpdCBkaWZm
-	dG9vbCAteSAteCB2aW1kaWZmIFxcKGdpdEJhc2UpIC0tIFxcKGZpbGUpIiwidXJsU3Ry
-	aW5nIjoiIiwidW5pcXVlSWRlbnRpZmllciI6ImJ1aWx0aW4uY2xhdWRlQ29kZS5kaWZm
-	IiwiZGlzcGxheU5hbWUiOiJEaWZmIiwibW9kZSI6ImRpZmYiLCJwYXJlbnRJRCI6ImJ1
-	aWx0aW4uY2xhdWRlQ29kZS5tYWluIiwidG9vbGJhckl0ZW1zIjpbeyJraW5kIjoibW9k
-	ZVN3aXRjaGVyIn0seyJraW5kIjoiY2hhbmdlZEZpbGVTZWxlY3RvciJ9LHsia2luZCI6
-	ImdpdEJhc2VTZWxlY3RvciJ9LHsiZm9yd2FyZFNob3J0Y3V0Ijp7InNlcmlhbGl6ZWQi
-	OiIweGY3MDMtMHgzNDAwMDAtMHg3YyJ9LCJyZWxvYWRTaG9ydGN1dCI6eyJzZXJpYWxp
-	emVkIjoiMHg3Mi0weDEwMDAwMC0weGYifSwiYmFja1Nob3J0Y3V0Ijp7InNlcmlhbGl6
-	ZWQiOiIweGY3MDItMHgzNDAwMDAtMHg3YiJ9LCJraW5kIjoibmF2aWdhdGlvbiJ9XSwi
+	W3sibmFtZSI6IkNsYXVkZSBDb2RlIiwidW5pcXVlSWRlbnRpZmllciI6ImJ1aWx0aW4u
+	Y2xhdWRlQ29kZSIsInNlc3Npb25zIjpbeyJ1bmlxdWVJZGVudGlmaWVyIjoiYnVpbHRp
+	bi5jbGF1ZGVDb2RlLm1haW4iLCJkaXNwbGF5TmFtZSI6IkNoYXQiLCJwZXJGaWxlQ29t
+	bWFuZCI6IiIsInRvb2xiYXJJdGVtcyI6W3sia2luZCI6Im1vZGVTd2l0Y2hlciJ9LHsi
+	a2luZCI6ImdpdFN0YXR1cyJ9LHsia2luZCI6ImF1dG9SZXF1ZXN0UmV2aWV3V2hlbklk
+	bGUifV0sIm1vZGUiOiJyZWd1bGFyIiwiY29tbWFuZCI6IiIsImtpbmQiOnsia2luZCI6
+	InJvb3QifSwidXJsU3RyaW5nIjoiIn0seyJ1bmlxdWVJZGVudGlmaWVyIjoiYnVpbHRp
+	bi5jbGF1ZGVDb2RlLmRpZmYiLCJkaXNwbGF5TmFtZSI6IkRpZmYiLCJ1cmxTdHJpbmci
+	OiIiLCJwZXJGaWxlQ29tbWFuZCI6ImdpdCBkaWZmdG9vbCAteSAteCB2aW1kaWZmIFxc
+	KGdpdEJhc2UpIC0tIFxcKGZpbGUpIiwicGFyZW50SUQiOiJidWlsdGluLmNsYXVkZUNv
+	ZGUubWFpbiIsInRvb2xiYXJJdGVtcyI6W3sia2luZCI6Im1vZGVTd2l0Y2hlciJ9LHsi
+	a2luZCI6ImNoYW5nZWRGaWxlU2VsZWN0b3IifSx7ImtpbmQiOiJnaXRCYXNlU2VsZWN0
+	b3IifSx7InJlbG9hZFNob3J0Y3V0Ijp7InNlcmlhbGl6ZWQiOiIweDcyLTB4MTAwMDAw
+	LTB4ZiJ9LCJraW5kIjoibmF2aWdhdGlvbiIsImJhY2tTaG9ydGN1dCI6eyJzZXJpYWxp
+	emVkIjoiMHhmNzAyLTB4MzQwMDAwLTB4N2IifSwiZm9yd2FyZFNob3J0Y3V0Ijp7InNl
+	cmlhbGl6ZWQiOiIweGY3MDMtMHgzNDAwMDAtMHg3YyJ9fV0sIm1vZGUiOiJkaWZmIiwi
 	a2luZCI6eyJraW5kIjoicGVlciJ9LCJjb21tYW5kIjoiZ2l0IGRpZmZ0b29sIC15IC14
-	IHZpbWRpZmYgXFwoZ2l0QmFzZSkifSx7InBhcmVudElEIjoiYnVpbHRpbi5jbGF1ZGVD
-	b2RlLm1haW4iLCJtb2RlIjoiY29kZVJldmlldyIsImRpc3BsYXlOYW1lIjoiQ29kZSBS
-	ZXZpZXciLCJraW5kIjp7ImtpbmQiOiJwZWVyIn0sInVuaXF1ZUlkZW50aWZpZXIiOiJi
-	dWlsdGluLmNsYXVkZUNvZGUucmV2aWV3IiwiY29tbWFuZCI6ImNsYXVkZSBcXChjb2Rl
-	UmV2aWV3UHJvbXB0KSAtLWFwcGVuZC1zeXN0ZW0tcHJvbXB0LWZpbGUgJ1xcKGNvZGVS
-	ZXZpZXdTeXN0ZW1Qcm9tcHRGaWxlKScgLS1zZXR0aW5ncyAnXFwoaXRlcm0yLmFwcEJ1
-	bmRsZVBhdGgpXC9Db250ZW50c1wvUmVzb3VyY2VzXC9jb2RlLXJldmlldy1zZXR0aW5n
-	cy50eHQnIiwidXJsU3RyaW5nIjoiIiwicGVyRmlsZUNvbW1hbmQiOiIiLCJ0b29sYmFy
-	SXRlbXMiOlt7ImtpbmQiOiJtb2RlU3dpdGNoZXIifSx7ImtpbmQiOiJyZWxvYWQiLCJz
-	aG9ydGN1dCI6eyJzZXJpYWxpemVkIjoiMHg3Mi0weDEwMDAwMC0weGYifX0seyJraW5k
-	IjoiYXV0b1NlbmRDbGlwcGluZ3NXaGVuSWRsZSJ9XX1dfV0=
+	IHZpbWRpZmYgXFwoZ2l0QmFzZSkifSx7InVuaXF1ZUlkZW50aWZpZXIiOiJidWlsdGlu
+	LmNsYXVkZUNvZGUucmV2aWV3IiwiZGlzcGxheU5hbWUiOiJDb2RlIFJldmlldyIsInVy
+	bFN0cmluZyI6IiIsInBlckZpbGVDb21tYW5kIjoiIiwicGFyZW50SUQiOiJidWlsdGlu
+	LmNsYXVkZUNvZGUubWFpbiIsInRvb2xiYXJJdGVtcyI6W3sia2luZCI6Im1vZGVTd2l0
+	Y2hlciJ9LHsia2luZCI6InJlbG9hZCIsInNob3J0Y3V0Ijp7InNlcmlhbGl6ZWQiOiIw
+	eDcyLTB4MTAwMDAwLTB4ZiJ9fSx7ImtpbmQiOiJjb2RlUmV2aWV3TW9kZWxTZWxlY3Rv
+	ciJ9LHsia2luZCI6ImF1dG9TZW5kQ2xpcHBpbmdzV2hlbklkbGUifV0sIm1vZGUiOiJj
+	b2RlUmV2aWV3Iiwia2luZCI6eyJraW5kIjoicGVlciJ9LCJjb21tYW5kIjoiY2xhdWRl
+	IFxcKGNvZGVSZXZpZXdNb2RlbEZsYWcpIFxcKGNvZGVSZXZpZXdQcm9tcHQpIC0tYXBw
+	ZW5kLXN5c3RlbS1wcm9tcHQtZmlsZSAnXFwoY29kZVJldmlld1N5c3RlbVByb21wdEZp
+	bGUpJyAtLXNldHRpbmdzICdcXChpdGVybTIuYXBwQnVuZGxlUGF0aClcL0NvbnRlbnRz
+	XC9SZXNvdXJjZXNcL2NvZGUtcmV2aWV3LXNldHRpbmdzLnR4dCcifV19XQ==
 	</data>
 	<key>findMode_iTerm</key>
 	<integer>0</integer>
