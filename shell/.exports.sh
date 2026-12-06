@@ -19,6 +19,7 @@ export BASH_SILENCE_DEPRECATION_WARNING=1
 export GREP_COLORS='ms=01;91'
 
 # fzf: inline drawer + fast `fd` search + side-by-side `bat`/directory previews
+export FZF_COMPLETION_TRIGGER=','
 export FZF_DEFAULT_OPTS='--height 40% --layout=reverse --border'
 if command -v fd >/dev/null 2>&1; then
 	export FZF_DEFAULT_COMMAND='fd --type f --hidden --follow --exclude .git'
