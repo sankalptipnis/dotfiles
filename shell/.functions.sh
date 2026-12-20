@@ -134,9 +134,9 @@ renametab() {
 	printf '\033]0;%s\007' "$1"
 }
 
-# Use Git's colored diff (with delta) outside a repo without shadowing `diff`
+# Use Git's colored diff (with delta) outside a repo without shadowing `diff` or `gdiff`
 if command -v git >/dev/null 2>&1; then
-	gdiff() {
+	gdiffni() {
 		git diff --no-index "$@"
 	}
 fi
