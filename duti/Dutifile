@@ -1,113 +1,99 @@
-# `duti` is a command-line utility capable of setting default applications for
-# various document types on macOS, using Apple's Uniform Type Identifiers (UTI).
-#
-# Documentation at `man duti` or http://duti.org/documentation.html
-#
-# List of Uniform Type Identifiers in macOS:
-# https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/UTIRef/Articles/System-DeclaredUniformTypeIdentifiers.html
-#
-# Bundle ID      UTI/ext/MIME Type      Role
-#
-# Remember to include a carriage return at the end of the last line of the file; 
-# otherwise, duti will complain that the last line is too long.
+# `duti` default application bindings for macOS (UTI / extension -> Bundle ID)
+# Bundle ID                       Extension     Role
 
 # Shell
-com.sublimetext.4           sh            editor
-com.sublimetext.4           bash          editor
-com.sublimetext.4           bashrc        editor
-com.sublimetext.4           zsh           editor
-com.sublimetext.4           zshrc         editor
-com.sublimetext.4           env           editor
+dev.zed.Zed                       sh            editor
+dev.zed.Zed                       bash          editor
+dev.zed.Zed                       zsh           editor
+dev.zed.Zed                       env           editor
 
-# Makefile
-com.sublimetext.4           make          editor
+# Build & Text
+dev.zed.Zed                       make          editor
+dev.zed.Zed                       md            editor
+dev.zed.Zed                       txt           editor
+dev.zed.Zed                       rst           editor
 
-# Text
-com.sublimetext.4           md            editor
-com.sublimetext.4           txt           editor
-com.sublimetext.4           rst           editor
+# Data & Config
+dev.zed.Zed                       xml           editor
+dev.zed.Zed                       json          editor
+dev.zed.Zed                       jsonl         editor
+dev.zed.Zed                       csv           editor
+dev.zed.Zed                       yml           editor
+dev.zed.Zed                       yaml          editor
+dev.zed.Zed                       toml          editor
+dev.zed.Zed                       ini           editor
+dev.zed.Zed                       hjson         editor
+dev.zed.Zed                       sql           editor
 
-# Data
-com.sublimetext.4           xml           editor
-com.sublimetext.4           json          editor
-com.sublimetext.4           csv           editor
-com.sublimetext.4           yml           editor
-com.sublimetext.4           hjson         editor
+# Code
+dev.zed.Zed                       py            editor
+dev.zed.Zed                       lua           editor
+dev.zed.Zed                       js            editor
+dev.zed.Zed                       ts            editor
+dev.zed.Zed                       c             editor
+dev.zed.Zed                       h             editor
+dev.zed.Zed                       cpp           editor
+dev.zed.Zed                       hpp           editor
+dev.zed.Zed                       cs            editor
+dev.zed.Zed                       java          editor
+dev.zed.Zed                       php           editor
+dev.zed.Zed                       rb            editor
 
-# Python
-com.sublimetext.4           py            editor
+# TeX / LaTeX
+dev.zed.Zed                       tex           editor
+dev.zed.Zed                       bib           editor
+dev.zed.Zed                       cls           editor
+dev.zed.Zed                       sty           editor
+dev.zed.Zed                       toc           editor
 
-# C++
-com.sublimetext.4           cpp           editor
-com.sublimetext.4           cxx           editor
-com.sublimetext.4           c++           editor
-com.sublimetext.4           hpp           editor
-com.sublimetext.4           hxx           editor
-com.sublimetext.4           h++           editor
+# Logs & Configuration
+dev.zed.Zed                       log           editor
+dev.zed.Zed                       conf          editor
+dev.zed.Zed                       bak           editor
+dev.zed.Zed                       cfg           editor
+dev.zed.Zed                       list          editor
+dev.zed.Zed                       plist         editor
 
-# C
-com.sublimetext.4           c             editor
-com.sublimetext.4           h             editor
+# Images & Documents
+com.apple.Preview                 jpeg          editor
+com.apple.Preview                 jpg           editor
+com.apple.Preview                 png           editor
+com.apple.Preview                 gif           editor
+com.apple.Preview                 ico           editor
+com.apple.Preview                 tif           editor
+com.apple.Preview                 webp          editor
+com.apple.Preview                 heic          editor
+com.apple.Preview                 pdf           editor
+com.firmshell.djvureaderfs        djvu          all
 
-# TeX
-com.sublimetext.4           tex           editor
-com.sublimetext.4           bib           editor
-com.sublimetext.4           cls           editor
-com.sublimetext.4           sty           editor
-com.sublimetext.4           toc           editor
+# Videos (IINA)
+com.colliderli.iina               avi           all
+com.colliderli.iina               m4v           all
+com.colliderli.iina               mkv           all
+com.colliderli.iina               mov           all
+com.colliderli.iina               mp4           all
+com.colliderli.iina               mpg           all
+com.colliderli.iina               mpeg          all
+com.colliderli.iina               webm          all
+com.colliderli.iina               wmv           all
 
-# Lua
-com.sublimetext.4           lua           editor
+# Audio (IINA)
+com.colliderli.iina               mp3           all
+com.colliderli.iina               m4a           all
+com.colliderli.iina               mpa           all
+com.colliderli.iina               ogg           all
+com.colliderli.iina               opus          all
+com.colliderli.iina               flac          all
+com.colliderli.iina               wav           all
+com.colliderli.iina               wma           all
 
-# Javascript + Typescript
-com.sublimetext.4           js            editor
-com.sublimetext.4           ts            editor
-
-# C#
-com.sublimetext.4           cs            editor
-
-# Java
-com.sublimetext.4           java          editor
-
-# PHP
-com.sublimetext.4           php           editor
-
-# Ruby
-com.sublimetext.4           rb            editor
-
-# Log / Configuration / Backup
-com.sublimetext.4           log           editor
-com.sublimetext.4           conf          editor
-com.sublimetext.4           bak           editor
-com.sublimetext.4           cfg           editor
-com.sublimetext.4           list          editor
-com.sublimetext.4           plist         editor
-
-# Images & PDFs
-com.apple.Preview           jpeg          editor
-com.apple.Preview           jpg           editor
-com.apple.Preview           png           editor
-com.apple.Preview           gif           editor
-com.apple.Preview           ico           editor
-com.apple.Preview           tif           editor
-com.apple.Preview           svg           editor
-com.apple.Preview           pdf           editor
-
-# Videos
-com.movist.MovistPro        avi           all
-com.movist.MovistPro        m4v           all
-com.movist.MovistPro        mkv           all
-com.movist.MovistPro        mov           all
-com.movist.MovistPro        mp4           all
-com.movist.MovistPro        mpg           all
-com.movist.MovistPro        mpeg          all
-com.movist.MovistPro        wmv           all
-
-# Audio
-com.movist.MovistPro        mp3           all
-com.movist.MovistPro        m4a           all
-com.movist.MovistPro        mpa           all
-com.movist.MovistPro        ogg           all
-com.movist.MovistPro        wav           all
-com.movist.MovistPro        wma           all
-
+# Archives (MacPacker — verify exact bundle ID once installed)
+com.sarens.MacPacker              zip           all
+com.sarens.MacPacker              7z            all
+com.sarens.MacPacker              rar           all
+com.sarens.MacPacker              tar           all
+com.sarens.MacPacker              gz            all
+com.sarens.MacPacker              tgz           all
+com.sarens.MacPacker              xz            all
+com.sarens.MacPacker              zst           all
+com.sarens.MacPacker              bz2           all

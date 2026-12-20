@@ -1,0 +1,52 @@
+# Ghostty terminal configuration (~/.config/ghostty/config)
+# Migrated from iTerm2 "Default Login Shell" profile + shell/.palette.sh.
+
+# ─── Typography ──────────────────────────────────────────────────────────────
+font-family = FiraCode Nerd Font
+font-size = 14
+font-thicken = true
+
+# ─── Colors (iTerm2 background/cursor + softened ANSI palette) ───────────────
+background = #020202
+foreground = #dbdbdb
+cursor-color = #ff9200
+cursor-text = #020202
+cursor-style = bar
+cursor-style-blink = true
+
+palette = 0=#14191e
+palette = 1=#cc6b64
+palette = 2=#5cc97a
+palette = 3=#e0d88a
+palette = 4=#9f9de7
+palette = 5=#c96fbd
+palette = 6=#5ccfd2
+palette = 7=#c7c7c7
+palette = 8=#686868
+palette = 9=#e8918d
+palette = 10=#58e790
+palette = 11=#f7f297
+palette = 12=#a7abf2
+palette = 13=#e591e5
+palette = 14=#85f3f5
+palette = 15=#ffffff
+
+# ─── Window & Behavior ───────────────────────────────────────────────────────
+window-width = 140
+window-height = 40
+window-padding-x = 8
+window-padding-y = 6
+window-save-state = always
+focus-follows-mouse = true
+scrollback-limit = 100000000
+copy-on-select = clipboard
+macos-option-as-alt = left
+shell-integration = bash
+
+# ─── Keybindings (macOS Natural Text Editing + Shift+Enter newline) ──────────
+keybind = shift+enter=text:\n
+keybind = alt+left=esc:b
+keybind = alt+right=esc:f
+keybind = super+left=text:\x01
+keybind = super+right=text:\x05
+keybind = super+backspace=text:\x15

@@ -1,0 +1,31 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Google Drive artifacts
+.tmp.driveupload
+.tmp.drivedownload
+
+# Secrets & local env files (global safety net; .env.example stays tracked)
+.env
+.env.local
+
+# Editor & backup scratch files
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+*.tmp
+.history/
+
+# Python / Jupyter machine caches & local virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

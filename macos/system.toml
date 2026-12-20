@@ -1,0 +1,21 @@
+# Declarative privileged macOS system settings (applied by `./dot apply` with sudo)
+# Note: Intentionally omits 2 AM `pmset` wake and AC `sleep 0` (backups use Restic + Backrest).
+
+[firewall]
+enabled = true
+stealth_mode = true
+
+[sudo]
+# Writes /etc/pam.d/sudo_local (survives macOS upgrades since Sonoma)
+touch_id = true
+
+[visibility]
+# Unhide ~/Library and /Volumes in Finder
+unhide_paths = [
+  "~/Library",
+  "/Volumes",
+]
+
+[hostname]
+# Optional: set per-machine via `./dot apply --hostname <name>` rather than hardcoding here.
+# default = "athena"

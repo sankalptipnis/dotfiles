@@ -17,13 +17,13 @@ forcekillchrome() {
 	fi
 }
 
-# Merge PDFs via Ghostscript: mergepdf output.pdf input1.pdf [input2.pdf ...]
+# Merge PDFs via poppler `pdfunite`: mergepdf output.pdf input1.pdf [input2.pdf ...]
 mergepdf() {
 	if [[ $# -lt 2 ]]; then
 		echo "Usage: mergepdf <output.pdf> <input1.pdf> [input2.pdf ...]" >&2
 		return 1
 	fi
-	gs -dBATCH -dNOPAUSE -q -sDEVICE=pdfwrite -dPDFSETTINGS=/prepress -sOutputFile="$1" "${@:2}"
+	pdfunite "${@:2}" "$1"
 }
 
 # Create a new directory and enter it
@@ -33,7 +33,8 @@ mkd() {
 
 # Show directory contents when moving into it
 cdls() {
-	cd "$1" && la
+	cd "$1" || return
+	la
 }
 
 # Open current directory (or given paths) in Sublime Text
@@ -54,6 +55,15 @@ v() {
 	fi
 }
 
+# Open current directory (or given paths) in Zed (named `ze` to avoid colliding with zoxide `z`)
+ze() {
+	if [[ $# -eq 0 ]]; then
+		zed .
+	else
+		zed "$@"
+	fi
+}
+
 # Open current directory (or given paths) in Finder / default file manager (cross-OS)
 o() {
 	local opener="open"
@@ -62,6 +72,41 @@ o() {
 		"$opener" .
 	else
 		"$opener" "$@"
+	fi
+}
+
+# Official Yazi shell wrapper: `q` exits and cd's into last visited dir (`Q` keeps old dir)
+y() {
+	local tmp cwd
+	tmp="$(mktemp -t "yazi-cwd.XXXXXX")"
+	yazi "$@" --cwd-file="$tmp"
+	if cwd="$(command cat -- "$tmp")" && [[ -n "$cwd" && "$cwd" != "$PWD" ]]; then
+		builtin cd -- "$cwd" || true
+	fi
+	rm -f -- "$tmp"
+}
+
+# Fetch a per-project .gitignore template from gitignore.io (e.g. `gi tex > .gitignore`)
+gi() {
+	if [[ $# -eq 0 ]]; then
+		echo "Usage: gi <template[,template...]>  (e.g. gi tex,python > .gitignore)" >&2
+		return 1
+	fi
+	local joined
+	joined="$(IFS=,; echo "$*")"
+	curl -fsSL "https://www.toptal.com/developers/gitignore/api/${joined}"
+}
+
+# Cross-OS desktop notification (e.g. `./build.sh; notify "Build done"`)
+notify() {
+	local msg="${1:-Done}"
+	local title="${2:-Terminal}"
+	if [[ "$OSTYPE" == darwin* ]] && command -v terminal-notifier >/dev/null 2>&1; then
+		terminal-notifier -title "$title" -message "$msg"
+	elif command -v notify-send >/dev/null 2>&1; then
+		notify-send "$title" "$msg"
+	else
+		printf '\a'
 	fi
 }
 

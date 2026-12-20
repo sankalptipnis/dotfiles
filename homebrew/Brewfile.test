@@ -1,0 +1,21 @@
+# Fast subset of Brewfile for Tart VM / CI smoke tests (`./dot apply --test`)
+
+# Core shell & CLI
+brew 'bash'
+brew 'bash-completion@2'
+brew 'starship'
+brew 'eza'
+brew 'ripgrep'
+brew 'fd'
+brew 'bat'
+brew 'fzf'
+brew 'zoxide'
+brew 'git-delta'
+brew 'jq'
+brew 'dockutil'
+brew 'duti'
+
+# Lightweight casks & fonts
+cask 'ghostty'
+cask 'hammerspoon'
+cask 'font-fira-code-nerd-font'

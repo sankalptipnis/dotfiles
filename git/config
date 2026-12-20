@@ -1,0 +1,90 @@
+[user]
+	name = Sankalp Tipnis
+	email = 35152001+sankalptipnis@users.noreply.github.com
+
+[core]
+	pager = delta
+
+[init]
+	defaultBranch = main
+
+[branch]
+	sort = -committerdate
+
+[tag]
+	sort = version:refname
+
+[push]
+	default = simple
+	autoSetupRemote = true
+
+[pull]
+	ff = only
+
+[fetch]
+	prune = true
+
+[commit]
+	verbose = true
+
+[diff]
+	algorithm = histogram
+	colorMoved = default
+
+[merge]
+	conflictStyle = zdiff3
+
+[rebase]
+	autoStash = true
+	autoSquash = true
+	updateRefs = true
+
+[rerere]
+	enabled = true
+	autoupdate = true
+
+[help]
+	autocorrect = prompt
+
+[interactive]
+	diffFilter = delta --color-only --features=interactive
+
+[color]
+	ui = true
+
+[color "status"]
+	added = brightgreen bold
+	changed = brightred bold
+	untracked = brightmagenta bold
+	deleted = brightblue bold
+
+[color "decorate"]
+	head = brightcyan bold
+	branch = brightgreen bold
+	remoteBranch = brightred bold
+
+[delta]
+	features = decorations
+	line-numbers = true
+	side-by-side = true
+	navigate = true
+	hyperlinks = true
+	hyperlinks-file-link-format = "zed://file/{path}:{line}"
+
+[delta "interactive"]
+	keep-plus-minus-markers = false
+
+[delta "decorations"]
+	line-numbers-left-style = 245
+	line-numbers-right-style = 245
+	commit-decoration-style = brightblue ol
+	commit-style = raw
+	file-style = brightwhite bold
+	file-decoration-style = brightwhite ol ul
+	hunk-header-decoration-style = white box
+	hunk-header-file-style = brightred bold
+	hunk-header-line-number-style = brightred bold
+	hunk-header-style = file line-number
+
+[include]
+	path = ~/.config/git/config.local

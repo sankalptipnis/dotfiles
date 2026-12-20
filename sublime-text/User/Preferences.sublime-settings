@@ -5,8 +5,12 @@
 	],
 	"theme": "Adaptive.sublime-theme",
 	"color_scheme": "Packages/Monokai Extended/Monokai Extended.tmTheme",
+	"font_face": "FiraCode Nerd Font",
 	"font_size": 16,
-	"update_check": true,
+	"hardware_acceleration": "opengl",
+	"trim_trailing_white_space_on_save": "all",
+	"ensure_newline_at_eof_on_save": true,
+	"update_check": false,
 	"index_files": true,
 	"auto_complete_triggers":
 	[

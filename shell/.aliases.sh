@@ -9,10 +9,11 @@ alias .....="cd ../../../.."
 # Directory shortcuts
 alias dl="cd ~/Downloads"
 alias dt="cd ~/Desktop"
-alias drive="cd ~/Drive"
-alias notes="cd ~/Drive/Notes"
+alias drive="cd ~/Drive"             # TODO: finalize once athena Drive/Obsidian layout is settled
+alias notes="cd ~/Drive/Notes"       # TODO: finalize once athena Drive/Obsidian layout is settled
 alias cdot='cd "$DOTFILES_DIR"'
 alias vdot='code "$DOTFILES_DIR"'
+alias zdot='zed "$DOTFILES_DIR"'
 
 # Print each PATH entry on a separate line
 alias path='printf "%s\n" "${PATH//:/$'\''\n'\''}"'
@@ -32,23 +33,34 @@ alias grep="grep --color=auto"
 alias fgrep="grep -F --color=auto"
 alias egrep="grep -E --color=auto"
 
-# Detect which `ls` flavor is in use without forking `ls`
-if [[ "$OSTYPE" != darwin* || ":$PATH:" == *"/coreutils/libexec/gnubin:"* ]]; then # GNU `ls`
-	_ls_color_flag="--color=auto"
-	_ls_group_flag="--group-directories-first"
-else # BSD `ls`
-	_ls_color_flag="-G"
-	_ls_group_flag=""
+# File listing (3-tier fallback: eza -> GNU ls/gls -> BSD ls)
+if command -v eza >/dev/null 2>&1; then
+	alias ls="eza --group-directories-first"
+	alias l="eza -l --group-directories-first --git"
+	alias la="eza -la --group-directories-first --git"
+	alias lsd="eza -lD --group-directories-first --git"
+	alias lad="eza -laD --group-directories-first --git"
+	alias lt="eza --tree --level=2 --group-directories-first"
+	alias ldot="eza -ld .*"
+elif [[ "$OSTYPE" != darwin* ]] || command -v gls >/dev/null 2>&1; then
+	_ls_cmd="ls"
+	[[ "$OSTYPE" == darwin* ]] && _ls_cmd="gls"
+	alias ls="${_ls_cmd} --color=auto"
+	alias l="${_ls_cmd} -lhF --color=auto --group-directories-first"
+	alias la="${_ls_cmd} -lhAF --color=auto --group-directories-first"
+	alias lsd="${_ls_cmd} -lhF --color=auto --group-directories-first | grep --color=never '^d'"
+	alias lad="${_ls_cmd} -lhAF --color=auto --group-directories-first | grep --color=never '^d'"
+	alias ldot="${_ls_cmd} -ld .* --color=auto --group-directories-first"
+	unset _ls_cmd
+else
 	export LSCOLORS='BxGxFxFxCxDxDxCxCxbxbx'
+	alias ls="ls -G"
+	alias l="ls -lhFG"
+	alias la="ls -lhAFG"
+	alias lsd="ls -lhFG | grep --color=never '^d'"
+	alias lad="ls -lhAFG | grep --color=never '^d'"
+	alias ldot="ls -ldG .*"
 fi
-
-alias ls="ls ${_ls_color_flag}"
-alias l="ls -lhF ${_ls_group_flag}"
-alias la="ls -lhAF ${_ls_group_flag}"
-alias lsd="ls -lhF ${_ls_group_flag} | grep --color=never '^d'"
-alias lad="ls -lhAF ${_ls_group_flag} | grep --color=never '^d'"
-alias ldot="ls -ld .* ${_ls_group_flag}"
-unset _ls_color_flag _ls_group_flag
 
 # Disk usage
 if command -v gdu-go >/dev/null 2>&1; then
@@ -66,19 +78,23 @@ elif command -v trash-put >/dev/null 2>&1; then
 	alias del="trash-put"
 fi
 
-# Cross-OS clipboard helpers
+# Cross-OS clipboard helpers (with pbcopy/pbpaste parity on Linux)
 if [[ "$OSTYPE" == darwin* ]]; then
 	alias c="tr -d '\n' | pbcopy"
 	alias cpwd="pwd | tr -d '\n' | pbcopy"
 elif [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v wl-copy >/dev/null 2>&1; then
+	alias pbcopy="wl-copy"
+	alias pbpaste="wl-paste"
 	alias c="tr -d '\n' | wl-copy"
 	alias cpwd="pwd | tr -d '\n' | wl-copy"
 elif command -v xclip >/dev/null 2>&1; then
+	alias pbcopy="xclip -selection clipboard"
+	alias pbpaste="xclip -selection clipboard -o"
 	alias c="tr -d '\n' | xclip -selection clipboard"
 	alias cpwd="pwd | tr -d '\n' | xclip -selection clipboard"
 fi
 
-# Git shortcuts
+# Git & TUI shortcuts
 alias gst="git status"
 alias gmerge="git merge"
 alias gfetch="git fetch"
@@ -90,9 +106,13 @@ alias gc="git commit -m"
 alias gd="git diff"
 alias gdst="git diff --staged"
 alias gco="git checkout"
+alias gsw="git switch"
 alias grestore="git restore"
 alias gunstage="git restore --staged"
 alias vdiff="code --diff"
+alias zdiff="zed --diff"
+alias lg="lazygit"
+alias ld="lazydocker"
 
 alias glog1="git log --graph --abbrev-commit --decorate --format=format:'%C(bold brightblue)%h%C(reset) - %C(bold brightgreen)(%ar)%C(reset) %C(white)%s%C(reset) %C(dim white)- %an%C(reset)%C(auto)%d%C(reset)'"
 alias glog2="git log --graph --abbrev-commit --decorate --format=format:'%C(bold brightblue)%h%C(reset) - %C(bold brightcyan)%aD%C(reset) %C(bold brightgreen)(%ar)%C(reset)%C(auto)%d%C(reset)%n''          %C(white)%s%C(reset) %C(dim white)- %an%C(reset)'"
@@ -104,17 +124,21 @@ alias ghist2="glog2 --all"
 alias ghist3="glog3 --all"
 alias ghist="ghist1 -10"
 
+# Topgrade update shortcuts
+alias up="topgrade"
+alias updry="topgrade -n"
+
 # Misc
-alias weather='curl wttr.in/London'
+alias weather='curl -s wttr.in'
 
 # macOS-only aliases
 if [[ "$OSTYPE" == darwin* ]]; then
-	# Homebrew shortcuts
+	# Homebrew & Topgrade macOS shortcuts
 	alias buz="brew uninstall --zap --cask"
 	alias bout="brew update && brew outdated"
-	alias bup="brew update && brew upgrade --formula && brew cleanup"
-	alias bdeps="brew deps --tree"
 	alias buses="brew uses --installed"
+	alias upcli="topgrade --only brew_formula"
+	alias upcask="topgrade --only brew_cask"
 
 	# MacTeX update shortcut
 	alias lup="sudo tlmgr update --self --all --reinstall-forcibly-removed"
@@ -130,4 +154,7 @@ if [[ "$OSTYPE" == darwin* ]]; then
 
 	# Print sleep and wake log
 	alias sleeplog='pmset -g log | grep -e " Sleep  " -e " Wake  "'
+else
+	# Linux Topgrade shortcuts
+	alias upbin="topgrade --only custom_commands"
 fi

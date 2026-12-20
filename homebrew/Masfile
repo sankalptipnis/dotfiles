@@ -1,21 +1,10 @@
-# Install macOS App Store apps
-mas 'Amphetamine', id: 937984704
-mas 'Bear', id:1091189122
-mas 'Craft', id: 1487937127
-mas 'Dato', id: 1470584107
-mas 'DjVu Reader Pro', id:895264364
-mas 'Microsoft Excel', id:462058435
-mas 'Microsoft Outlook', id:985367838
-mas 'Microsoft Powerpoint', id:462062816
-mas 'Microsoft Word', id:462054704
-mas 'NordVPN', id:905953485
-mas 'TrashMe 3', id:1490879410
-mas 'Pixelmator Pro', id:1289583905
+# Mac App Store apps (installed via `mas install <id>`)
+# Format: <app_id>  # <App Name>
 
-# Install optional macOS App Store apps
-# mas 'Evernote', id:406056744
-# mas 'Fantastical', id:975937182
-# mas 'Mimir', id:1508343025
-# mas 'Taskheat', id:1431995750
-# mas 'Trello', id:1278508951
-# mas 'Streaks', id:963034692
+937984704   # Amphetamine
+1091189122  # Bear
+1470584107  # Dato
+895264364   # DjVu Reader Pro
+462058435   # Microsoft Excel
+462062816   # Microsoft PowerPoint
+462054704   # Microsoft Word

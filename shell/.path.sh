@@ -13,12 +13,12 @@ prepend-path() {
 	PATH="$1${PATH:+:$PATH}"
 }
 
-# Add /usr/local/bin and $HOME/.local/bin
+# Standard local and TeX paths
 prepend-path "/usr/local/bin"
-prepend-path "$HOME/.local/bin"
+prepend-path "/Library/TeX/texbin"
 
 # Static Homebrew environment (avoids `brew shellenv` subprocess fork on every shell start)
-if [[ -d "$HOMEBREW_PREFIX/bin" ]]; then
+if [[ -n "${HOMEBREW_PREFIX:-}" && -x "$HOMEBREW_PREFIX/bin/brew" ]]; then
 	export HOMEBREW_PREFIX
 	export HOMEBREW_CELLAR="$HOMEBREW_PREFIX/Cellar"
 	export HOMEBREW_REPOSITORY="$HOMEBREW_PREFIX"
@@ -31,13 +31,8 @@ if [[ -d "$HOMEBREW_PREFIX/bin" ]]; then
 	prepend-path "$HOMEBREW_PREFIX/bin"
 fi
 
-# Add GNU utils (macOS Homebrew gnubin)
-for d in "$HOMEBREW_PREFIX"/opt/*/libexec/gnubin; do
-	[[ -d "$d" ]] && prepend-path "$d"
-done
-unset d
-
-# Make own utilities available
+# Dotfiles helpers and user-local binaries (~/.local/bin takes top priority on both OSes)
 prepend-path "$DOTFILES_DIR/bin"
+prepend-path "$HOME/.local/bin"
 
 export PATH

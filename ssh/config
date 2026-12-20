@@ -1,49 +1,11 @@
 Include ~/.ssh/config.local
 
-Host hep1
-	HostName plus1.hep.ucl.ac.uk
-	User stipnis
-
-Host hep2
-	HostName plus2.hep.ucl.ac.uk
-	User stipnis
-
-Host hyp1
-	HostName Hypatia-login.hpc.phys.ucl.ac.uk
-  	ProxyJump hep1
-
-Host 204
-	HostName pc204.hep.ucl.ac.uk
-  	ProxyJump hep1
-	  
-Host 211
-	HostName pc211.hep.ucl.ac.uk
-  	ProxyJump hep1
-
-Host hyp2
-	HostName Hypatia-login.hpc.phys.ucl.ac.uk
-  	ProxyJump hep2
-
-Host 2042
-	HostName pc204.hep.ucl.ac.uk
-  	ProxyJump hep2
-
-Host 2112
-	HostName pc211.hep.ucl.ac.uk
-	ProxyJump hep2
-
-Host 204 211 2042 2112 hyp1 hyp2
-	User stipnis
-	ForwardX11 yes
-	ForwardX11Trusted yes
-	RemoteForward 52698 localhost:52698
-	LocalForward 8889 localhost:8889
-
-Host *.repo.borgbase.com
-	ServerAliveInterval 10
-	ServerAliveCountMax 30
-	StrictHostKeyChecking no
-
 Host *
-	IdentityFile ~/.ssh/id_ed25519
-	
+    IdentityAgent ~/.1password/agent.sock
+    IdentityFile ~/.ssh/id_ed25519
+    ServerAliveInterval 60
+    ServerAliveCountMax 3
+    StrictHostKeyChecking accept-new
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%C
+    ControlPersist 10m

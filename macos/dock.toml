@@ -1,0 +1,27 @@
+# Declarative macOS Dock layout (applied via `dockutil` by `./dot`)
+# Keep `optional = true` for paths that may not exist until after cloud sync.
+
+apps = [
+  "/Applications/Ghostty.app",
+  "/Applications/Google Chrome.app",
+  "/System/Applications/Safari.app",
+  "/Applications/Firefox.app",
+  "/Applications/Mimestream.app",
+  "/Applications/T3 Code.app",
+  "/Applications/Zed.app",
+  "/Applications/Obsidian.app",
+  "/System/Applications/System Settings.app",
+]
+
+[[folders]]
+path = "~/Drive"
+view = "list"
+display = "folder"
+sort = "name"
+optional = true
+
+[[folders]]
+path = "/Applications"
+view = "grid"
+display = "folder"
+sort = "name"

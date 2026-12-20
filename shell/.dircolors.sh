@@ -133,8 +133,6 @@ STICKY 01;94					# st: dir with the sticky bit set (+t) and not other-writable
 .mka 00;34
 .mp3 00;34
 .mpa 00;34
-.mpeg 00;34
-.mpg 00;34
 .ogg 00;34
 .opus 00;34
 .ra 00;34

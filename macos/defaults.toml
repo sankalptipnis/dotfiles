@@ -1,0 +1,162 @@
+# Declarative macOS `defaults` preferences (applied by `./dot`)
+# Audited for modern macOS (Sequoia / Tahoe+) on Apple Silicon.
+
+# ─── General UI / UX ─────────────────────────────────────────────────────────
+[NSGlobalDomain]
+AppleInterfaceStyle = "Dark"
+AppleLanguages = ["en-GB", "en"]
+AppleLocale = "en_GB@currency=GBP"
+AppleMeasurementUnits = "Centimeters"
+AppleMetricUnits = true
+AppleTemperatureUnit = "Celsius"
+AppleShowScrollBars = "WhenScrolling"
+AppleShowAllExtensions = true
+NSNavPanelExpandedStateForSaveMode = true
+NSNavPanelExpandedStateForSaveMode2 = true
+PMPrintingExpandedStateForPrint = true
+PMPrintingExpandedStateForPrint2 = true
+NSDocumentSaveNewDocumentsToCloud = false
+NSAutomaticCapitalizationEnabled = false
+NSAutomaticDashSubstitutionEnabled = false
+NSAutomaticPeriodSubstitutionEnabled = false
+NSAutomaticQuoteSubstitutionEnabled = false
+NSAutomaticSpellingCorrectionEnabled = false
+WebAutomaticSpellingCorrectionEnabled = false
+# Fast keyboard repeat & disable accent pop-up on hold
+InitialKeyRepeat = 15
+KeyRepeat = 2
+ApplePressAndHoldEnabled = false
+# Enable Tab navigation across all UI controls
+AppleKeyboardUIMode = 2
+# Natural scrolling ON for trackpad (LinearMouse flips external mouse only)
+"com.apple.swipescrolldirection" = true
+# Spring-loaded folders (0.3s balance between fast and accidental)
+"com.apple.springing.enabled" = true
+"com.apple.springing.delay" = 0.3
+# Disable Sound Effects on UI feedback
+"com.apple.sound.beep.feedback" = 0
+
+# ─── Trackpad (Tap-to-Click, Three-Finger Drag, Force Click Off) ─────────────
+["com.apple.AppleMultitouchTrackpad"]
+Clicking = true
+TrackpadThreeFingerDrag = true
+ActuateDetents = false
+ForceSuppressed = true
+
+["com.apple.driver.AppleBluetoothMultitouch.trackpad"]
+Clicking = true
+TrackpadThreeFingerDrag = true
+
+["com.apple.AppleMultitouchMouse"]
+MouseButtonMode = "TwoButton"
+
+# ─── Finder ──────────────────────────────────────────────────────────────────
+["com.apple.finder"]
+AppleShowAllFiles = true
+ShowStatusBar = true
+ShowPathbar = true
+_FXShowPosixPathInTitle = true
+_FXSortFoldersFirst = true
+FXDefaultSearchScope = "SCcf"
+FXEnableExtensionChangeWarning = false
+FXPreferredViewStyle = "Nlsv"
+NewWindowTarget = "PfHm"
+ShowExternalHardDrivesOnDesktop = true
+ShowRemovableMediaOnDesktop = true
+ShowMountedServersOnDesktop = false
+ShowHardDrivesOnDesktop = false
+QuitMenuItem = false
+
+["com.apple.desktopservices"]
+DSDontWriteNetworkStores = true
+DSDontWriteUSBStores = true
+
+# ─── Dock & Hot Corners ──────────────────────────────────────────────────────
+["com.apple.dock"]
+autohide = true
+autohide-delay = 0.0
+autohide-time-modifier = 0.25
+tilesize = 44
+magnification = false
+minimize-to-application = true
+mineffect = "scale"
+show-recents = false
+showhidden = true
+mru-spaces = false
+expose-group-apps = true
+# Hot Corners: Bottom-Left = Mission Control (2), Bottom-Right = Desktop (4)
+wvous-bl-corner = 2
+wvous-bl-modifier = 0
+wvous-br-corner = 4
+wvous-br-modifier = 0
+
+# ─── Window Manager (Sequoia / Tahoe+) ───────────────────────────────────────
+["com.apple.WindowManager"]
+GloballyEnabled = false
+EnableTiledWindowMargins = false
+EnableStandardClickToShowDesktop = false
+HideDesktop = false
+
+# ─── Menu Bar & Control Center ───────────────────────────────────────────────
+["com.apple.controlcenter"]
+BatteryShowPercentage = true
+
+["com.apple.menuextra.clock"]
+Show24Hour = true
+ShowDate = 1
+ShowDayOfWeek = true
+
+# ─── Screenshots ─────────────────────────────────────────────────────────────
+["com.apple.screencapture"]
+location = "~/Desktop"
+type = "png"
+disable-shadow = true
+
+# ─── Built-in Apple Apps ─────────────────────────────────────────────────────
+["com.apple.calculator"]
+ViewDefaultsKey = "Scientific"
+
+["com.apple.DiskUtility"]
+DUDebugMenuEnabled = true
+advanced-image-options = true
+
+["com.apple.ActivityMonitor"]
+OpenMainWindow = true
+IconType = 5
+ShowCategory = 0
+SortColumn = "CPUUsage"
+SortDirection = 0
+
+["com.apple.TextEdit"]
+RichText = 0
+PlainTextEncoding = 4
+PlainTextEncodingForWrite = 4
+
+["com.apple.ImageCapture"]
+disableHotPlug = true
+
+["com.apple.terminal"]
+StringEncodings = [4]
+
+["com.apple.print.PrintingPrefs"]
+"Quit When Finished" = true
+
+["com.apple.SoftwareUpdate"]
+AutomaticCheckEnabled = true
+ScheduleFrequency = 1
+AutomaticDownload = 1
+CriticalUpdateInstall = 1
+
+# ─── Third-Party App Preferences (Skim & AltTab) ─────────────────────────────
+["net.sourceforge.skim-app.skim"]
+# SyncTeX inverse search -> Zed
+SKTeXEditorPreset = ""
+SKTeXEditorCommand = "/opt/homebrew/bin/zed"
+SKTeXEditorArguments = '"%file":%line'
+
+["com.lwouis.alt-tab-macos"]
+appearanceSize = "1"
+appearanceStyle = "0"
+theme = "0"
+windowMaxWidthInRow = "30"
+updatePolicy = "2"
