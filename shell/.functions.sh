@@ -1,22 +1,5 @@
 #!/usr/bin/env bash
 
-# Kill Google Chrome (cross-OS)
-killchrome() {
-	if [[ "$OSTYPE" == darwin* ]]; then
-		pkill -x "Google Chrome"
-	else
-		pkill -x chrome || pkill -x google-chrome
-	fi
-}
-
-forcekillchrome() {
-	if [[ "$OSTYPE" == darwin* ]]; then
-		pkill -9 -x "Google Chrome"
-	else
-		pkill -9 -x chrome || pkill -9 -x google-chrome
-	fi
-}
-
 # Merge PDFs via poppler `pdfunite`: mergepdf output.pdf input1.pdf [input2.pdf ...]
 mergepdf() {
 	if [[ $# -lt 2 ]]; then

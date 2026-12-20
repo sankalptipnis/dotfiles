@@ -158,7 +158,15 @@ if [[ "$OSTYPE" == darwin* ]]; then
 
 	# Print sleep and wake log
 	alias sleeplog='pmset -g log | grep -e " Sleep  " -e " Wake  "'
+
+	# Kill Google Chrome
+	alias killchrome='pkill -x "Google Chrome"'
+	alias forcekillchrome='pkill -9 -x "Google Chrome"'
 else
 	# Linux Topgrade shortcuts
 	alias upbin="topgrade --only custom_commands"
+
+	# Kill Google Chrome
+	alias killchrome='pkill -x chrome || pkill -x google-chrome'
+	alias forcekillchrome='pkill -9 -x chrome || pkill -9 -x google-chrome'
 fi
