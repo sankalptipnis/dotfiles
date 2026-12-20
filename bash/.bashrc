@@ -118,4 +118,6 @@ unset _fzf_bin _dot_cache_dir
 unset -f _source_cached_init
 
 # Machine-local overrides (untracked in Git)
-[[ -r "$HOME/.bashrc.local" ]] && source "$HOME/.bashrc.local"
+if [[ -r "$HOME/.bashrc.local" ]]; then
+	source "$HOME/.bashrc.local"
+fi
