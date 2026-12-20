@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
 
-# Detect OS without forking `uname`
-if [[ "$OSTYPE" == darwin* ]]; then
-	export DOTFILES_OS="macos"
-else
-	export DOTFILES_OS="linux"
-fi
-
 # Detect Homebrew prefix only if `brew` is actually installed (avoids bogus vars on Ubuntu)
 if [[ -x /opt/homebrew/bin/brew ]]; then
 	HOMEBREW_PREFIX=/opt/homebrew
