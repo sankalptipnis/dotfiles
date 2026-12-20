@@ -137,20 +137,14 @@ local applicationHotkeys = {
     o = "Obsidian",
     p = "1Password",
     s = "Safari",
-    t = { "T3 Code", "T3 Code (Beta)" },
+    t = "T3 Code (Beta)",
     v = "Visual Studio Code",
     z = "Zed",
 }
 
 for key, app in pairs(applicationHotkeys) do
     hs.hotkey.bind(hyper, key, function()
-        if type(app) == "table" then
-            for _, candidate in ipairs(app) do
-                if hs.application.launchOrFocus(candidate) then return end
-            end
-        else
-            hs.application.launchOrFocus(app)
-        end
+        hs.application.launchOrFocus(app)
     end)
 end
 
