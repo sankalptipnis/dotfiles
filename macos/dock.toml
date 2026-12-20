@@ -4,10 +4,10 @@
 apps = [
   "/Applications/Ghostty.app",
   "/Applications/Google Chrome.app",
-  "/System/Applications/Safari.app",
+  "/Applications/Safari.app",
   "/Applications/Firefox.app",
   "/Applications/Mimestream.app",
-  "/Applications/T3 Code.app",
+  "/Applications/T3 Code (Beta).app",
   "/Applications/Zed.app",
   "/Applications/Obsidian.app",
   "/System/Applications/System Settings.app",

@@ -1,6 +1,7 @@
 # AeroSpace tiling window manager configuration (~/.config/aerospace/aerospace.toml)
 # Starter config: uses `alt` bindings so they do not conflict with Hammerspoon `hyper`
-# (Ctrl+Opt+Cmd+Shift). Keep `start-at-login = false` until you decide to adopt AeroSpace full-time.
+# (Ctrl+Opt+Cmd; Raycast Hyper Key with "Include Shift" OFF). Keep `start-at-login = false`
+# until you decide to adopt AeroSpace full-time.
 
 start-at-login = false
 

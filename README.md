@@ -1,8 +1,8 @@
 # dotfiles
 
-Portable cross-OS workstation configuration for **macOS (Apple Silicon)** and **Ubuntu 26.04+ (GNOME / Wayland)**.
+Portable cross-OS workstation configuration for **macOS 27+ (Apple Silicon)** and **Ubuntu 26.04+ (GNOME / Wayland)**.
 
-> **Portable & work-laptop-safe:** This repository intentionally contains zero secrets, private hostnames, or homelab-specific infrastructure. Machine-local overrides live in `~/.ssh/config.local`, `~/.gitconfig.local`, and `~/.bashrc.local`.
+> **Portable & work-laptop-safe:** This repository intentionally contains zero secrets, private hostnames, or homelab-specific infrastructure. Machine-local overrides live in `~/.ssh/config.local`, `~/.config/git/config.local`, and `~/.bashrc.local`.
 
 ## Highlights
 

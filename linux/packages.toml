@@ -13,8 +13,9 @@ apt = [
   # Git & dev
   "git", "git-delta", "gh", "lazygit", "neovim", "jq", "tealdeer",
   "hyperfine", "tokei", "moreutils", "nodejs", "npm",
-  # System, disk & archives
+  # System, disk, archives & bootstrap tools
   "btop", "gdu", "duf", "rsync", "openssh-client", "restic", "7zip", "xz-utils",
+  "curl", "unzip", "bsdextrautils",
   # Clipboard & notifications
   "libnotify-bin", "wl-clipboard", "xclip",
   # Media, docs & yazi preview helpers
@@ -72,7 +73,10 @@ suites = "stable"
 components = "main"
 architectures = "amd64"
 default_file = "/etc/default/google-chrome"
-default_content = 'repo_add_once="false"\nrepo_reenable_on_distupgrade="false"\n'
+default_content = '''
+repo_add_once="false"
+repo_reenable_on_distupgrade="false"
+'''
 packages = ["google-chrome-stable"]
 
 # ─── Standalone GitHub Release Binaries (~/.local/bin) ───────────────────────

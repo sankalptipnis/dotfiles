@@ -1,22 +1,18 @@
 # Topgrade configuration (~/.config/topgrade.toml)
-# Shared across macOS and Ubuntu.
+# Shared across macOS and Ubuntu (compatible with Topgrade v18.0.0+ strict schema).
 
 [misc]
 assume_yes = false
 cleanup = true
 display_time = true
-no_retry = false
-skip_notify = false
+ask_retry = true
+notify_end = "always"
 # Keep git repo pulls manual so dirty worktrees aren't touched unexpectedly
 disable = ["git_repos", "vscode"]
 
 [brew]
 greedy_cask = false
 autoremove = true
-
-[linux]
-# Non-interactive apt upgrades
-yay_arguments = "--devel"
 
 [commands]
 # Updates standalone ~/.local/bin tools on Linux (yq v4, yazi/ya, lazydocker, vicinae).

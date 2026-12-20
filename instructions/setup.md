@@ -19,14 +19,14 @@ cd ~/dotfiles
 
 Create these only on machines that need them:
 
-- `~/.gitconfig.local` — work email, signing keys, or host-specific `includeIf` rules.
+- `~/.config/git/config.local` — work email, signing keys, or host-specific `includeIf` rules.
 - `~/.ssh/config.local` — private/work SSH host blocks (e.g. homelab servers, university clusters).
 - `~/.bashrc.local` — machine-specific env vars or aliases.
 
 ## 4. Manual Post-Install Steps (macOS)
 
-1. **1Password:** Sign in, enable **Settings → Developer → Use the SSH Agent**, and enable **Integrate with 1Password CLI**.
-2. **Raycast:** Sign in / import settings, remap **Caps Lock → Hyper Key** (`Ctrl+Opt+Cmd+Shift`), and bind Spotlight shortcut (`Cmd+Space`) to Raycast.
+1. **1Password:** Sign in, enable **Settings → Developer → Use the SSH Agent**, and enable **Integrate with 1Password CLI**. (`./dot` creates the `~/.1password/agent.sock` symlink pointing to `~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock`.)
+2. **Raycast:** Sign in / import settings, remap **Caps Lock → Hyper Key** (`Ctrl+Opt+Cmd` with **"Include Shift" OFF** so `Caps Lock` triggers Hammerspoon `hyper` and `Shift + Caps Lock` triggers `ultra`), and bind Spotlight shortcut (`Cmd+Space`) to Raycast.
 3. **Hammerspoon:** Grant Accessibility permissions in **System Settings → Privacy & Security → Accessibility**.
 4. **BetterTouchTool:** Import `btt/triggers/Default.bttpreset` (trackpad gestures only — keep window snapping and mouse hooks disabled so Hammerspoon and LinearMouse own them).
 5. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).

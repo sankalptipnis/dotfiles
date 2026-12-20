@@ -87,13 +87,13 @@ com.colliderli.iina               flac          all
 com.colliderli.iina               wav           all
 com.colliderli.iina               wma           all
 
-# Archives (MacPacker — verify exact bundle ID once installed)
-com.sarens.MacPacker              zip           all
-com.sarens.MacPacker              7z            all
-com.sarens.MacPacker              rar           all
-com.sarens.MacPacker              tar           all
-com.sarens.MacPacker              gz            all
-com.sarens.MacPacker              tgz           all
-com.sarens.MacPacker              xz            all
-com.sarens.MacPacker              zst           all
-com.sarens.MacPacker              bz2           all
+# Archives (MacPacker)
+com.sarensx.MacPacker             zip           all
+com.sarensx.MacPacker             7z            all
+com.sarensx.MacPacker             rar           all
+com.sarensx.MacPacker             tar           all
+com.sarensx.MacPacker             gz            all
+com.sarensx.MacPacker             tgz           all
+com.sarensx.MacPacker             xz            all
+com.sarensx.MacPacker             zst           all
+com.sarensx.MacPacker             bz2           all

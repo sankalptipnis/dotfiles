@@ -1,7 +1,12 @@
 Include ~/.ssh/config.local
 
-Host *
+# Use 1Password SSH agent only when its local socket exists (avoids breaking
+# forwarded SSH agents on remote machines). On macOS, `./dot` symlinks
+# ~/.1password/agent.sock -> ~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock
+Match exec "test -S ~/.1password/agent.sock"
     IdentityAgent ~/.1password/agent.sock
+
+Host *
     IdentityFile ~/.ssh/id_ed25519
     ServerAliveInterval 60
     ServerAliveCountMax 3

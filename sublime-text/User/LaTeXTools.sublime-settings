@@ -399,7 +399,8 @@
 
 		// General settings:
 		// See README or third-party documentation
-		"options" : ["--shell-escape"],
+		// Kept empty globally for security (opt into --shell-escape per trusted project)
+		"options" : [],
 
 		// (built-ins): true shows the log of each command in the output panel
 		"display_log" : false,

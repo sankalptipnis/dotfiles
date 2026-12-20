@@ -16,7 +16,7 @@
         }
       },
       "buttons": {
-        "universalBackForward": "both"
+        "universalBackForward": true
       }
     }
   ]

@@ -10,10 +10,12 @@ export HISTTIMEFORMAT='%F %T '
 # Omit duplicates and commands that begin with a space from history.
 export HISTCONTROL='ignoreboth'
 
-# Incrementally sync history across sessions (avoids wiping & re-parsing 32k lines on every Enter)
+# Incrementally sync history across sessions without clobbering $? (needed by Starship)
 __hist_sync() {
+	local rc=$?
 	history -a
 	history -n
+	return "$rc"
 }
 
 case ";${PROMPT_COMMAND:-};" in

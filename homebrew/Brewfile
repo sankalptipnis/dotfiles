@@ -142,7 +142,7 @@ cask 'bettertouchtool'
 cask 'dockdoor'
 cask 'hammerspoon'
 cask 'linearmouse'
-cask 'thaw'
+cask 'thaw'  # Requires macOS 27+
 
 # Media, utilities & security
 cask 'adguard'

@@ -134,14 +134,20 @@ local applicationHotkeys = {
     o = "Obsidian",
     p = "1Password",
     s = "Safari",
-    t = "T3 Code",
+    t = { "T3 Code", "T3 Code (Beta)" },
     v = "Visual Studio Code",
     z = "Zed",
 }
 
 for key, app in pairs(applicationHotkeys) do
     hs.hotkey.bind(hyper, key, function()
-        hs.application.launchOrFocus(app)
+        if type(app) == "table" then
+            for _, candidate in ipairs(app) do
+                if hs.application.launchOrFocus(candidate) then return end
+            end
+        else
+            hs.application.launchOrFocus(app)
+        end
     end)
 end
 
@@ -166,7 +172,9 @@ end
 
 quitModal:bind("cmd", "q", function()
     local app = hs.application.frontmostApplication()
-    if app then app:selectMenuItem("^Quit.*$") end
+    if app and not app:selectMenuItem("^Quit.*$", true) then
+        app:kill()
+    end
     quitModal:exit()
 end)
 

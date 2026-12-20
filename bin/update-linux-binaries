@@ -4,7 +4,8 @@
 #   - yazi + ya
 #   - lazydocker
 #   - vicinae
-# Safe no-op on macOS (Homebrew manages these there).
+# Verifies SHA-256 digests from GitHub Release metadata (fails closed on mismatch),
+# isolates per-tool failures, and is a safe no-op on macOS (Homebrew manages these).
 
 set -euo pipefail
 
@@ -18,95 +19,144 @@ if [[ "$arch" != "x86_64" ]]; then
 	exit 0
 fi
 
+for req in curl jq tar unzip sha256sum install; do
+	if ! command -v "$req" >/dev/null 2>&1; then
+		printf 'update-linux-binaries: missing required dependency: %s\n' "$req" >&2
+		exit 1
+	fi
+done
+
 BIN_DIR="${HOME}/.local/bin"
 mkdir -p "$BIN_DIR"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-latest_tag() {
+GH_TOKEN="${GITHUB_TOKEN:-}"
+if [[ -z "$GH_TOKEN" ]] && command -v gh >/dev/null 2>&1; then
+	GH_TOKEN="$(gh auth token 2>/dev/null || true)"
+fi
+
+gh_api_latest() {
 	local repo="$1"
-	curl -fsSL "https://api.github.com/repos/${repo}/releases/latest" \
-		| jq -r '.tag_name // empty'
+	local -a headers=(-H "Accept: application/vnd.github+json")
+	if [[ -n "$GH_TOKEN" ]]; then
+		headers+=(-H "Authorization: Bearer ${GH_TOKEN}")
+	fi
+	curl -fsSL --retry 2 --connect-timeout 10 "${headers[@]}" \
+		"https://api.github.com/repos/${repo}/releases/latest"
+}
+
+verify_sha256() {
+	local file="$1" digest="$2"
+	if [[ -z "$digest" || "$digest" != sha256:* ]]; then
+		printf '  ERROR: missing sha256 digest for %s (refusing unverified install)\n' "$(basename "$file")" >&2
+		return 1
+	fi
+	local expected="${digest#sha256:}"
+	local actual
+	actual="$(sha256sum "$file" | awk '{print $1}')"
+	if [[ "$actual" != "$expected" ]]; then
+		printf '  ERROR: sha256 mismatch for %s\n    expected: %s\n    actual:   %s\n' \
+			"$(basename "$file")" "$expected" "$actual" >&2
+		return 1
+	fi
 }
 
 update_yq() {
-	local tag
-	tag="$(latest_tag mikefarah/yq)"
+	local meta tag url digest current=""
+	meta="$(gh_api_latest mikefarah/yq)"
+	tag="$(jq -r '.tag_name // empty' <<<"$meta")"
 	[[ -n "$tag" ]] || return 1
-	local current=""
-	if command -v yq >/dev/null 2>&1; then
-		current="$(yq --version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' || true)"
+	if [[ -x "${BIN_DIR}/yq" ]]; then
+		current="$("${BIN_DIR}/yq" --version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' || true)"
 	fi
 	if [[ "$current" == "$tag" ]]; then
 		printf '  yq %s (up to date)\n' "$tag"
 		return 0
 	fi
+	url="$(jq -r '.assets[] | select(.name == "yq_linux_amd64") | .browser_download_url' <<<"$meta" | head -n1)"
+	digest="$(jq -r '.assets[] | select(.name == "yq_linux_amd64") | .digest // empty' <<<"$meta" | head -n1)"
+	[[ -n "$url" ]] || return 1
 	printf '  yq %s -> %s\n' "${current:-none}" "$tag"
-	curl -fsSL "https://github.com/mikefarah/yq/releases/download/${tag}/yq_linux_amd64" \
-		-o "${TMP_DIR}/yq"
+	curl -fsSL --retry 2 "$url" -o "${TMP_DIR}/yq"
+	verify_sha256 "${TMP_DIR}/yq" "$digest"
 	install -m 0755 "${TMP_DIR}/yq" "${BIN_DIR}/yq"
 }
 
 update_yazi() {
-	local tag
-	tag="$(latest_tag sxyazi/yazi)"
+	local meta tag url digest ver="" current=""
+	meta="$(gh_api_latest sxyazi/yazi)"
+	tag="$(jq -r '.tag_name // empty' <<<"$meta")"
 	[[ -n "$tag" ]] || return 1
-	local current=""
-	if command -v yazi >/dev/null 2>&1; then
-		current="v$(yazi --version 2>/dev/null | awk '{print $2}' || true)"
+	if [[ -x "${BIN_DIR}/yazi" && -x "${BIN_DIR}/ya" ]]; then
+		ver="$("${BIN_DIR}/yazi" --version 2>/dev/null | awk '{print $2}' || true)"
+		[[ -n "$ver" ]] && current="v${ver#v}"
 	fi
 	if [[ "$current" == "$tag" ]]; then
 		printf '  yazi %s (up to date)\n' "$tag"
 		return 0
 	fi
+	url="$(jq -r '.assets[] | select(.name == "yazi-x86_64-unknown-linux-gnu.zip") | .browser_download_url' <<<"$meta" | head -n1)"
+	digest="$(jq -r '.assets[] | select(.name == "yazi-x86_64-unknown-linux-gnu.zip") | .digest // empty' <<<"$meta" | head -n1)"
+	[[ -n "$url" ]] || return 1
 	printf '  yazi %s -> %s\n' "${current:-none}" "$tag"
-	curl -fsSL "https://github.com/sxyazi/yazi/releases/download/${tag}/yazi-x86_64-unknown-linux-gnu.zip" \
-		-o "${TMP_DIR}/yazi.zip"
+	curl -fsSL --retry 2 "$url" -o "${TMP_DIR}/yazi.zip"
+	verify_sha256 "${TMP_DIR}/yazi.zip" "$digest"
+	rm -rf "${TMP_DIR}/yazi"
 	unzip -q "${TMP_DIR}/yazi.zip" -d "${TMP_DIR}/yazi"
 	install -m 0755 "${TMP_DIR}/yazi/yazi-x86_64-unknown-linux-gnu/yazi" "${BIN_DIR}/yazi"
 	install -m 0755 "${TMP_DIR}/yazi/yazi-x86_64-unknown-linux-gnu/ya" "${BIN_DIR}/ya"
 }
 
 update_lazydocker() {
-	local tag ver
-	tag="$(latest_tag jesseduffield/lazydocker)"
+	local meta tag ver asset url digest current=""
+	meta="$(gh_api_latest jesseduffield/lazydocker)"
+	tag="$(jq -r '.tag_name // empty' <<<"$meta")"
 	[[ -n "$tag" ]] || return 1
 	ver="${tag#v}"
-	local current=""
-	if command -v lazydocker >/dev/null 2>&1; then
-		current="$(lazydocker --version 2>/dev/null | awk '/^Version:/ {print $2}' || true)"
+	if [[ -x "${BIN_DIR}/lazydocker" ]]; then
+		current="$("${BIN_DIR}/lazydocker" --version 2>/dev/null | awk '/^Version:/ {print $2}' || true)"
 	fi
 	if [[ "$current" == "$ver" ]]; then
 		printf '  lazydocker %s (up to date)\n' "$tag"
 		return 0
 	fi
+	asset="lazydocker_${ver}_Linux_x86_64.tar.gz"
+	url="$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .browser_download_url' <<<"$meta" | head -n1)"
+	digest="$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .digest // empty' <<<"$meta" | head -n1)"
+	[[ -n "$url" ]] || return 1
 	printf '  lazydocker %s -> %s\n' "${current:-none}" "$tag"
-	curl -fsSL "https://github.com/jesseduffield/lazydocker/releases/download/${tag}/lazydocker_${ver}_Linux_x86_64.tar.gz" \
-		-o "${TMP_DIR}/lazydocker.tar.gz"
+	curl -fsSL --retry 2 "$url" -o "${TMP_DIR}/lazydocker.tar.gz"
+	verify_sha256 "${TMP_DIR}/lazydocker.tar.gz" "$digest"
 	tar -xzf "${TMP_DIR}/lazydocker.tar.gz" -C "${TMP_DIR}" lazydocker
 	install -m 0755 "${TMP_DIR}/lazydocker" "${BIN_DIR}/lazydocker"
 }
 
 update_vicinae() {
-	if ! command -v vicinae >/dev/null 2>&1; then
+	if [[ ! -x "${BIN_DIR}/vicinae" ]]; then
 		return 0
 	fi
-	local tag current=""
-	tag="$(latest_tag vicinaehq/vicinae)"
-	[[ -n "$tag" ]] || return 0
-	current="$(vicinae --version 2>/dev/null | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
+	local meta tag current=""
+	meta="$(gh_api_latest vicinaehq/vicinae)"
+	tag="$(jq -r '.tag_name // empty' <<<"$meta")"
+	[[ -n "$tag" ]] || return 1
+	current="$("${BIN_DIR}/vicinae" --version 2>/dev/null | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
 	[[ -n "$current" && "$current" != v* ]] && current="v${current}"
 	if [[ "$current" == "$tag" ]]; then
 		printf '  vicinae %s (up to date)\n' "$tag"
 		return 0
 	fi
 	printf '  vicinae %s -> %s\n' "${current:-unknown}" "$tag"
-	curl -fsSL https://vicinae.com/install | env PREFIX="${HOME}/.local" bash
+	curl -fsSL --retry 2 https://vicinae.com/install | env PREFIX="${HOME}/.local" bash
 }
 
 printf 'Updating standalone Linux binaries in %s...\n' "$BIN_DIR"
-update_yq
-update_yazi
-update_lazydocker
-update_vicinae
+rc=0
+for fn in update_yq update_yazi update_lazydocker update_vicinae; do
+	if ! "$fn"; then
+		printf '  WARN: %s failed\n' "$fn" >&2
+		rc=1
+	fi
+done
+exit "$rc"

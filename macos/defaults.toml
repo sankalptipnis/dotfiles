@@ -1,8 +1,16 @@
 # Declarative macOS `defaults` preferences (applied by `./dot`)
-# Audited for modern macOS (Sequoia / Tahoe+) on Apple Silicon.
+# Namespaces match `./dot` (`macos.py`):
+#   [user."<domain>"]        -> `defaults write <domain>`
+#   [currentHost."<domain>"] -> `defaults -currentHost write <domain>`
+#   [system."<domain>"]      -> `sudo defaults write /Library/Preferences/<domain>`
+# Audited for modern macOS (27+ Golden Gate on Apple Silicon).
+
+# ═════════════════════════════════════════════════════════════════════════════
+# USER DEFAULTS (`defaults write <domain>`)
+# ═════════════════════════════════════════════════════════════════════════════
 
 # ─── General UI / UX ─────────────────────────────────────────────────────────
-[NSGlobalDomain]
+[user.NSGlobalDomain]
 AppleInterfaceStyle = "Dark"
 AppleLanguages = ["en-GB", "en"]
 AppleLocale = "en_GB@currency=GBP"
@@ -33,25 +41,27 @@ AppleKeyboardUIMode = 2
 # Spring-loaded folders (0.3s balance between fast and accidental)
 "com.apple.springing.enabled" = true
 "com.apple.springing.delay" = 0.3
-# Disable Sound Effects on UI feedback
+# Disable volume-key feedback pop sound
 "com.apple.sound.beep.feedback" = 0
 
 # ─── Trackpad (Tap-to-Click, Three-Finger Drag, Force Click Off) ─────────────
-["com.apple.AppleMultitouchTrackpad"]
+[user."com.apple.AppleMultitouchTrackpad"]
 Clicking = true
+Dragging = false
 TrackpadThreeFingerDrag = true
 ActuateDetents = false
 ForceSuppressed = true
 
-["com.apple.driver.AppleBluetoothMultitouch.trackpad"]
+[user."com.apple.driver.AppleBluetoothMultitouch.trackpad"]
 Clicking = true
+Dragging = false
 TrackpadThreeFingerDrag = true
 
-["com.apple.AppleMultitouchMouse"]
+[user."com.apple.AppleMultitouchMouse"]
 MouseButtonMode = "TwoButton"
 
 # ─── Finder ──────────────────────────────────────────────────────────────────
-["com.apple.finder"]
+[user."com.apple.finder"]
 AppleShowAllFiles = true
 ShowStatusBar = true
 ShowPathbar = true
@@ -67,12 +77,12 @@ ShowMountedServersOnDesktop = false
 ShowHardDrivesOnDesktop = false
 QuitMenuItem = false
 
-["com.apple.desktopservices"]
+[user."com.apple.desktopservices"]
 DSDontWriteNetworkStores = true
 DSDontWriteUSBStores = true
 
 # ─── Dock & Hot Corners ──────────────────────────────────────────────────────
-["com.apple.dock"]
+[user."com.apple.dock"]
 autohide = true
 autohide-delay = 0.0
 autohide-time-modifier = 0.25
@@ -90,73 +100,85 @@ wvous-bl-modifier = 0
 wvous-br-corner = 4
 wvous-br-modifier = 0
 
-# ─── Window Manager (Sequoia / Tahoe+) ───────────────────────────────────────
-["com.apple.WindowManager"]
+# ─── Window Manager ──────────────────────────────────────────────────────────
+[user."com.apple.WindowManager"]
 GloballyEnabled = false
 EnableTiledWindowMargins = false
 EnableStandardClickToShowDesktop = false
 HideDesktop = false
 
-# ─── Menu Bar & Control Center ───────────────────────────────────────────────
-["com.apple.controlcenter"]
-BatteryShowPercentage = true
-
-["com.apple.menuextra.clock"]
+# ─── Menu Bar Clock ──────────────────────────────────────────────────────────
+[user."com.apple.menuextra.clock"]
 Show24Hour = true
 ShowDate = 1
 ShowDayOfWeek = true
 
 # ─── Screenshots ─────────────────────────────────────────────────────────────
-["com.apple.screencapture"]
-location = "~/Desktop"
+[user."com.apple.screencapture"]
+location = "$HOME/Desktop"
 type = "png"
 disable-shadow = true
 
 # ─── Built-in Apple Apps ─────────────────────────────────────────────────────
-["com.apple.calculator"]
+[user."com.apple.calculator"]
 ViewDefaultsKey = "Scientific"
 
-["com.apple.DiskUtility"]
+[user."com.apple.DiskUtility"]
 DUDebugMenuEnabled = true
 advanced-image-options = true
 
-["com.apple.ActivityMonitor"]
+[user."com.apple.ActivityMonitor"]
 OpenMainWindow = true
 IconType = 5
 ShowCategory = 0
 SortColumn = "CPUUsage"
 SortDirection = 0
 
-["com.apple.TextEdit"]
+[user."com.apple.TextEdit"]
 RichText = 0
 PlainTextEncoding = 4
 PlainTextEncodingForWrite = 4
 
-["com.apple.ImageCapture"]
-disableHotPlug = true
-
-["com.apple.terminal"]
+[user."com.apple.terminal"]
 StringEncodings = [4]
 
-["com.apple.print.PrintingPrefs"]
+[user."com.apple.print.PrintingPrefs"]
 "Quit When Finished" = true
 
-["com.apple.SoftwareUpdate"]
-AutomaticCheckEnabled = true
-ScheduleFrequency = 1
-AutomaticDownload = 1
-CriticalUpdateInstall = 1
-
 # ─── Third-Party App Preferences (Skim & AltTab) ─────────────────────────────
-["net.sourceforge.skim-app.skim"]
+[user."net.sourceforge.skim-app.skim"]
 # SyncTeX inverse search -> Zed
 SKTeXEditorPreset = ""
 SKTeXEditorCommand = "/opt/homebrew/bin/zed"
 SKTeXEditorArguments = '"%file":%line'
 
-["com.lwouis.alt-tab-macos"]
+[user."com.lwouis.alt-tab-macos"]
 appearanceSize = "1"
 appearanceStyle = "0"
 theme = "0"
 windowMaxWidthInRow = "30"
 updatePolicy = "2"
+
+# ═════════════════════════════════════════════════════════════════════════════
+# CURRENT-HOST DEFAULTS (`defaults -currentHost write <domain>`)
+# ═════════════════════════════════════════════════════════════════════════════
+
+[currentHost.NSGlobalDomain]
+# Required alongside AppleMultitouchTrackpad.Clicking for reliable Tap-to-Click
+"com.apple.mouse.tapBehavior" = 1
+
+[currentHost."com.apple.controlcenter"]
+BatteryShowPercentage = true
+
+[currentHost."com.apple.ImageCapture"]
+disableHotPlug = true
+
+# ═════════════════════════════════════════════════════════════════════════════
+# SYSTEM DEFAULTS (`sudo defaults write /Library/Preferences/<domain>`)
+# ═════════════════════════════════════════════════════════════════════════════
+
+[system."com.apple.SoftwareUpdate"]
+AutomaticCheckEnabled = true
+ScheduleFrequency = 1
+AutomaticDownload = 1
+CriticalUpdateInstall = 1

@@ -13,26 +13,12 @@ export DOTFILES_DIR="${DOTFILES_DIR:-$HOME/dotfiles}"
 [[ -r "$DOTFILES_DIR/bash/.bash_hist.bash" ]] && source "$DOTFILES_DIR/bash/.bash_hist.bash"
 
 # Add tab completion for Bash commands (macOS Homebrew or Ubuntu system)
+# Note: bash-completion already parses ~/.ssh/config + Include files cleanly.
 if [[ -n "${HOMEBREW_PREFIX:-}" && -r "$HOMEBREW_PREFIX/etc/profile.d/bash_completion.sh" ]]; then
 	source "$HOMEBREW_PREFIX/etc/profile.d/bash_completion.sh"
 elif [[ -r /usr/share/bash-completion/bash_completion ]]; then
 	source /usr/share/bash-completion/bash_completion
 fi
-
-# Add tab completion for SSH hostnames based on ~/.ssh/config{,.local}, ignoring wildcards (pure Bash, no forks)
-_ssh_hosts=""
-for _ssh_cfg in "$HOME/.ssh/config" "$HOME/.ssh/config.local"; do
-	[[ -r "$_ssh_cfg" ]] || continue
-	while read -r _kw _rest; do
-		if [[ "$_kw" == "Host" ]]; then
-			for _h in $_rest; do
-				[[ "$_h" != *[\*\?]* ]] && _ssh_hosts+=" $_h"
-			done
-		fi
-	done < "$_ssh_cfg"
-done
-[[ -n "$_ssh_hosts" ]] && complete -o "default" -o "nospace" -W "$_ssh_hosts" scp sftp ssh
-unset _ssh_hosts _ssh_cfg _kw _rest _h
 
 # Shell options
 shopt -s nocaseglob
@@ -62,14 +48,6 @@ _source_cached_init() {
 	source "$cache"
 }
 
-# Initialize Starship prompt (cached; fallback clean PS1 if not yet installed)
-if _starship_bin="$(command -v starship)"; then
-	_source_cached_init starship "$_starship_bin" init bash --print-full-init
-else
-	PS1="\n\[${BOLD}${BRIGHTBLUE}\]\u\[${BRIGHTWHITE}\] in \[${BRIGHTGREEN}\]\w\n\[${BRIGHTWHITE}\]\$ \[${RESET}\]"
-fi
-unset _starship_bin
-
 # Initialize direnv (cached)
 if _direnv_bin="$(command -v direnv)"; then
 	_source_cached_init direnv "$_direnv_bin" hook bash
@@ -81,6 +59,14 @@ if _zoxide_bin="$(command -v zoxide)"; then
 	_source_cached_init zoxide "$_zoxide_bin" init bash
 fi
 unset _zoxide_bin
+
+# Initialize Starship prompt last in PROMPT_COMMAND (cached; clean fallback PS1)
+if _starship_bin="$(command -v starship)"; then
+	_source_cached_init starship "$_starship_bin" init bash --print-full-init
+else
+	PS1="\n\[${BOLD}${BRIGHTBLUE}\]\u\[${BRIGHTWHITE}\] in \[${BRIGHTGREEN}\]\w\n\[${BRIGHTWHITE}\]\$ \[${RESET}\]"
+fi
+unset _starship_bin
 
 # Initialize fzf (native `fzf --bash`, cached)
 if _fzf_bin="$(command -v fzf)"; then
