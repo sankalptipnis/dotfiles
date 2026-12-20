@@ -65,9 +65,9 @@ alt-shift-7 = 'move-node-to-workspace 7'
 alt-shift-8 = 'move-node-to-workspace 8'
 alt-shift-9 = 'move-node-to-workspace 9'
 
-# Note: alt-tab is owned by AltTab; use alt-grave for workspace switching
-alt-grave = 'workspace-back-and-forth'
-alt-shift-grave = 'move-workspace-to-monitor --wrap-around next'
+# Note: alt-tab is owned by AltTab; use alt-backtick for workspace switching
+alt-backtick = 'workspace-back-and-forth'
+alt-shift-backtick = 'move-workspace-to-monitor --wrap-around next'
 
 # Float utility & dialog apps cleanly
 [[on-window-detected]]

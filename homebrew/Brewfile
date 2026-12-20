@@ -1,6 +1,8 @@
-# Homebrew Core Bundle — macOS 27+ (work-laptop-safe; zero third-party taps)
-# Personal / non-work apps live in `homebrew/Brewfile.personal`.
-# Run via `./dot apply` or `brew bundle --file=homebrew/Brewfile.core`.
+# Homebrew Bundle — macOS
+# Run via `./dot apply brew` or `brew bundle --file=homebrew/Brewfile`.
+
+# ─── Taps ────────────────────────────────────────────────────────────────────
+tap 'nikitabobko/tap'
 
 # ─── Cross-OS CLI Utilities & Runtimes ───────────────────────────────────────
 
@@ -9,7 +11,7 @@ brew 'bash'
 brew 'bash-completion@2'
 brew 'starship'
 
-# Modern ls, tree, search & view
+# File listing, search & view
 brew 'eza'
 brew 'tree'
 brew 'ripgrep'
@@ -23,7 +25,7 @@ brew 'yazi'
 brew 'resvg'
 brew 'chafa'
 
-# Multiplexer, shell QoL & notifications
+# Multiplexer, environment & notifications
 brew 'tmux'
 brew 'direnv'
 brew 'fastfetch'
@@ -37,7 +39,7 @@ brew 'gh'
 brew 'lazygit'
 brew 'shellcheck'
 
-# Structured data, docs & dev utils
+# Structured data, docs & dev utilities
 brew 'jq'
 brew 'yq'
 brew 'tealdeer'
@@ -52,7 +54,7 @@ brew 'openssh'
 brew 'uv'
 brew 'node'
 
-# System, disk, Docker TUI, archives, backups & updater
+# System, disk, containers, archives, backups & updates
 brew 'btop'
 brew 'gdu'
 brew 'duf'
@@ -81,7 +83,7 @@ brew 'mole'
 brew 'ghostscript'
 brew 'pygments'
 
-# GNU-on-macOS parity (no gnubin PATH shadowing; invoke as g* when needed)
+# GNU utilities (invoked as g* when needed; no gnubin PATH shadowing)
 brew 'coreutils'
 brew 'findutils'
 brew 'gnu-getopt'
@@ -96,7 +98,7 @@ brew 'gzip'
 brew 'make'
 brew 'wget'
 
-# ─── Casks: Core Workstation Apps ────────────────────────────────────────────
+# ─── Casks ───────────────────────────────────────────────────────────────────
 
 # CLI casks
 cask '1password-cli'
@@ -108,34 +110,50 @@ cask 'zed'
 cask 'sublime-text'
 cask 't3-code'
 
-# Browsers, security & notes
+# Browsers, security & mesh VPN
 cask 'google-chrome'
 cask 'firefox'
 cask '1password'
-cask 'obsidian'
+cask 'tailscale-app'
 
-# Launcher, screenshots, media & containers
+# Notes, launcher, screenshots & media
+cask 'obsidian'
 cask 'raycast'
 cask 'cleanshot'
 cask 'iina'
+
+# Containers
 cask 'orbstack'
+
+# AI & communications
+cask 'claude'
+cask 'chatgpt'
+cask 'mimestream'
+cask 'notion-calendar'
+cask 'whatsapp'
 cask 'zoom'
 
 # Desktop, window, input & display
+cask 'nikitabobko/tap/aerospace', trusted: true
 cask 'alt-tab'
 cask 'betterdisplay'
 cask 'bettertouchtool'
 cask 'dockdoor'
 cask 'hammerspoon'
 cask 'linearmouse'
-cask 'thaw'  # Requires macOS 27+
+cask 'thaw'
 
 # Utilities, LaTeX & security
+cask 'adguard'
+cask 'adguard-vpn'
+cask 'airflow'
+cask 'google-drive'
 cask 'latest'
 cask 'macpacker'
 cask 'mactex-no-gui'
 cask 'skim'
 cask 'soundsource'
+cask 'spotify'
 cask 'suspicious-package'
 
 # QuickLook plugins
@@ -143,6 +161,6 @@ cask 'syntax-highlight'
 cask 'qlmarkdown'
 cask 'quicklook-video'
 
-# ─── Nerd Fonts (2) ──────────────────────────────────────────────────────────
+# Nerd Fonts
 cask 'font-fira-code-nerd-font'
 cask 'font-jetbrains-mono-nerd-font'

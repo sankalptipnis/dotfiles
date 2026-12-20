@@ -160,7 +160,7 @@ if [[ "$OSTYPE" == darwin* ]]; then
 		fi
 	}
 
-	# Open a man page as a PDF in Preview (macOS 14+ compatible)
+	# Open a man page as a PDF in Preview
 	manp() {
 		local page
 		page="$(man -w "$1" 2>/dev/null)" || { echo "No manual entry for $1" >&2; return 1; }

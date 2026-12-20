@@ -18,7 +18,6 @@ __hist_sync() {
 	return "$rc"
 }
 
-case ";${PROMPT_COMMAND:-};" in
-	*";__hist_sync;"*) ;;
-	*) PROMPT_COMMAND="__hist_sync${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;;
-esac
+if [[ "${PROMPT_COMMAND:-}" != *__hist_sync* ]]; then
+	PROMPT_COMMAND="__hist_sync${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+fi

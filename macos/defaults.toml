@@ -1,9 +1,8 @@
 # Declarative macOS `defaults` preferences (applied by `./dot`)
-# Namespaces match `./dot` (`macos.py`):
+# Namespaces:
 #   [user."<domain>"]        -> `defaults write <domain>`
 #   [currentHost."<domain>"] -> `defaults -currentHost write <domain>`
 #   [system."<domain>"]      -> `sudo defaults write /Library/Preferences/<domain>`
-# Audited for modern macOS (27+ Golden Gate on Apple Silicon).
 
 # ═════════════════════════════════════════════════════════════════════════════
 # USER DEFAULTS (`defaults write <domain>`)
@@ -17,6 +16,7 @@ AppleLocale = "en_GB@currency=GBP"
 AppleMeasurementUnits = "Centimeters"
 AppleMetricUnits = true
 AppleTemperatureUnit = "Celsius"
+AppleICUForce24HourTime = true
 AppleShowScrollBars = "Always"
 AppleShowAllExtensions = true
 NSNavPanelExpandedStateForSaveMode = true
@@ -119,7 +119,7 @@ ShowDayOfWeek = true
 
 # ─── Screenshots ─────────────────────────────────────────────────────────────
 [user."com.apple.screencapture"]
-location = "$HOME/Desktop"
+location = "~/Desktop"
 type = "png"
 disable-shadow = true
 
@@ -185,5 +185,5 @@ disableHotPlug = true
 [system."com.apple.SoftwareUpdate"]
 AutomaticCheckEnabled = true
 ScheduleFrequency = 1
-AutomaticDownload = 1
-CriticalUpdateInstall = 1
+AutomaticDownload = true
+CriticalUpdateInstall = true

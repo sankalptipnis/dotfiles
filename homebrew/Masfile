@@ -1,10 +1,10 @@
-# Mac App Store apps (installed via `mas install <id>`)
-# Format: <app_id>  # <App Name>
+# Mac App Store apps (Brewfile-compatible `mas` syntax; managed as an independent best-effort step)
+# Run via `./dot apply mas` or `brew bundle --file=homebrew/Masfile`.
 
-937984704   # Amphetamine
-1091189122  # Bear
-1470584107  # Dato
-895264364   # DjVu Reader Pro
-462058435   # Microsoft Excel
-462062816   # Microsoft PowerPoint
-462054704   # Microsoft Word
+mas 'Amphetamine', id: 937984704
+mas 'Bear', id: 1091189122
+mas 'Dato', id: 1470584107
+mas 'DjVu Reader Pro', id: 895264364
+mas 'Microsoft Excel', id: 462058435
+mas 'Microsoft PowerPoint', id: 462062816
+mas 'Microsoft Word', id: 462054704

@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 
-# Prepend directory (if it exists) to PATH while keeping PATH deduplicated (pure shell, no awk fork)
+# Prepend directory (if it exists) to PATH while removing any existing duplicates
 prepend-path() {
 	[[ -d "$1" ]] || return 0
-	case ":$PATH:" in
-		*":$1:"*)
-			PATH="${PATH//:$1:/:}"
-			PATH="${PATH#"$1:"}"
-			PATH="${PATH%":$1"}"
-			;;
-	esac
-	PATH="$1${PATH:+:$PATH}"
+	local p=":${PATH}:"
+	while [[ "$p" == *":$1:"* ]]; do
+		p="${p//:$1:/:}"
+	done
+	p="${p#:}"
+	p="${p%:}"
+	PATH="$1${p:+:$p}"
 }
 
 # Standard local and TeX paths

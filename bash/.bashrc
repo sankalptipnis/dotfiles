@@ -13,7 +13,7 @@ export DOTFILES_DIR="${DOTFILES_DIR:-$HOME/dotfiles}"
 [[ -r "$DOTFILES_DIR/bash/.bash_hist.bash" ]] && source "$DOTFILES_DIR/bash/.bash_hist.bash"
 
 # Add tab completion for Bash commands (macOS Homebrew or Ubuntu system)
-# Note: bash-completion already parses ~/.ssh/config + Include files cleanly.
+# Note: bash-completion parses ~/.ssh/config + Include files natively.
 if [[ -n "${HOMEBREW_PREFIX:-}" && -r "$HOMEBREW_PREFIX/etc/profile.d/bash_completion.sh" ]]; then
 	source "$HOMEBREW_PREFIX/etc/profile.d/bash_completion.sh"
 elif [[ -r /usr/share/bash-completion/bash_completion ]]; then
@@ -32,13 +32,13 @@ for option in autocd globstar; do
 done
 unset option
 
-# Cached init helper: regenerates cache when the tool binary or .bashrc is newer
+# Cached init helper: regenerates cache when empty or when the tool binary / .bashrc is newer
 _dot_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/dot"
 _source_cached_init() {
 	local name="$1" bin="$2"
 	shift 2
 	local cache="$_dot_cache_dir/${name}.bash"
-	if [[ ! -r "$cache" || "$bin" -nt "$cache" || "$DOTFILES_DIR/bash/.bashrc" -nt "$cache" ]]; then
+	if [[ ! -s "$cache" || "$bin" -nt "$cache" || "$DOTFILES_DIR/bash/.bashrc" -nt "$cache" ]]; then
 		mkdir -p "$_dot_cache_dir"
 		if "$bin" "$@" > "${cache}.tmp.$$" 2>/dev/null; then
 			mv -f "${cache}.tmp.$$" "$cache"
@@ -71,43 +71,37 @@ fi
 unset _starship_bin
 
 # Initialize fzf (native `fzf --bash`, cached)
-if _fzf_bin="$(command -v fzf)"; then
-	_source_cached_init fzf "$_fzf_bin" --bash
-
+if _fzf_bin="$(command -v fzf)" && _source_cached_init fzf "$_fzf_bin" --bash; then
 	# Register fzf completion for custom file/dir helper functions
 	_fzf_setup_completion path s v o subl ze zed
 	_fzf_setup_completion dir cdls
 
 	# Depth-ordered completion (top-level files & dirs first, then depth 2, then 3+)
-	if command -v fd >/dev/null 2>&1 || command -v fdfind >/dev/null 2>&1; then
+	if command -v fd >/dev/null 2>&1; then
 		_fzf_fd_depth() {
 			local dir="$1"; shift
-			local fd_cmd="fd"
-			command -v fd >/dev/null 2>&1 || fd_cmd="fdfind"
 			local common=(--hidden --follow --exclude .git "$@")
 			if [[ "$dir" == "." ]]; then
-				"$fd_cmd" --exact-depth 1 "${common[@]}" --strip-cwd-prefix
-				"$fd_cmd" --exact-depth 2 "${common[@]}" --strip-cwd-prefix
-				"$fd_cmd" --min-depth 3   "${common[@]}" --strip-cwd-prefix
+				fd --exact-depth 1 "${common[@]}" --strip-cwd-prefix
+				fd --exact-depth 2 "${common[@]}" --strip-cwd-prefix
+				fd --min-depth 3   "${common[@]}" --strip-cwd-prefix
 			else
-				"$fd_cmd" --exact-depth 1 "${common[@]}" . "$dir"
-				"$fd_cmd" --exact-depth 2 "${common[@]}" . "$dir"
-				"$fd_cmd" --min-depth 3   "${common[@]}" . "$dir"
+				fd --exact-depth 1 "${common[@]}" . "$dir"
+				fd --exact-depth 2 "${common[@]}" . "$dir"
+				fd --min-depth 3   "${common[@]}" . "$dir"
 			fi
 		}
 		_fzf_compgen_path() { _fzf_fd_depth "$1"; }
 		_fzf_compgen_dir()  { _fzf_fd_depth "$1" --type d; }
 	fi
 
-	# Context-aware previews for ,<Tab> completion
+	# Context-aware previews for ,<Tab> completion (reuses shared preview strings from .exports.sh)
 	_fzf_comprun() {
 		local command="$1"
 		shift
-		local _bat="bat"
-		command -v bat >/dev/null 2>&1 || _bat="batcat"
 		case "$command" in
 			cd|cdls|rmdir)
-				fzf --preview 'if command -v eza >/dev/null 2>&1; then eza --tree --level=2 --color=always --group-directories-first {} | head -200; elif command -v tree >/dev/null 2>&1; then tree -C -L 2 {} | head -200; else ls -la {}; fi' --preview-window=right:50% "$@" ;;
+				fzf --preview "$_FZF_DIR_PREVIEW" --preview-window=right:50% "$@" ;;
 			export|unset)
 				# Avoid previewing env-var values (may contain tokens/secrets during screen share)
 				fzf "$@" ;;
@@ -116,7 +110,7 @@ if _fzf_bin="$(command -v fzf)"; then
 			kill)
 				fzf "$@" ;;
 			*)
-				fzf --preview "if [ -d {} ]; then if command -v eza >/dev/null 2>&1; then eza -la --color=always --group-directories-first {}; else ls -la {}; fi; elif command -v $_bat >/dev/null 2>&1; then $_bat --color=always --style=numbers --line-range :200 {}; else head -n 200 {}; fi" --preview-window=right:50% "$@" ;;
+				fzf --preview "$_FZF_FILE_PREVIEW" --preview-window=right:50% "$@" ;;
 		esac
 	}
 fi

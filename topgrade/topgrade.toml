@@ -1,5 +1,5 @@
 # Topgrade configuration (~/.config/topgrade.toml)
-# Shared across macOS and Ubuntu (compatible with Topgrade v18.0.0+ strict schema).
+# Shared across macOS and Ubuntu.
 
 [misc]
 assume_yes = false
@@ -7,7 +7,7 @@ cleanup = true
 display_time = true
 ask_retry = true
 notify_end = "always"
-# Keep git repo pulls manual so dirty worktrees aren't touched unexpectedly
+# Keep git repo pulls manual so dirty worktrees are not touched unexpectedly
 disable = ["git_repos", "vscode"]
 
 [brew]
@@ -15,6 +15,5 @@ greedy_cask = false
 autoremove = true
 
 [commands]
-# Updates standalone ~/.local/bin tools on Linux (yq v4, yazi/ya, lazydocker, vicinae).
-# Exits 0 immediately on macOS (where Homebrew manages these).
+# Updates standalone Linux user-space tools (safe no-op on macOS)
 "Linux standalone binaries" = "update-linux-binaries"

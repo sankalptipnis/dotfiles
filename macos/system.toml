@@ -1,4 +1,4 @@
-# Declarative privileged macOS system settings (opt-in via `./dot apply system` with sudo)
+# Declarative privileged macOS system settings (applied by `./dot apply system` with sudo)
 # Intentionally omits aggressive `pmset` wake/sleep overrides so laptops sleep normally.
 
 [firewall]
@@ -6,7 +6,7 @@ enabled = true
 stealth_mode = true
 
 [sudo]
-# Writes /etc/pam.d/sudo_local (survives macOS upgrades since Sonoma)
+# Writes /etc/pam.d/sudo_local (persists across macOS upgrades)
 touch_id = true
 
 [visibility]

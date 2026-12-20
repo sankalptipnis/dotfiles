@@ -1,9 +1,8 @@
-# Battle-tested Ubuntu 26.04.1 LTS (resolute) / GNOME 50 portable desktop stack
-# Portable & work-laptop-safe — zero homelab/server/GPU/Docker-host packages here.
+# Portable Ubuntu / GNOME desktop package stack (applied by `./dot`)
+# Zero homelab/server/GPU/Docker-host packages here.
 
-# ─── Stock Ubuntu 26.04 APT Packages ─────────────────────────────────────────
-# Note: ghostty (1.3.0), starship (1.22.1), and lazygit (0.57.0) are in stock Ubuntu 26.04 apt.
-# Do NOT add apt `yq` (Ubuntu ships incompatible Python kislyuk/yq 3.4.3); use Go yq v4 below.
+# ─── Stock APT Packages ──────────────────────────────────────────────────────
+# Note: Do NOT install apt `yq` (Ubuntu ships Python kislyuk/yq; use Go yq below).
 apt = [
   # Shell, prompt & terminal
   "bash-completion", "ghostty", "starship", "tmux", "direnv", "fastfetch",
@@ -28,7 +27,11 @@ apt = [
 fd = "/usr/bin/fdfind"
 bat = "/usr/bin/batcat"
 
+# Kernel modules loaded at boot (/etc/modules-load.d/<mod>.conf) for Vicinae & Toshy
+modules_load = ["uinput"]
+
 # ─── Signed DEB822 Third-Party APT Repositories ──────────────────────────────
+# Note: Vendor keys are ASCII-armored and dearmored to binary .gpg keyrings by `./dot`.
 [[deb822_repos]]
 name = "1password"
 key_url = "https://downloads.1password.com/linux/keys/1password.asc"
@@ -79,7 +82,7 @@ repo_reenable_on_distupgrade="false"
 packages = ["google-chrome-stable"]
 
 # ─── Standalone GitHub Release Binaries (~/.local/bin) ───────────────────────
-# Kept updated via `bin/update-linux-binaries` (wired into `topgrade/topgrade.toml`).
+# yq, yazi/ya, and lazydocker are kept updated by `bin/update-linux-binaries` (topgrade self-updates).
 [[github_binaries]]
 name = "yq"
 repo = "mikefarah/yq"
@@ -123,7 +126,6 @@ command = "curl -fsSL https://zed.dev/install.sh | sh"
 name = "vicinae"
 check_bin = "vicinae"
 command = 'curl -fsSL https://vicinae.com/install | env PREFIX="$HOME/.local" bash'
-notes = "Requires libopengl0 (in apt list above) and /etc/modules-load.d/uinput.conf."
 
 # ─── Flatpak / Flathub Apps ──────────────────────────────────────────────────
 [flatpak]
@@ -136,9 +138,9 @@ apps = [
   "io.missioncenter.MissionCenter",
 ]
 
-# ─── GNOME 50 Extensions ─────────────────────────────────────────────────────
+# ─── GNOME Extensions ────────────────────────────────────────────────────────
 [gnome_extensions]
-# Note: ubuntu-appindicators@ubuntu.com is pre-installed on Ubuntu 26.04.
+# Note: ubuntu-appindicators@ubuntu.com is pre-installed on Ubuntu desktop.
 enable = [
   "tilingshell@ferrarodomenico.com",
   "clipboard-indicator@tudmotu.com",

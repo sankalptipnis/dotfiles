@@ -21,8 +21,8 @@ alias path='printf "%s\n" "${PATH//:/$'\''\n'\''}"'
 # Enable aliases to be sudo'ed
 alias sudo="sudo "
 
-# Reload the shell as a login shell
-alias reload='exec "$SHELL" -l'
+# Reload the active shell as a login shell
+alias reload='exec "${BASH:-$SHELL}" -l'
 
 # List declared aliases / functions
 alias aliases="alias | sed 's/^alias //; s/=.*//'"

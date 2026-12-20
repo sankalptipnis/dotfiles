@@ -1,2 +1,2 @@
 # Minimal Mac App Store test file (`./dot apply --test`)
-937984704   # Amphetamine
+mas 'Amphetamine', id: 937984704

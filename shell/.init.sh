@@ -38,11 +38,11 @@ if [[ $- == *i* ]]; then
 	elif command -v dircolors >/dev/null 2>&1; then
 		_dc_bin="dircolors"
 	fi
-	if [[ -n "$_dc_bin" && -r "$DOTFILES_DIR/shell/.dircolors.sh" ]]; then
+	if [[ -n "$_dc_bin" && -r "$DOTFILES_DIR/shell/.dircolors" ]]; then
 		_dc_cache="${XDG_CACHE_HOME:-$HOME/.cache}/dot/dircolors.sh"
-		if [[ ! -s "$_dc_cache" || "$DOTFILES_DIR/shell/.dircolors.sh" -nt "$_dc_cache" || "$DOTFILES_DIR/shell/.init.sh" -nt "$_dc_cache" ]]; then
+		if [[ ! -s "$_dc_cache" || "$DOTFILES_DIR/shell/.dircolors" -nt "$_dc_cache" || "$DOTFILES_DIR/shell/.init.sh" -nt "$_dc_cache" ]]; then
 			mkdir -p "${_dc_cache%/*}"
-			if TERM=xterm-256color "$_dc_bin" -b "$DOTFILES_DIR/shell/.dircolors.sh" > "${_dc_cache}.tmp.$$" 2>/dev/null; then
+			if TERM=xterm-256color "$_dc_bin" -b "$DOTFILES_DIR/shell/.dircolors" > "${_dc_cache}.tmp.$$" 2>/dev/null; then
 				mv -f "${_dc_cache}.tmp.$$" "$_dc_cache"
 			else
 				rm -f "${_dc_cache}.tmp.$$"

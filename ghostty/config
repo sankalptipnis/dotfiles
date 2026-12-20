@@ -1,12 +1,11 @@
 # Ghostty terminal configuration (~/.config/ghostty/config)
-# Migrated from iTerm2 "Default Login Shell" profile + shell/.palette.sh.
 
 # ─── Typography ──────────────────────────────────────────────────────────────
 font-family = FiraCode Nerd Font
 font-size = 14
 font-thicken = true
 
-# ─── Colors (iTerm2 background/cursor + softened ANSI palette) ───────────────
+# ─── Colors (keep palette 0..15 aligned with shell/.palette.sh) ──────────────
 background = #020202
 foreground = #dbdbdb
 cursor-color = #ff9200
@@ -42,7 +41,8 @@ scrollback-limit = 25000000
 copy-on-select = clipboard
 macos-option-as-alt = left
 shell-integration = detect
-shell-integration-features = cursor,sudo,title,ssh-env,ssh-terminfo
+# Omit ssh-terminfo (known to re-execute remote commands on affected Ghostty builds)
+shell-integration-features = cursor,sudo,title,ssh-env
 
 # ─── Keybindings (macOS Natural Text Editing + Shift+Enter newline) ──────────
 keybind = shift+enter=text:\n

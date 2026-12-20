@@ -4,13 +4,13 @@
 
 - Clone this repo directly to `~/dotfiles` (outside Google Drive / iCloud / Dropbox).
 - **macOS:** Install Xcode Command Line Tools (`xcode-select --install`) if not present.
-- **Ubuntu 26.04+:** Ensure `curl`, `git`, and `python3` are available.
+- **Ubuntu:** Ensure `curl`, `git`, and `python3` are available.
 
 ## 2. Automated Bootstrap (`./dot`)
 
 ```bash
 cd ~/dotfiles
-./dot plan              # Dry-run preview
+./dot diff              # Dry-run preview (read-only)
 ./dot apply             # Full apply (use --test for fast VM smoke test)
 ./dot doctor            # Verify symlinks, binaries, and OS settings
 ```
@@ -36,7 +36,7 @@ Create these only on machines that need them:
    - **Z-Library** — manual desktop app download (optional).
    - **LearnHarness** — manual app install/transfer (optional).
 
-## 5. Manual Post-Install Steps (Ubuntu 26.04 / GNOME 50)
+## 5. Manual Post-Install Steps (Ubuntu / GNOME)
 
 1. **1Password:** Sign in and enable SSH agent (`~/.1password/agent.sock`).
 2. **Toshy (macOS keyboard muscle memory):** From a **desktop Wayland terminal (Ghostty)** — not headless SSH — run:
