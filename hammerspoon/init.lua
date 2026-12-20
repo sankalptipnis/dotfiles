@@ -137,7 +137,7 @@ local applicationHotkeys = {
     o = "Obsidian",
     p = "1Password",
     s = "Safari",
-    t = "T3 Code (Beta)",
+    t = "T3 Code (Nightly)",
     v = "Visual Studio Code",
     z = "Zed",
 }

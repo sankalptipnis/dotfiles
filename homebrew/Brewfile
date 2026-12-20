@@ -108,7 +108,7 @@ cask 'ghostty'
 cask 'visual-studio-code'
 cask 'zed'
 cask 'sublime-text'
-cask 't3-code'
+cask 't3-code@nightly'
 
 # Browsers, security & mesh VPN
 cask 'google-chrome'
