@@ -2,14 +2,14 @@
 name: council
 description: >-
   Convene a 3-model T3 Code council — Gemini 4 Neon, Claude Opus 5.5, and
-  GPT-6.2 Astra (all on high reasoning/effort) — via parallel delegate_task
+  GPT-6.3 Astra (all on high reasoning/effort) — via parallel delegate_task
   subagents, then synthesize their findings into a prioritized summary ranked
   by importance and impact. Use when the user asks for a council, multi-model
   second opinion, or parallel multi-agent analysis of a decision, bug, design,
   plan, or codebase question. Do not trigger for ordinary single-agent coding
   tasks unless requested.
 metadata:
-  short-description: Run a 3-model council (Neon, Opus 5.5, Astra 6.2 on high) and rank findings
+  short-description: Run a 3-model council (Neon, Opus 5.5, Astra 6.3 on high) and rank findings
 ---
 
 # Council
@@ -24,7 +24,7 @@ Unless the user explicitly overrides the models or settings, always convene thes
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | **Gemini 4 Neon** | `antigravity` | `gemini-4-neon` | `{"thought_level": "high"}` |
 | 2 | **Claude Opus 5.5** | `claudeAgent` | `claude-opus-5-5` | `{"effort": "high"}` |
-| 3 | **GPT-6.2 Astra** | `codex` | `gpt-6.2-astra` | `{"reasoningEffort": "high"}` |
+| 3 | **GPT-6.3 Astra** | `codex` | `gpt-6.3-astra` | `{"reasoningEffort": "high"}` |
 
 ## 2. Preflight & Parallel Launch
 
@@ -32,7 +32,7 @@ Unless the user explicitly overrides the models or settings, always convene thes
    - If any of the 3 providers or models is unavailable or unauthenticated (for example, `canRunChildTask: false`), **report the exact constraint to the user immediately** and ask how they want to proceed. Do **not** silently swap models, lower effort, or fall back to native subagents.
 2. **Launch all 3 in parallel in a single turn** using `delegate_task` with `mode: "async"` (and `isolation: "shared"` by default; use `isolation: "worktree"` only if the user explicitly asks the council to edit code in parallel):
    - Set `target` for each seat to the exact `providerInstanceId`, `model`, and `options` in the roster table above.
-   - Set an appropriate `role` (`research`, `review`, `design`, `test`, `implementation`, or `general`) and clear `title` (e.g., `Council — Gemini 4 Neon`, `Council — Claude Opus 5.5`, `Council — GPT-6.2 Astra`).
+   - Set an appropriate `role` (`research`, `review`, `design`, `test`, `implementation`, or `general`) and clear `title` (e.g., `Council — Gemini 4 Neon`, `Council — Claude Opus 5.5`, `Council — GPT-6.3 Astra`).
 3. **Wait reactively**: Follow the `next` guidance returned by `delegate_task` and end your turn to wait for completion notifications. Do **not** poll `task_status` or sleep in a loop. Once woken with results available, read each completed delegate's summary.
 
 ### Subagent Brief Rules
@@ -62,11 +62,11 @@ Once all 3 delegates return (if one fails or errors out, note the failure explic
    - **P1 — High Importance**: Primary recommendations, major improvements, or highest-leverage actions.
    - **P2 — Medium Priority**: Worthwhile secondary improvements, refactors, or follow-ups.
    - **P3 — Low / Optional**: Minor polish or nice-to-have observations.
-   - For every item, state **what matters and why**, include **concrete evidence**, and tag **council support by model** (e.g., `3/3 — Neon, Opus 5.5, Astra 6.2`, `2/3 — Neon, Astra 6.2`, or `1/3 — Opus 5.5`).
+   - For every item, state **what matters and why**, include **concrete evidence**, and tag **council support by model** (e.g., `3/3 — Neon, Opus 5.5, Astra 6.3`, `2/3 — Neon, Astra 6.3`, or `1/3 — Opus 5.5`).
    - **Never bury a critical minority catch**: A single model spotting a real P0/P1 risk outranks a unanimous P2/P3 observation.
 
 3. **Key Disagreements & Trade-offs**
-   - Highlight where Neon, Opus 5.5, and Astra 6.2 diverged, why they disagreed, and your recommended resolution (or the specific decision needed from the user).
+   - Highlight where Neon, Opus 5.5, and Astra 6.3 diverged, why they disagreed, and your recommended resolution (or the specific decision needed from the user).
 
 ## 4. Follow-Through
 
