@@ -4,6 +4,7 @@ $include /etc/inputrc
 "\e[B": history-search-forward  # down key
 
 set colored-stats On
+set echo-control-characters Off
 set completion-ignore-case On
 set completion-prefix-display-length 3
 set mark-symlinked-directories On

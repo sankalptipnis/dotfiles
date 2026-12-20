@@ -9,8 +9,8 @@ alias .....="cd ../../../.."
 # Directory shortcuts
 alias dl="cd ~/Downloads"
 alias dt="cd ~/Desktop"
-alias drive="cd ~/Drive"             # TODO: finalize once athena Drive/Obsidian layout is settled
-alias notes="cd ~/Drive/Notes"       # TODO: finalize once athena Drive/Obsidian layout is settled
+alias drive="cd ~/Drive"             # Optional local Drive shortcut
+alias notes="cd ~/Drive/Notes"       # Optional local Notes shortcut
 alias cdot='cd "$DOTFILES_DIR"'
 alias vdot='code "$DOTFILES_DIR"'
 alias zdot='zed "$DOTFILES_DIR"'
@@ -110,9 +110,9 @@ alias gsw="git switch"
 alias grestore="git restore"
 alias gunstage="git restore --staged"
 alias vdiff="code --diff"
-alias zdiff="zed --diff"
+alias zediff="zed --diff"
 alias lg="lazygit"
-alias ld="lazydocker"
+alias lzd="lazydocker"
 
 alias glog1="git log --graph --abbrev-commit --decorate --format=format:'%C(bold brightblue)%h%C(reset) - %C(bold brightgreen)(%ar)%C(reset) %C(white)%s%C(reset) %C(dim white)- %an%C(reset)%C(auto)%d%C(reset)'"
 alias glog2="git log --graph --abbrev-commit --decorate --format=format:'%C(bold brightblue)%h%C(reset) - %C(bold brightcyan)%aD%C(reset) %C(bold brightgreen)(%ar)%C(reset)%C(auto)%d%C(reset)%n''          %C(white)%s%C(reset) %C(dim white)- %an%C(reset)'"
@@ -129,7 +129,7 @@ alias up="topgrade"
 alias updry="topgrade -n"
 
 # Misc
-alias weather='curl -s wttr.in'
+alias weather='curl -fsSL https://wttr.in'
 
 # macOS-only aliases
 if [[ "$OSTYPE" == darwin* ]]; then

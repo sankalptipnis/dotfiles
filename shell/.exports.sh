@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 
 # Dynamic default editor:
-# - Local desktop or inside Zed's Remote-SSH terminal -> `zed --wait`
-# - Plain headless SSH session -> `nvim` (fallback `vi`)
-if [[ -z "${SSH_CONNECTION:-}" || -n "${ZED_TERM:-}" ]] && command -v zed >/dev/null 2>&1; then
+# - Local desktop session -> `zed --wait` (on Linux, also require DISPLAY or WAYLAND_DISPLAY)
+# - Any SSH / Remote-SSH / headless session -> `nvim` (fallback `vi`)
+_has_local_gui=0
+if [[ -z "${SSH_CONNECTION:-}" ]]; then
+	if [[ "$OSTYPE" == darwin* || -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+		_has_local_gui=1
+	fi
+fi
+if (( _has_local_gui )) && command -v zed >/dev/null 2>&1; then
 	export EDITOR='zed --wait'
 	export VISUAL='zed --wait'
 elif command -v nvim >/dev/null 2>&1; then
@@ -13,14 +19,18 @@ else
 	export EDITOR='vi'
 	export VISUAL='vi'
 fi
+unset _has_local_gui
 
 # Make Python use UTF-8 encoding for output to stdin, stdout, and stderr
 export PYTHONIOENCODING='UTF-8'
 
-# Pager & colored man pages via `bat` (fallback `less -X`)
+# Pager & colored man pages via `bat` / `batcat` (fallback `less -X`)
 export LESS='-RFX'
 if command -v bat >/dev/null 2>&1; then
 	export MANPAGER="sh -c 'col -bx | bat -l man -p'"
+	export MANROFFOPT='-c'
+elif command -v batcat >/dev/null 2>&1; then
+	export MANPAGER="sh -c 'col -bx | batcat -l man -p'"
 	export MANROFFOPT='-c'
 else
 	export MANPAGER='less -X'

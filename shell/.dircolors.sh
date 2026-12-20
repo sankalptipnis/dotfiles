@@ -2,6 +2,7 @@ COLOR tty
 
 TERM alacritty
 TERM alacritty-direct
+TERM xterm-ghostty
 TERM ansi
 TERM *color*
 TERM con[0-9]*x[0-9]*
@@ -149,26 +150,35 @@ STICKY 01;94					# st: dir with the sticky bit set (+t) and not other-writable
 .zshrc 1;32
 
 #+--- Code ---+
-.md 1;32 
+.md 1;32
 .xml 1;32
-.py 1;32 
+.py 1;32
 .cpp 1;32
 .hpp 1;32
 .tex 1;32
 .bib 1;32
 .lua 1;32
-.js 1;32 
-.c 1;32  
-.h 1;32  
-.cs 1;32 
+.js 1;32
+.jsx 1;32
+.ts 1;32
+.tsx 1;32
+.rs 1;32
+.go 1;32
+.sql 1;32
+.c 1;32
+.h 1;32
+.cs 1;32
 .java 1;32
 .php 1;32
 .rb 1;32
 
 #+--- Data ---+
 .json 0;95
+.jsonl 0;95
 .csv 0;95
 .yaml 0;95
+.yml 0;95
+.toml 0;95
 .h5 0;95
 
 #+--- Documents ---+

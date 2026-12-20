@@ -4,11 +4,10 @@
 #
 # The prompt (.colors.sh), LS_COLORS (.dircolors.sh) and most CLI tools only
 # pick a slot by number, and the terminal decides the actual colour. Sending
-# the palette from here (with the OSC 4 escape code) makes every terminal that
-# supports it look the same (iTerm, VS Code, T3 Code, ...) without setting the
-# palette up in each app.
+# the palette from here (with the OSC 4 escape code) keeps terminals like
+# VS Code and T3 Code aligned with ghostty/config automatically.
 #
-# Values taken from the iTerm "Default Login Shell" profile.
+# Keep in sync with `ghostty/config` (palette 0..15).
 
 PALETTE=(
 	"#14191e" # 0  black
@@ -37,14 +36,13 @@ apply_palette() {
 		seq+=$'\e]4;'"${i};${hex}"$'\a'
 		i=$((i + 1))
 	done
-	# Write straight to the terminal, so the codes never end up in piped
-	# output or trip powerlevel10k's instant prompt check in zsh.
+	# Write straight to /dev/tty so escape sequences never pollute piped output.
 	{ printf '%s' "$seq" > /dev/tty; } 2> /dev/null
 }
 
-# Only in interactive shells with a terminal. tmux and screen would need the
-# codes wrapped, and the Linux console uses different ones, so skip those.
-if [[ $- == *i* ]] && { : > /dev/tty; } 2> /dev/null; then
+# Only in interactive shells with a terminal. Skip Ghostty (already sets this
+# exact palette natively), multiplexers, and the Linux console.
+if [[ $- == *i* && "${TERM_PROGRAM:-}" != "ghostty" ]] && { : > /dev/tty; } 2> /dev/null; then
 	case "$TERM" in
 		dumb|linux|screen*|tmux*) ;;
 		*) apply_palette ;;

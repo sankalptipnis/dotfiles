@@ -10,7 +10,7 @@ Portable cross-OS workstation configuration for **macOS 27+ (Apple Silicon)** an
 - **Ghostty** terminal with custom softened ANSI palette and Natural Text Editing keybindings.
 - **Zed**, **VS Code**, **Sublime Text**, and **T3 Code** (custom theme `t3-clawd-custom` + portable skills).
 - **1Password SSH agent** (`~/.1password/agent.sock`) across both OSes.
-- **Declarative macOS setup:** `homebrew/Brewfile`, `homebrew/Masfile`, `macos/defaults.toml`, `macos/system.toml`, `macos/dock.toml`, `duti/Dutifile`, `hammerspoon/init.lua`, `linearmouse/linearmouse.json`, and `aerospace/aerospace.toml`.
+- **Declarative macOS setup:** `homebrew/Brewfile.core` (work-safe) + `homebrew/Brewfile.personal` (opt-in), `homebrew/Masfile`, `macos/defaults.toml`, `macos/system.toml`, `macos/dock.toml`, `duti/Dutifile`, `hammerspoon/init.lua`, `linearmouse/linearmouse.json`, and `aerospace/aerospace.toml`.
 - **Battle-tested Ubuntu 26.04.1 / GNOME 50 stack:** `linux/packages.toml` (stock `apt`, signed DEB822 repos, standalone `~/.local/bin` binaries + `bin/update-linux-binaries`, Flathub apps, GNOME 50 extensions, Nerd Fonts, and Toshy).
 
 ## Quick Start

@@ -66,24 +66,34 @@ ze() {
 
 # Open current directory (or given paths) in Finder / default file manager (cross-OS)
 o() {
-	local opener="open"
-	[[ "$OSTYPE" != darwin* ]] && opener="xdg-open"
-	if [[ $# -eq 0 ]]; then
-		"$opener" .
+	if [[ "$OSTYPE" == darwin* ]]; then
+		if [[ $# -eq 0 ]]; then
+			open .
+		else
+			open "$@"
+		fi
 	else
-		"$opener" "$@"
+		local target
+		if [[ $# -eq 0 ]]; then
+			nohup xdg-open . >/dev/null 2>&1 &
+		else
+			for target in "$@"; do
+				nohup xdg-open "$target" >/dev/null 2>&1 &
+			done
+		fi
 	fi
 }
 
 # Official Yazi shell wrapper: `q` exits and cd's into last visited dir (`Q` keeps old dir)
 y() {
-	local tmp cwd
-	tmp="$(mktemp -t "yazi-cwd.XXXXXX")"
-	yazi "$@" --cwd-file="$tmp"
-	if cwd="$(command cat -- "$tmp")" && [[ -n "$cwd" && "$cwd" != "$PWD" ]]; then
+	local tmp cwd rc=0
+	tmp="$(mktemp -t "yazi-cwd.XXXXXX")" || return 1
+	yazi "$@" --cwd-file="$tmp" || rc=$?
+	if cwd="$(command cat -- "$tmp" 2>/dev/null)" && [[ -n "$cwd" && "$cwd" != "$PWD" ]]; then
 		builtin cd -- "$cwd" || true
 	fi
 	rm -f -- "$tmp"
+	return "$rc"
 }
 
 # Fetch a per-project .gitignore template from gitignore.io (e.g. `gi tex > .gitignore`)

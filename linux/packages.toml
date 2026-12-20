@@ -1,5 +1,4 @@
 # Battle-tested Ubuntu 26.04.1 LTS (resolute) / GNOME 50 portable desktop stack
-# Source of truth verified live on `atlas` (see olympus/atlas/ubuntu-utilities-audit.md).
 # Portable & work-laptop-safe — zero homelab/server/GPU/Docker-host packages here.
 
 # ─── Stock Ubuntu 26.04 APT Packages ─────────────────────────────────────────
@@ -11,7 +10,7 @@ apt = [
   # Modern CLI & search
   "eza", "tree", "ripgrep", "fd-find", "bat", "fzf", "zoxide",
   # Git & dev
-  "git", "git-delta", "gh", "lazygit", "neovim", "jq", "tealdeer",
+  "git", "git-delta", "gh", "lazygit", "neovim", "jq", "tealdeer", "shellcheck",
   "hyperfine", "tokei", "moreutils", "nodejs", "npm",
   # System, disk, archives & bootstrap tools
   "btop", "gdu", "duf", "rsync", "openssh-client", "restic", "7zip", "xz-utils",

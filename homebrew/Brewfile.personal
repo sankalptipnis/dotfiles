@@ -1,0 +1,24 @@
+# Homebrew Personal Bundle — macOS 27+ (opt-in personal / non-work apps)
+# Kept separate from `homebrew/Brewfile.core` so the core bundle stays work-laptop-safe.
+# Run via `./dot apply brew-personal` or `brew bundle --file=homebrew/Brewfile.personal`.
+
+# Single third-party tap (tiling window manager trial)
+tap 'nikitabobko/tap'
+cask 'nikitabobko/tap/aerospace'
+
+# Personal communications, email & calendar
+cask 'mimestream'
+cask 'notion-calendar'
+cask 'whatsapp'
+
+# Personal AI desktop apps
+cask 'chatgpt'
+cask 'claude'
+
+# Personal cloud, media, VPN & mesh networking
+cask 'adguard'
+cask 'adguard-vpn'
+cask 'airflow'
+cask 'google-drive'
+cask 'spotify'
+cask 'tailscale-app'

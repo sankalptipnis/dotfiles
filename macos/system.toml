@@ -1,5 +1,5 @@
-# Declarative privileged macOS system settings (applied by `./dot apply` with sudo)
-# Note: Intentionally omits 2 AM `pmset` wake and AC `sleep 0` (backups use Restic + Backrest).
+# Declarative privileged macOS system settings (opt-in via `./dot apply system` with sudo)
+# Intentionally omits aggressive `pmset` wake/sleep overrides so laptops sleep normally.
 
 [firewall]
 enabled = true
@@ -18,4 +18,3 @@ unhide_paths = [
 
 [hostname]
 # Optional: set per-machine via `./dot apply --hostname <name>` rather than hardcoding here.
-# default = "athena"

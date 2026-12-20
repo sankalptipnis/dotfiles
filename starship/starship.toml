@@ -13,6 +13,8 @@ $directory\
 $git_branch\
 $git_status\
 $python\
+$direnv\
+$jobs\
 $cmd_duration\
 $line_break\
 $character"""
@@ -49,6 +51,15 @@ style = "bold green"
 format = 'via [${symbol}${pyenv_prefix}(${version} )(\($virtualenv\) )]($style)'
 detect_extensions = []
 detect_files = ["pyproject.toml", ".python-version", "uv.lock"]
+
+[direnv]
+disabled = false
+format = '[\[$symbol$loaded/$allowed\]]($style) '
+
+[jobs]
+symbol = "✦"
+style = "bold blue"
+format = "[$symbol$number]($style) "
 
 [cmd_duration]
 min_time = 2000

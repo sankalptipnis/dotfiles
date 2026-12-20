@@ -17,8 +17,11 @@ local function reloadOnChange(files)
         end
     end
 end
+-- Watch the resolved real directory so editing symlinked ~/dotfiles/hammerspoon/init.lua reloads
+local realInit = hs.fs.pathToAbsolute(hs.configdir .. "/init.lua")
+local watchDir = realInit and realInit:match("(.*/)") or (hs.configdir .. "/")
 -- Keep watcher global so Lua GC never collects it
-configWatcher = hs.pathwatcher.new(os.getenv("HOME") .. "/.hammerspoon/", reloadOnChange):start()
+configWatcher = hs.pathwatcher.new(watchDir, reloadOnChange):start()
 
 hs.notify.new({ title = "Hammerspoon", informativeText = "Config loaded", withdrawAfter = 1 }):send()
 

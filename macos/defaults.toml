@@ -17,7 +17,7 @@ AppleLocale = "en_GB@currency=GBP"
 AppleMeasurementUnits = "Centimeters"
 AppleMetricUnits = true
 AppleTemperatureUnit = "Celsius"
-AppleShowScrollBars = "WhenScrolling"
+AppleShowScrollBars = "Always"
 AppleShowAllExtensions = true
 NSNavPanelExpandedStateForSaveMode = true
 NSNavPanelExpandedStateForSaveMode2 = true
@@ -69,13 +69,13 @@ _FXShowPosixPathInTitle = true
 _FXSortFoldersFirst = true
 FXDefaultSearchScope = "SCcf"
 FXEnableExtensionChangeWarning = false
-FXPreferredViewStyle = "Nlsv"
+FXPreferredViewStyle = "clmv"
 NewWindowTarget = "PfHm"
 ShowExternalHardDrivesOnDesktop = true
 ShowRemovableMediaOnDesktop = true
 ShowMountedServersOnDesktop = false
 ShowHardDrivesOnDesktop = false
-QuitMenuItem = false
+QuitMenuItem = true
 
 [user."com.apple.desktopservices"]
 DSDontWriteNetworkStores = true
@@ -86,14 +86,18 @@ DSDontWriteUSBStores = true
 autohide = true
 autohide-delay = 0.0
 autohide-time-modifier = 0.25
-tilesize = 44
+tilesize = 46
 magnification = false
 minimize-to-application = true
 mineffect = "scale"
+mouse-over-hilite-stack = true
+enable-spring-load-actions-on-all-items = true
+show-process-indicators = true
+expose-animation-duration = 0.1
 show-recents = false
 showhidden = true
 mru-spaces = false
-expose-group-apps = true
+expose-group-by-app = false
 # Hot Corners: Bottom-Left = Mission Control (2), Bottom-Right = Desktop (4)
 wvous-bl-corner = 2
 wvous-bl-modifier = 0
@@ -124,7 +128,8 @@ disable-shadow = true
 ViewDefaultsKey = "Scientific"
 
 [user."com.apple.DiskUtility"]
-DUDebugMenuEnabled = true
+SidebarShowAllDevices = true
+"OperationProgress DetailsVisible" = true
 advanced-image-options = true
 
 [user."com.apple.ActivityMonitor"]

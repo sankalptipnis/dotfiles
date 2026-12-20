@@ -1,8 +1,6 @@
-# Homebrew Bundle — macOS (athena)
-# Portable & work-laptop-safe. Run via `./dot apply` or `brew bundle --file=homebrew/Brewfile`.
-
-# ─── Taps (only 1 third-party tap needed) ────────────────────────────────────
-tap 'nikitabobko/tap'
+# Homebrew Core Bundle — macOS 27+ (work-laptop-safe; zero third-party taps)
+# Personal / non-work apps live in `homebrew/Brewfile.personal`.
+# Run via `./dot apply` or `brew bundle --file=homebrew/Brewfile.core`.
 
 # ─── Cross-OS CLI Utilities & Runtimes ───────────────────────────────────────
 
@@ -31,12 +29,13 @@ brew 'direnv'
 brew 'fastfetch'
 brew 'terminal-notifier'
 
-# Editor, Git & GitHub
+# Editor, Git, GitHub & linting
 brew 'neovim'
 brew 'git'
 brew 'git-delta'
 brew 'gh'
 brew 'lazygit'
+brew 'shellcheck'
 
 # Structured data, docs & dev utils
 brew 'jq'
@@ -97,7 +96,7 @@ brew 'gzip'
 brew 'make'
 brew 'wget'
 
-# ─── Casks: Cross-OS Desktop Stack ───────────────────────────────────────────
+# ─── Casks: Core Workstation Apps ────────────────────────────────────────────
 
 # CLI casks
 cask '1password-cli'
@@ -109,33 +108,20 @@ cask 'zed'
 cask 'sublime-text'
 cask 't3-code'
 
-# Browsers, security & mesh VPN
+# Browsers, security & notes
 cask 'google-chrome'
 cask 'firefox'
 cask '1password'
-cask 'tailscale-app'
-
-# Notes, launcher, screenshots & media
 cask 'obsidian'
+
+# Launcher, screenshots, media & containers
 cask 'raycast'
 cask 'cleanshot'
 cask 'iina'
-
-# ─── Casks: macOS-Only Apps ──────────────────────────────────────────────────
-
-# Containers
 cask 'orbstack'
-
-# AI & communications
-cask 'claude'
-cask 'chatgpt'
-cask 'mimestream'
-cask 'notion-calendar'
-cask 'whatsapp'
 cask 'zoom'
 
 # Desktop, window, input & display
-cask 'nikitabobko/tap/aerospace'
 cask 'alt-tab'
 cask 'betterdisplay'
 cask 'bettertouchtool'
@@ -144,17 +130,12 @@ cask 'hammerspoon'
 cask 'linearmouse'
 cask 'thaw'  # Requires macOS 27+
 
-# Media, utilities & security
-cask 'adguard'
-cask 'adguard-vpn'
-cask 'airflow'
-cask 'google-drive'
+# Utilities, LaTeX & security
 cask 'latest'
 cask 'macpacker'
 cask 'mactex-no-gui'
 cask 'skim'
 cask 'soundsource'
-cask 'spotify'
 cask 'suspicious-package'
 
 # QuickLook plugins

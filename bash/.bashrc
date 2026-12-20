@@ -23,6 +23,8 @@ fi
 # Shell options
 shopt -s nocaseglob
 shopt -s histappend
+shopt -s histverify
+shopt -s cmdhist
 shopt -s cdspell
 shopt -s checkwinsize
 for option in autocd globstar; do
@@ -30,18 +32,18 @@ for option in autocd globstar; do
 done
 unset option
 
-# Cached init helper: regenerates cache only when the tool binary is newer
+# Cached init helper: regenerates cache when the tool binary or .bashrc is newer
 _dot_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/dot"
 _source_cached_init() {
 	local name="$1" bin="$2"
 	shift 2
 	local cache="$_dot_cache_dir/${name}.bash"
-	if [[ ! -r "$cache" || "$bin" -nt "$cache" ]]; then
+	if [[ ! -r "$cache" || "$bin" -nt "$cache" || "$DOTFILES_DIR/bash/.bashrc" -nt "$cache" ]]; then
 		mkdir -p "$_dot_cache_dir"
-		if "$bin" "$@" > "${cache}.tmp" 2>/dev/null; then
-			mv -f "${cache}.tmp" "$cache"
+		if "$bin" "$@" > "${cache}.tmp.$$" 2>/dev/null; then
+			mv -f "${cache}.tmp.$$" "$cache"
 		else
-			rm -f "${cache}.tmp"
+			rm -f "${cache}.tmp.$$"
 			return 1
 		fi
 	fi
@@ -107,7 +109,8 @@ if _fzf_bin="$(command -v fzf)"; then
 			cd|cdls|rmdir)
 				fzf --preview 'if command -v eza >/dev/null 2>&1; then eza --tree --level=2 --color=always --group-directories-first {} | head -200; elif command -v tree >/dev/null 2>&1; then tree -C -L 2 {} | head -200; else ls -la {}; fi' --preview-window=right:50% "$@" ;;
 			export|unset)
-				fzf --preview "eval 'echo \$'{}" "$@" ;;
+				# Avoid previewing env-var values (may contain tokens/secrets during screen share)
+				fzf "$@" ;;
 			ssh)
 				fzf --preview "ssh -G {} 2>/dev/null | grep -E '^(hostname|user|port|proxyjump|identityfile) '" --preview-window=right:50% "$@" ;;
 			kill)

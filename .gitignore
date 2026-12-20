@@ -1,6 +1,6 @@
 # macOS & Google Drive
 .DS_Store
-Icon?
+Icon[[:cntrl:]]
 .tmp.driveupload
 .tmp.drivedownload
 
@@ -9,6 +9,10 @@ __pycache__/
 *.py[cod]
 
 # Sublime Text generated cache
+sublime-text/User/Package Control.cache/
+sublime-text/User/Package Control.ca-certs/
+sublime-text/User/Package Control.ca-list
+sublime-text/User/Package Control.system-ca-bundle
 sublime-text/User/Package Control.user-ca-bundle
 sublime-text/User/Package Control.last-run
 sublime-text/User/Package Control.merged-ca-bundle
