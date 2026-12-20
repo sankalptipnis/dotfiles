@@ -134,13 +134,6 @@ renametab() {
 	printf '\033]0;%s\007' "$1"
 }
 
-# Use Git's colored diff (with delta) outside a repo without shadowing `diff` or `gdiff`
-if command -v git >/dev/null 2>&1; then
-	gdiffni() {
-		git diff --no-index "$@"
-	}
-fi
-
 # macOS-only helpers
 if [[ "$OSTYPE" == darwin* ]]; then
 	# Change working directory to the top-most Finder window location
