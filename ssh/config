@@ -1,9 +1,11 @@
 Include ~/.ssh/config.local
 
-# Use local 1Password SSH agent only in local sessions (never override a forwarded
-# agent when SSH'd into another desktop that also runs 1Password). On macOS, `./dot`
-# symlinks ~/.1password/agent.sock -> ~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock.
-Match exec "test -S ~/.1password/agent.sock && test -z \"$SSH_CONNECTION\""
+# Use local 1Password SSH agent only in local interactive desktop sessions:
+# - skips when the socket is absent
+# - skips inside inbound SSH sessions (never overrides a forwarded agent)
+# - on Linux, skips headless services/cron without DISPLAY or WAYLAND_DISPLAY
+# On macOS, `./dot` symlinks ~/.1password/agent.sock -> ~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock.
+Match exec "test -S ~/.1password/agent.sock && test -z \"$SSH_CONNECTION\" && (test \"$(uname -s)\" = Darwin || test -n \"$DISPLAY$WAYLAND_DISPLAY\")"
     IdentityAgent ~/.1password/agent.sock
 
 # Keep global defaults safe across laptop sleep, Wi-Fi switches, and Remote-SSH.
