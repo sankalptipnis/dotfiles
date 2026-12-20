@@ -37,6 +37,9 @@
     "[python]": {
         "editor.defaultFormatter": "charliermarsh.ruff"
     },
+    "[markdown]": {
+        "files.trimTrailingWhitespace": false
+    },
     "markdown.extension.math.enabled": false,
     "markdown-preview-enhanced.mathRenderingOption": "MathJax",
     "markdown-preview-enhanced.previewTheme": "atom-dark.css",

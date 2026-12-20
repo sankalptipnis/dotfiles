@@ -1,0 +1,4 @@
+{
+	// Preserve two-space Markdown hard line breaks (matches Zed and VS Code)
+	"trim_trailing_white_space_on_save": "none"
+}
