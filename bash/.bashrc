@@ -12,9 +12,18 @@ export DOTFILES_DIR="${DOTFILES_DIR:-$HOME/dotfiles}"
 # Load history settings
 [[ -r "$DOTFILES_DIR/bash/.bash_hist.bash" ]] && source "$DOTFILES_DIR/bash/.bash_hist.bash"
 
-# Add tab completion for Bash commands (macOS Homebrew or Ubuntu system)
-# Note: bash-completion parses ~/.ssh/config + Include files natively.
+_dot_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/dot"
+
+# Add tab completion for Bash commands (macOS Homebrew or Ubuntu system).
+# On Homebrew, redirect etc/bash_completion.d into a lazy completions dir so
+# tool completions load on first <Tab> instead of eagerly at shell startup.
 if [[ -n "${HOMEBREW_PREFIX:-}" && -r "$HOMEBREW_PREFIX/etc/profile.d/bash_completion.sh" ]]; then
+	export BASH_COMPLETION_COMPAT_DIR="/dev/null"
+	export BASH_COMPLETION_USER_DIR="$_dot_cache_dir/bash-completion"
+	if [[ -d "$HOMEBREW_PREFIX/etc/bash_completion.d" && ! -L "$BASH_COMPLETION_USER_DIR/completions" ]]; then
+		mkdir -p "$BASH_COMPLETION_USER_DIR"
+		ln -sfn "$HOMEBREW_PREFIX/etc/bash_completion.d" "$BASH_COMPLETION_USER_DIR/completions"
+	fi
 	source "$HOMEBREW_PREFIX/etc/profile.d/bash_completion.sh"
 elif [[ -r /usr/share/bash-completion/bash_completion ]]; then
 	source /usr/share/bash-completion/bash_completion
@@ -33,7 +42,6 @@ done
 unset option
 
 # Cached init helper: regenerates cache when empty or when the tool binary / .bashrc is newer
-_dot_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/dot"
 _source_cached_init() {
 	local name="$1" bin="$2"
 	shift 2
