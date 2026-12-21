@@ -26,10 +26,12 @@ from dot.engine import (
     SYNCED,
     UNTRACKED,
     Change,
+    FileLock,
     ModuleHandler,
     ModuleResult,
     run_cmd,
 )
+from dot.files import backup_destination
 
 
 # ─── Parsers (Brewfile, Masfile, Codefile) ───────────────────────────────────
@@ -40,6 +42,20 @@ _BREW_LINE_RE = re.compile(
 _MAS_LINE_RE = re.compile(
     r"""^mas\s+(['"])([^'"]+)\1\s*,\s*id:\s*(\d+)\s*$"""
 )
+
+_APT_NONINTERACTIVE_PREFIX = [
+    "sudo",
+    "-n",
+    "env",
+    "DEBIAN_FRONTEND=noninteractive",
+    "apt-get",
+]
+_APT_DPKG_OPTS = [
+    "-o",
+    "Dpkg::Options::=--force-confdef",
+    "-o",
+    "Dpkg::Options::=--force-confold",
+]
 
 
 def _strip_comment(line: str) -> str:
@@ -107,6 +123,15 @@ def parse_codefile(path: Path) -> List[str]:
     return exts
 
 
+def _http_get_bytes(url: str, *, timeout: int = 30, headers: Optional[Dict[str, str]] = None) -> bytes:
+    hdrs = {"User-Agent": "dot/2.0"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
 # ─── macOS Homebrew, MAS & VS Code Handlers ──────────────────────────────────
 
 
@@ -172,7 +197,6 @@ class BrewHandler(ModuleHandler):
             st = SYNCED if short_brew_name(cask) in inst_casks else MISSING
             changes.append(Change(module=spec.name, item=f"cask:{cask}", status=st, requires_sudo=(st == MISSING), meta={"brewfile": bf_path}))
 
-        # Informational untracked items (leaves only for formulae!)
         for extra in sorted(leaves - decl_formulae):
             changes.append(Change(module=spec.name, item=f"brew:{extra}", status=UNTRACKED))
         for extra in sorted(inst_casks - decl_casks):
@@ -189,13 +213,22 @@ class BrewHandler(ModuleHandler):
         errors: List[str] = []
 
         if not brew_bin:
-            install_script = (
-                "NONINTERACTIVE=1 /bin/bash -c "
-                '"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
-            )
-            res = run_cmd(["/bin/bash", "-c", install_script], ctx, capture=False)
+            # Download installer completely before executing (no silent `$(curl)` failure)
+            try:
+                script_bytes = _http_get_bytes(
+                    "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh",
+                    timeout=30,
+                )
+            except Exception as exc:
+                return ModuleResult(module=spec.name, ok=False, errors=[f"Failed downloading Homebrew installer: {exc}"])
+
+            with tempfile.TemporaryDirectory(prefix="dot-brew-") as td:
+                script_path = Path(td) / "install.sh"
+                script_path.write_bytes(script_bytes)
+                res = run_cmd(["/bin/bash", str(script_path)], ctx, capture=False, env={"NONINTERACTIVE": "1"})
             if res.returncode != 0:
-                return ModuleResult(module=spec.name, ok=False, errors=["Homebrew installer failed"])
+                return ModuleResult(module=spec.name, ok=False, errors=[f"Homebrew installer failed (rc={res.returncode})"])
+
             prefix = default_homebrew_prefix(ctx.arch)
             os.environ["PATH"] = f"{prefix / 'bin'}:{prefix / 'sbin'}:{os.environ.get('PATH', '')}"
             brew_bin = _find_brew(ctx)
@@ -376,32 +409,42 @@ class VscodeExtHandler(ModuleHandler):
 
 
 def dearmor_pgp_key(armored: str) -> bytes:
-    """Convert an ASCII-armored PGP public key into binary keyring bytes using stdlib base64."""
-    lines = armored.splitlines()
-    in_body = False
+    """Decode ALL ASCII-armored PGP public-key blocks into concatenated binary keyring bytes."""
+    chunks: List[bytes] = []
+    in_block = False
+    in_headers = False
     b64_lines: List[str] = []
-    for raw in lines:
+
+    for raw in armored.splitlines():
         line = raw.strip()
         if line.startswith("-----BEGIN PGP "):
-            in_body = True
+            in_block = True
+            in_headers = True
+            b64_lines = []
             continue
         if line.startswith("-----END PGP "):
-            break
-        if not in_body:
+            if in_block and b64_lines:
+                chunks.append(base64.b64decode("".join(b64_lines), validate=True))
+            in_block = False
+            in_headers = False
+            b64_lines = []
+            continue
+        if not in_block:
             continue
         if not line:
-            # Blank line separates armor headers from base64 body
+            in_headers = False
             continue
-        if ":" in line and not b64_lines:
-            # Header line like Version: / Comment:
+        if in_headers and ":" in line:
             continue
+        in_headers = False
         if line.startswith("="):
-            # CRC24 checksum line
+            # CRC24 line
             continue
         b64_lines.append(line)
-    if not b64_lines:
+
+    if not chunks:
         raise ValueError("No PGP ASCII-armor base64 payload found")
-    return base64.b64decode("".join(b64_lines))
+    return b"".join(chunks)
 
 
 def format_deb822_sources(repo: Dict[str, Any]) -> str:
@@ -420,21 +463,21 @@ def format_deb822_sources(repo: Dict[str, Any]) -> str:
 
 
 def _installed_dpkg_set(ctx: Context) -> set:
-    res = run_cmd(["dpkg-query", "-W", "-f=${Package}\t${Status}\n"], ctx)
+    res = run_cmd(["dpkg-query", "-W", "-f=${Package}\t${db:Status-Status}\n"], ctx)
     if res.returncode != 0:
-        return set()
+        raise RuntimeError(f"dpkg-query failed (rc={res.returncode}): {(res.stderr or '').strip()}")
     pkgs = set()
     for line in res.stdout.splitlines():
         parts = line.split("\t", 1)
-        if len(parts) == 2 and "install ok installed" in parts[1]:
+        if len(parts) == 2 and parts[1].strip() == "installed":
             pkgs.add(parts[0].strip())
     return pkgs
 
 
 def _sudo_write_bytes(ctx: Context, dst: Path, content: bytes, mode: str = "0644") -> None:
-    run_cmd(["sudo", "install", "-d", "-m", "0755", str(dst.parent)], ctx, check=True)
-    run_cmd(["sudo", "tee", str(dst)], ctx, input_data=content, check=True)
-    run_cmd(["sudo", "chmod", mode, str(dst)], ctx, check=True)
+    run_cmd(["sudo", "-n", "install", "-d", "-m", "0755", str(dst.parent)], ctx, check=True)
+    run_cmd(["sudo", "-n", "tee", str(dst)], ctx, input_data=content, check=True)
+    run_cmd(["sudo", "-n", "chmod", mode, str(dst)], ctx, check=True)
 
 
 class LinuxReposHandler(ModuleHandler):
@@ -506,8 +549,7 @@ class LinuxReposHandler(ModuleHandler):
                     keyring = Path(repo["keyring"])
                     sources = Path(repo["sources_file"])
                     if not (keyring.is_file() and keyring.stat().st_size > 0):
-                        req = urllib.request.Request(repo["key_url"], headers={"User-Agent": "dot/2.0"})
-                        raw_key = urllib.request.urlopen(req, timeout=20).read()
+                        raw_key = _http_get_bytes(repo["key_url"], timeout=20)
                         if b"-----BEGIN PGP " in raw_key:
                             key_bytes = dearmor_pgp_key(raw_key.decode("utf-8"))
                         else:
@@ -519,7 +561,7 @@ class LinuxReposHandler(ModuleHandler):
 
                     if repo.get("debconf_preseed"):
                         run_cmd(
-                            ["sudo", "debconf-set-selections"],
+                            ["sudo", "-n", "debconf-set-selections"],
                             ctx,
                             input_data=(repo["debconf_preseed"] + "\n").encode("utf-8"),
                             check=True,
@@ -533,7 +575,7 @@ class LinuxReposHandler(ModuleHandler):
                 errors.append(f"{ch.item}: {exc}")
 
         if repo_changed and not errors:
-            res = run_cmd(["sudo", "apt-get", "update"], ctx, capture=False)
+            res = run_cmd([*_APT_NONINTERACTIVE_PREFIX, "update"], ctx, capture=False)
             if res.returncode != 0:
                 errors.append(f"apt-get update failed (rc={res.returncode})")
 
@@ -553,7 +595,6 @@ class LinuxAptHandler(ModuleHandler):
         changes: List[Change] = []
 
         desired_pkgs: List[str] = list(cfg.get("apt", []))
-        # Include DEB822 repo packages ONLY for repos whose sources_file is present
         for repo in cfg.get("deb822_repos", []):
             if Path(repo["sources_file"]).is_file():
                 desired_pkgs.extend(repo.get("packages", []))
@@ -595,12 +636,11 @@ class LinuxAptHandler(ModuleHandler):
         applied = 0
 
         if apt_pkgs:
-            env = {"DEBIAN_FRONTEND": "noninteractive"}
-            r_upd = run_cmd(["sudo", "apt-get", "update"], ctx, capture=False, env=env)
+            r_upd = run_cmd([*_APT_NONINTERACTIVE_PREFIX, "update"], ctx, capture=False)
             if r_upd.returncode != 0:
                 errors.append(f"apt-get update failed (rc={r_upd.returncode})")
             else:
-                r_ins = run_cmd(["sudo", "apt-get", "install", "-y", *apt_pkgs], ctx, capture=False, env=env)
+                r_ins = run_cmd([*_APT_NONINTERACTIVE_PREFIX, "install", "-y", *_APT_DPKG_OPTS, *apt_pkgs], ctx, capture=False)
                 if r_ins.returncode != 0:
                     errors.append(f"apt-get install failed (rc={r_ins.returncode})")
                 else:
@@ -614,6 +654,8 @@ class LinuxAptHandler(ModuleHandler):
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     if os.path.islink(str(dst)):
                         os.unlink(str(dst))
+                    elif dst.exists():
+                        backup_destination(ctx, dst)
                     os.symlink(target, str(dst))
                     applied += 1
                 except OSError as exc:
@@ -636,13 +678,11 @@ def _github_latest_release(repo: str, ctx: Optional[Context] = None) -> Dict[str
         if res.returncode == 0 and res.stdout.strip():
             return json.loads(res.stdout)
     url = f"https://api.github.com/repos/{repo}/releases/latest"
-    headers = {"User-Agent": "dot/2.0", "Accept": "application/vnd.github+json"}
+    headers = {"Accept": "application/vnd.github+json"}
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return json.loads(_http_get_bytes(url, timeout=20, headers=headers).decode("utf-8"))
 
 
 def _verify_sha256_bytes(data: bytes, expected_hex: str, label: str) -> None:
@@ -660,17 +700,78 @@ def _find_checksum_in_release(release: Dict[str, Any], asset: Dict[str, Any]) ->
     if isinstance(digest, str) and digest.startswith("sha256:"):
         return digest
     asset_name = asset["name"]
+    asset_specific = f"{asset_name.lower()}.sha256"
     for cand in release.get("assets", []):
         cname = cand["name"].lower()
-        if any(tok in cname for tok in ("checksums", "sha256sum", f"{asset_name.lower()}.sha256")):
-            req = urllib.request.Request(cand["browser_download_url"], headers={"User-Agent": "dot/2.0"})
-            text = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", errors="replace")
+        if any(tok in cname for tok in ("checksums", "sha256sum", asset_specific)):
+            text = _http_get_bytes(cand["browser_download_url"], timeout=20).decode("utf-8", errors="replace")
             for line in text.splitlines():
                 parts = line.strip().split()
+                if not parts:
+                    continue
+                if len(parts) == 1 and cname == asset_specific and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+                    return parts[0].lower()
                 if len(parts) >= 2 and Path(parts[-1].lstrip("*")).name == asset_name:
                     if re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
                         return parts[0].lower()
     return None
+
+
+def _safe_extract_zip(zf: zipfile.ZipFile, dest: Path) -> None:
+    root = dest.resolve()
+    for info in zf.infolist():
+        # Reject zip symlinks (external_attr Unix mode bits in upper 16 bits)
+        unix_mode = info.external_attr >> 16
+        if stat.S_ISLNK(unix_mode):
+            raise RuntimeError(f"Refusing symlink entry in zip archive: {info.filename!r}")
+        if os.path.isabs(info.filename):
+            raise RuntimeError(f"Refusing absolute path in zip archive: {info.filename!r}")
+        target = (root / info.filename).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError as exc:
+            raise RuntimeError(f"Refusing zip path traversal entry: {info.filename!r}") from exc
+    zf.extractall(dest)
+
+
+def _safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
+    """Strictly validate every tar member (safe on Python 3.9 without tarfile.data_filter)."""
+    root = dest.resolve()
+    safe_members: List[tarfile.TarInfo] = []
+    for member in tf.getmembers():
+        if member.issym() or member.islnk():
+            raise RuntimeError(f"Refusing symlink/hardlink entry in tar archive: {member.name!r}")
+        if member.isdev() or member.isfifo() or not (member.isfile() or member.isdir()):
+            raise RuntimeError(f"Refusing non-regular/non-dir entry in tar archive: {member.name!r}")
+        if os.path.isabs(member.name):
+            raise RuntimeError(f"Refusing absolute path in tar archive: {member.name!r}")
+        target = (root / member.name).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError as exc:
+            raise RuntimeError(f"Refusing tar path traversal entry: {member.name!r}") from exc
+        member.mode &= 0o777
+        safe_members.append(member)
+
+    if hasattr(tarfile, "data_filter"):
+        tf.extractall(dest, members=safe_members, filter="data")
+    else:
+        tf.extractall(dest, members=safe_members)
+
+
+def _locate_extracted_binaries(root: Path, names: Sequence[str]) -> Dict[str, Path]:
+    found: Dict[str, Path] = {}
+    wanted = set(names)
+    for dirpath, _, filenames in os.walk(str(root)):
+        for fn in filenames:
+            if fn in wanted and fn not in found:
+                cand = Path(dirpath) / fn
+                if cand.is_file() and not cand.is_symlink():
+                    found[fn] = cand
+    missing = [n for n in names if n not in found]
+    if missing:
+        raise RuntimeError(f"Archive missing expected binaries: {', '.join(missing)}")
+    return found
 
 
 def install_github_binary_entry(entry: Dict[str, Any], local_bin: Path, ctx: Optional[Context] = None) -> str:
@@ -691,8 +792,7 @@ def install_github_binary_entry(entry: Dict[str, Any], local_bin: Path, ctx: Opt
     if not expected_sha:
         raise RuntimeError(f"{repo} ({asset['name']}): no SHA-256 digest or checksum asset found (fail-closed)")
 
-    req = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": "dot/2.0"})
-    payload = urllib.request.urlopen(req, timeout=60).read()
+    payload = _http_get_bytes(asset["browser_download_url"], timeout=60)
     _verify_sha256_bytes(payload, expected_sha, asset["name"])
 
     local_bin.mkdir(parents=True, exist_ok=True)
@@ -731,48 +831,6 @@ def install_github_binary_entry(entry: Dict[str, Any], local_bin: Path, ctx: Opt
             os.replace(str(stage), str(dst))
 
     return tag
-
-
-def _safe_extract_zip(zf: zipfile.ZipFile, dest: Path) -> None:
-    root = dest.resolve()
-    for info in zf.infolist():
-        target = (root / info.filename).resolve()
-        try:
-            target.relative_to(root)
-        except ValueError as exc:
-            raise RuntimeError(f"Refusing zip path traversal entry: {info.filename!r}") from exc
-    zf.extractall(dest)
-
-
-def _safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
-    root = dest.resolve()
-    for member in tf.getmembers():
-        if member.issym() or member.islnk():
-            continue
-        target = (root / member.name).resolve()
-        try:
-            target.relative_to(root)
-        except ValueError as exc:
-            raise RuntimeError(f"Refusing tar path traversal entry: {member.name!r}") from exc
-    if hasattr(tarfile, "data_filter"):
-        tf.extractall(dest, filter="data")
-    else:
-        tf.extractall(dest)
-
-
-def _locate_extracted_binaries(root: Path, names: Sequence[str]) -> Dict[str, Path]:
-    found: Dict[str, Path] = {}
-    wanted = set(names)
-    for dirpath, _, filenames in os.walk(str(root)):
-        for fn in filenames:
-            if fn in wanted and fn not in found:
-                cand = Path(dirpath) / fn
-                if cand.is_file():
-                    found[fn] = cand
-    missing = [n for n in names if n not in found]
-    if missing:
-        raise RuntimeError(f"Archive missing expected binaries: {', '.join(missing)}")
-    return found
 
 
 class LinuxBinsHandler(ModuleHandler):
@@ -831,6 +889,13 @@ class LinuxBinsHandler(ModuleHandler):
         return changes
 
     def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+        if ctx.arch != "x86_64" and any(c.meta.get("kind") == "github_binary" for c in changes):
+            return ModuleResult(
+                module=spec.name,
+                ok=False,
+                errors=[f"linux-bins github_binaries target x86_64, but host arch is {ctx.arch!r}"],
+            )
+
         local_bin = ctx.home / ".local" / "bin"
         fonts_root = ctx.home / ".local" / "share" / "fonts" / "NerdFonts"
         applied = 0
@@ -845,9 +910,17 @@ class LinuxBinsHandler(ModuleHandler):
                     applied += 1
                 elif kind == "installer":
                     entry: Dict[str, Any] = ch.meta["entry"]  # type: ignore[assignment]
-                    res = run_cmd(["/bin/bash", "-c", entry["command"]], ctx, capture=False)
+                    res = run_cmd(
+                        ["/bin/bash", "-euo", "pipefail", "-c", entry["command"]],
+                        ctx,
+                        capture=False,
+                        env={"HOME": str(ctx.home)},
+                    )
                     if res.returncode != 0:
                         raise RuntimeError(f"installer {entry['name']} exited {res.returncode}")
+                    check_path = local_bin / entry["check_bin"]
+                    if not (check_path.is_file() and os.access(str(check_path), os.X_OK)):
+                        raise RuntimeError(f"installer {entry['name']} finished but {check_path} is missing/not executable")
                     applied += 1
                 elif kind == "nerd_font":
                     family = str(ch.meta["family"])
@@ -868,7 +941,7 @@ def _install_nerd_font(family: str, version: str, fonts_root: Path, ctx: Context
     asset_name = f"{family}.tar.xz"
     url = f"https://github.com/ryanoasis/nerd-fonts/releases/download/{version}/{asset_name}"
     sha_url = f"https://github.com/ryanoasis/nerd-fonts/releases/download/{version}/SHA-256.txt"
-    sha_text = urllib.request.urlopen(urllib.request.Request(sha_url, headers={"User-Agent": "dot/2.0"}), timeout=20).read().decode("utf-8", errors="replace")
+    sha_text = _http_get_bytes(sha_url, timeout=20).decode("utf-8", errors="replace")
     expected_sha: Optional[str] = None
     for line in sha_text.splitlines():
         parts = line.strip().split()
@@ -878,52 +951,63 @@ def _install_nerd_font(family: str, version: str, fonts_root: Path, ctx: Context
     if not expected_sha:
         raise RuntimeError(f"Nerd Font {asset_name}: no SHA-256 entry in {version}/SHA-256.txt")
 
-    payload = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "dot/2.0"}), timeout=60).read()
+    payload = _http_get_bytes(url, timeout=60)
     _verify_sha256_bytes(payload, expected_sha, asset_name)
 
+    fonts_root.mkdir(parents=True, exist_ok=True)
     target_dir = fonts_root / family
-    target_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="dot-nf-") as tmp_str:
-        arc = Path(tmp_str) / asset_name
-        arc.write_bytes(payload)
-        with tarfile.open(arc, "r:xz") as tf:
-            _safe_extract_tar(tf, target_dir)
-    (target_dir / ".dot-version").write_text(f"{version}\n", encoding="utf-8")
+    stage_dir = fonts_root / f".{family}.dot-stage-{os.getpid()}"
+    if stage_dir.exists():
+        shutil.rmtree(str(stage_dir))
+    stage_dir.mkdir(parents=True)
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="dot-nf-") as tmp_str:
+            arc = Path(tmp_str) / asset_name
+            arc.write_bytes(payload)
+            with tarfile.open(arc, "r:xz") as tf:
+                _safe_extract_tar(tf, stage_dir)
+        (stage_dir / ".dot-version").write_text(f"{version}\n", encoding="utf-8")
+        if target_dir.exists() or target_dir.is_symlink():
+            if target_dir.is_dir() and not target_dir.is_symlink():
+                shutil.rmtree(str(target_dir))
+            else:
+                target_dir.unlink()
+        os.rename(str(stage_dir), str(target_dir))
+    except Exception:
+        if stage_dir.exists():
+            shutil.rmtree(str(stage_dir), ignore_errors=True)
+        raise
 
 
 def update_all_linux_binaries(ctx: Context, packages_toml: Path) -> int:
-    """Update all declared [[github_binaries]] in linux/packages.toml (invoked by bin/update-linux-binaries)."""
-    cfg = load_toml(packages_toml)
-    local_bin = ctx.home / ".local" / "bin"
-    failures = 0
-    for entry in cfg.get("github_binaries", []):
-        name = entry["name"]
-        try:
-            tag = install_github_binary_entry(entry, local_bin, ctx)
-            print(f"[ok] {name} -> {tag}")
-        except Exception as exc:
-            print(f"[fail] {name}: {exc}")
-            failures += 1
-    return 1 if failures else 0
+    """Update all declared [[github_binaries]] on Linux x86_64 (safe no-op on macOS)."""
+    if ctx.current_os != "linux":
+        print(f"update-linux-binaries: skipped (OS is {ctx.current_os!r}, not 'linux')")
+        return 0
+    if ctx.arch != "x86_64":
+        print(f"update-linux-binaries: unsupported Linux architecture {ctx.arch!r} (expected x86_64)")
+        return 1
+
+    with FileLock(ctx.state_dir / "lock"):
+        cfg = load_toml(packages_toml)
+        local_bin = ctx.home / ".local" / "bin"
+        failures = 0
+        for entry in cfg.get("github_binaries", []):
+            name = entry["name"]
+            try:
+                tag = install_github_binary_entry(entry, local_bin, ctx)
+                print(f"[ok] {name} -> {tag}")
+            except Exception as exc:
+                print(f"[fail] {name}: {exc}")
+                failures += 1
+        return 1 if failures else 0
 
 
 class LinuxDesktopHandler(ModuleHandler):
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
-        cfg = load_toml(ctx.repo_file(spec))
+    def _probe_user_desktop_items(self, ctx: Context, spec: ModuleSpec, cfg: Dict[str, Any]) -> List[Change]:
+        """Probe user-scoped Flatpaks and GNOME extensions (reused after fresh apt_desktop install)."""
         changes: List[Change] = []
-
-        installed_apt = _installed_dpkg_set(ctx)
-        for pkg in cfg.get("apt_desktop", []):
-            st = SYNCED if pkg in installed_apt else MISSING
-            changes.append(
-                Change(
-                    module=spec.name,
-                    item=f"apt-desktop:{pkg}",
-                    status=st,
-                    requires_sudo=(st == MISSING),
-                    meta={"kind": "apt_desktop", "pkg": pkg},
-                )
-            )
 
         fp = cfg.get("flatpak", {})
         flatpak_bin = ctx.which("flatpak")
@@ -938,7 +1022,8 @@ class LinuxDesktopHandler(ModuleHandler):
                     )
                 )
             else:
-                r_rem = run_cmd([flatpak_bin, "remotes", "--columns=name"], ctx)
+                # Query --user remotes specifically so system-only Flathub never masks missing --user remote
+                r_rem = run_cmd([flatpak_bin, "remotes", "--user", "--columns=name"], ctx)
                 remotes = {x.strip() for x in r_rem.stdout.splitlines() if x.strip()} if r_rem.returncode == 0 else set()
                 rname = fp.get("remote_name", "flathub")
                 st_rem = SYNCED if rname in remotes else MISSING
@@ -951,6 +1036,7 @@ class LinuxDesktopHandler(ModuleHandler):
                     )
                 )
 
+                # Check installed apps across both user & system scopes so system installs aren't duplicated
                 r_apps = run_cmd([flatpak_bin, "list", "--app", "--columns=application"], ctx)
                 inst_apps = {x.strip() for x in r_apps.stdout.splitlines() if x.strip()} if r_apps.returncode == 0 else set()
                 for app in fp.get("apps", []):
@@ -1004,25 +1090,50 @@ class LinuxDesktopHandler(ModuleHandler):
                             changes.append(Change(module=spec.name, item=f"gnome-ext:{ext}", status=st, detail="disable", meta={"kind": "gnome_ext", "action": "disable", "uuid": ext}))
         return changes
 
+    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+        cfg = load_toml(ctx.repo_file(spec))
+        changes: List[Change] = []
+
+        installed_apt = _installed_dpkg_set(ctx)
+        for pkg in cfg.get("apt_desktop", []):
+            st = SYNCED if pkg in installed_apt else MISSING
+            changes.append(
+                Change(
+                    module=spec.name,
+                    item=f"apt-desktop:{pkg}",
+                    status=st,
+                    requires_sudo=(st == MISSING),
+                    meta={"kind": "apt_desktop", "pkg": pkg},
+                )
+            )
+        changes.extend(self._probe_user_desktop_items(ctx, spec, cfg))
+        return changes
+
     def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
         apt_pkgs = [str(c.meta["pkg"]) for c in changes if c.meta.get("kind") == "apt_desktop"]
         applied = 0
         errors: List[str] = []
+        had_flatpak_before = bool(ctx.which("flatpak"))
 
         if apt_pkgs:
-            env = {"DEBIAN_FRONTEND": "noninteractive"}
-            r_upd = run_cmd(["sudo", "apt-get", "update"], ctx, capture=False, env=env)
+            r_upd = run_cmd([*_APT_NONINTERACTIVE_PREFIX, "update"], ctx, capture=False)
             if r_upd.returncode != 0:
                 errors.append(f"apt-get update failed (rc={r_upd.returncode})")
             else:
-                r_ins = run_cmd(["sudo", "apt-get", "install", "-y", *apt_pkgs], ctx, capture=False, env=env)
+                r_ins = run_cmd([*_APT_NONINTERACTIVE_PREFIX, "install", "-y", *_APT_DPKG_OPTS, *apt_pkgs], ctx, capture=False)
                 if r_ins.returncode != 0:
                     errors.append(f"apt-get install (desktop) failed (rc={r_ins.returncode})")
                 else:
                     applied += len(apt_pkgs)
 
+        # If apt_desktop just installed flatpak, re-probe user desktop items so Flatpak converges in 1 pass
+        user_changes = [c for c in changes if c.meta.get("kind") != "apt_desktop"]
+        if not errors and apt_pkgs and not had_flatpak_before and ctx.which("flatpak"):
+            cfg = load_toml(ctx.repo_file(spec))
+            user_changes = [c for c in self._probe_user_desktop_items(ctx, spec, cfg) if c.actionable]
+
         flatpak_bin = ctx.which("flatpak")
-        for ch in changes:
+        for ch in user_changes:
             kind = ch.meta.get("kind")
             if kind == "flatpak_remote" and flatpak_bin:
                 res = run_cmd([flatpak_bin, "remote-add", "--user", "--if-not-exists", str(ch.meta["name"]), str(ch.meta["url"])], ctx)

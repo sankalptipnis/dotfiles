@@ -1,8 +1,9 @@
-"""Login shell management (account DB check, /etc/shells registration, chsh/usermod)."""
+"""Login shell management (account DB check via pwd/dscl/getent, /etc/shells registration, chsh/usermod)."""
 
 from __future__ import annotations
 
-import getpass
+import os
+import pwd
 from pathlib import Path
 from typing import List, Optional
 
@@ -23,6 +24,11 @@ def desired_login_shell(ctx: Context) -> Path:
     if ctx.current_os == "macos":
         return default_homebrew_prefix(ctx.arch) / "bin" / "bash"
     return Path("/bin/bash")
+
+
+def current_username() -> str:
+    """Resolve invoking account username from UID database (never trusting $USER/$LOGNAME)."""
+    return pwd.getpwuid(os.getuid()).pw_name
 
 
 def current_account_shell(ctx: Context, user: str) -> Optional[str]:
@@ -85,8 +91,10 @@ class LoginShellHandler(ModuleHandler):
                 )
             )
 
-        user = getpass.getuser()
+        user = current_username()
         cur = current_account_shell(ctx, user)
+        if cur is None:
+            raise RuntimeError(f"Failed to query configured login shell for account {user!r}")
         if cur == str(target):
             changes.append(Change(module=spec.name, item=f"user-shell:{user}", status=SYNCED, detail=str(target)))
         else:
@@ -95,7 +103,7 @@ class LoginShellHandler(ModuleHandler):
                     module=spec.name,
                     item=f"user-shell:{user}",
                     status=DRIFTED,
-                    detail=f"{cur or '<unknown>'} -> {target}",
+                    detail=f"{cur} -> {target}",
                     requires_sudo=True,
                     meta={"kind": "chsh", "user": user, "target": str(target)},
                 )
@@ -105,21 +113,39 @@ class LoginShellHandler(ModuleHandler):
     def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
         applied = 0
         errors: List[str] = []
+        etc_shells_failed = False
+
         for ch in changes:
             kind = ch.meta.get("kind")
             try:
                 if kind == "etc_shells":
                     target = str(ch.meta["target"])
-                    run_cmd(["sudo", "tee", "-a", "/etc/shells"], ctx, input_data=(target + "\n").encode("utf-8"), check=True)
+                    etc_shells = Path("/etc/shells")
+                    prefix_nl = ""
+                    if etc_shells.is_file():
+                        raw = etc_shells.read_bytes()
+                        if raw and not raw.endswith(b"\n"):
+                            prefix_nl = "\n"
+                    run_cmd(
+                        ["sudo", "-n", "tee", "-a", "/etc/shells"],
+                        ctx,
+                        input_data=(prefix_nl + target + "\n").encode("utf-8"),
+                        check=True,
+                    )
                     applied += 1
                 elif kind == "chsh":
+                    if etc_shells_failed:
+                        errors.append("Skipped shell change because /etc/shells registration failed")
+                        continue
                     user = str(ch.meta["user"])
                     target = str(ch.meta["target"])
                     if ctx.current_os == "macos":
-                        run_cmd(["sudo", "chsh", "-s", target, user], ctx, check=True)
+                        run_cmd(["sudo", "-n", "chsh", "-s", target, user], ctx, check=True)
                     else:
-                        run_cmd(["sudo", "usermod", "-s", target, user], ctx, check=True)
+                        run_cmd(["sudo", "-n", "usermod", "-s", target, user], ctx, check=True)
                     applied += 1
             except Exception as exc:
+                if kind == "etc_shells":
+                    etc_shells_failed = True
                 errors.append(f"{ch.item}: {exc}")
         return ModuleResult(module=spec.name, ok=not errors, applied=applied, errors=errors)

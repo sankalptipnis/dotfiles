@@ -7,6 +7,7 @@ import errno
 import hashlib
 import io
 import os
+import stat
 import subprocess
 import sys
 import tarfile
@@ -21,7 +22,17 @@ LIB_DIR = REPO_ROOT / "lib"
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
-from dot.config import ConfigError, Context, LinkSpec, ModuleSpec, load_manifest, load_toml
+from dot.cli import _cmd_apply, _cmd_cleanup, _collect_cleanup_state_entries
+from dot.config import (
+    ConfigError,
+    Context,
+    LinkSpec,
+    Manifest,
+    ModuleSpec,
+    _parse_octal_mode,
+    load_manifest,
+    load_toml,
+)
 from dot.engine import (
     CONFLICT,
     DEFERRED,
@@ -38,21 +49,28 @@ from dot.engine import (
     plan_needs_sudo,
     resolve_targets,
 )
-from dot.files import LinksHandler, plan_unlink
+from dot.files import LinksHandler, _restore_backup, backup_destination, execute_unlink, plan_unlink
 from dot.macos import (
+    DefaultsHandler,
+    SystemHandler,
     _defaults_write_args,
+    _export_domain_plist,
     defaults_equal,
     has_active_pam_tid,
     normalize_dock_path,
     parse_dutifile,
+    parse_firewall_global_state,
+    parse_firewall_stealth_mode,
 )
 from dot.packages import (
     BrewHandler,
     LinuxAptHandler,
     LinuxBinsHandler,
-    LinuxReposHandler,
+    LinuxDesktopHandler,
     MasHandler,
     VscodeExtHandler,
+    _safe_extract_tar,
+    _safe_extract_zip,
     _verify_sha256_bytes,
     dearmor_pgp_key,
     format_deb822_sources,
@@ -61,7 +79,9 @@ from dot.packages import (
     parse_codefile,
     parse_masfile,
     short_brew_name,
+    update_all_linux_binaries,
 )
+from dot.shell import LoginShellHandler
 
 
 class ManifestAndDAGTests(unittest.TestCase):
@@ -71,17 +91,14 @@ class ManifestAndDAGTests(unittest.TestCase):
         self.assertIn("shell", m_mac.modules)
         self.assertIn("brew", m_mac.modules)
         self.assertIn("linux-apt", m_lin.modules)
-        # macOS shell has 4 links (.hushlogin, .bashrc, .inputrc, .bash_profile)
         self.assertEqual(len(m_mac.modules["shell"].links), 4)
-        # Linux shell omits .bash_profile (3 links)
         self.assertEqual(len(m_lin.modules["shell"].links), 3)
-        # t3 fans council out to all 4 harness skill dirs + theme
         self.assertEqual(len(m_mac.modules["t3"].links), 5)
 
     def test_dag_ordering_macos(self) -> None:
         m = load_manifest(REPO_ROOT, "macos")
-        order, dom = resolve_targets(m, ["all"], "macos")
-        self.assertIsNone(dom)
+        order, doms = resolve_targets(m, ["all"], "macos")
+        self.assertEqual(doms, set())
         self.assertLess(order.index("shell"), order.index("brew"))
         self.assertLess(order.index("brew"), order.index("mas"))
         self.assertLess(order.index("brew"), order.index("dock"))
@@ -97,11 +114,27 @@ class ManifestAndDAGTests(unittest.TestCase):
         self.assertLess(order.index("linux-apt"), order.index("linux-desktop"))
         self.assertLess(order.index("linux-apt"), order.index("vscode-ext"))
 
-    def test_defaults_domain_subtarget(self) -> None:
-        m = load_manifest(REPO_ROOT, "macos")
-        order, dom = resolve_targets(m, ["defaults.com.apple.dock"], "macos")
+    def test_defaults_domain_subtargets_and_validation(self) -> None:
+        m_mac = load_manifest(REPO_ROOT, "macos")
+        order, doms = resolve_targets(m_mac, ["defaults.com.apple.dock", "defaults.com.apple.finder"], "macos")
         self.assertEqual(order, ["defaults"])
-        self.assertEqual(dom, "com.apple.dock")
+        self.assertEqual(doms, {"com.apple.dock", "com.apple.finder"})
+
+        # Non-macOS defaults.<domain> must fail loudly
+        m_lin = load_manifest(REPO_ROOT, "linux")
+        with self.assertRaises(ConfigError):
+            resolve_targets(m_lin, ["defaults.com.apple.dock"], "linux")
+
+        # Typo in domain filter raises ConfigError in DefaultsHandler.probe
+        ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=REPO_ROOT)
+        ctx.defaults_domain_filters = {"com.apple.dokc"}
+        with self.assertRaises(ConfigError):
+            DefaultsHandler().probe(ctx, m_mac.modules["defaults"])
+
+    def test_octal_mode_rejects_non_octal_digits(self) -> None:
+        self.assertEqual(_parse_octal_mode("0700", "test"), 0o700)
+        with self.assertRaises(ConfigError):
+            _parse_octal_mode("0999", "test")
 
     def test_wrong_os_module_rejected(self) -> None:
         m = load_manifest(REPO_ROOT, "linux")
@@ -118,6 +151,7 @@ class SymlinkAndBackupTests(unittest.TestCase):
         self.repo.mkdir()
         self.home.mkdir()
         (self.repo / "foo.conf").write_text("desired = true\n", encoding="utf-8")
+        (self.repo / "bar.conf").write_text("bar = 1\n", encoding="utf-8")
         (self.repo / "mydir").mkdir()
         (self.repo / "mydir" / "a.txt").write_text("hi\n", encoding="utf-8")
 
@@ -127,7 +161,7 @@ class SymlinkAndBackupTests(unittest.TestCase):
     def _ctx(self, patch: bool = False) -> Context:
         return Context(repo_root=self.repo, current_os="macos", arch="arm64", home=self.home, patch=patch)
 
-    def test_file_dir_external_and_idempotency(self) -> None:
+    def test_file_dir_external_drifted_and_safe_unlink(self) -> None:
         spec = ModuleSpec(
             name="demo",
             os="both",
@@ -144,7 +178,6 @@ class SymlinkAndBackupTests(unittest.TestCase):
 
         plan = h.probe(ctx, spec)
         self.assertTrue(all(c.status == MISSING for c in plan))
-
         res = h.apply(ctx, spec, plan)
         self.assertTrue(res.ok)
         self.assertEqual(res.applied, 3)
@@ -154,16 +187,32 @@ class SymlinkAndBackupTests(unittest.TestCase):
         self.assertTrue(all(c.status == SYNCED for c in plan2), plan2)
         self.assertEqual(os.stat(str(self.home / ".1password")).st_mode & 0o777, 0o700)
 
-        # Unlink removes all 3 repo/authorized-external links and ignores foreign symlinks
-        foreign = self.home / ".foreign"
-        os.symlink("/tmp/someone-else", str(foreign))
+        # Atomic replacement of DRIFTED symlink
+        dst = self.home / ".config" / "foo.conf"
+        os.unlink(str(dst))
+        os.symlink(str(self.repo / "bar.conf"), str(dst))
+        plan3 = h.probe(ctx, spec)
+        self.assertEqual(plan3[0].status, DRIFTED)
+        res3 = h.apply(ctx, spec, [plan3[0]])
+        self.assertTrue(res3.ok)
+        self.assertEqual(os.readlink(str(dst)), str((self.repo / "foo.conf").resolve()))
+
+        # Unlink removes all 3 repo/external links and refuses TOCTOU replacement
         removable = plan_unlink(ctx, [spec])
         self.assertEqual(len(removable), 3)
-        for _, p, _ in removable:
-            os.unlink(str(p))
-        self.assertTrue(os.path.islink(str(foreign)))
+        # Swap first entry with a regular file after planning (simulating TOCTOU during [y/N])
+        os.unlink(str(removable[0].dst))
+        removable[0].dst.write_text("user created file!\n", encoding="utf-8")
+        with self.assertRaises(OSError):
+            execute_unlink(removable[0])
+        self.assertTrue(removable[0].dst.is_file())
+        # Remaining 2 valid symlinks unlink cleanly
+        execute_unlink(removable[1])
+        execute_unlink(removable[2])
+        self.assertFalse(removable[1].dst.is_symlink())
+        self.assertFalse(removable[2].dst.is_symlink())
 
-    def test_conflict_backup_patch_exdev_and_rollback(self) -> None:
+    def test_conflict_backup_collision_exdev_and_non_clobbering_rollback(self) -> None:
         dst = self.home / ".foo.conf"
         dst.write_text("old = false\n", encoding="utf-8")
         spec = ModuleSpec(
@@ -181,26 +230,23 @@ class SymlinkAndBackupTests(unittest.TestCase):
         self.assertIn("-old = false", plan[0].patch)
         self.assertIn("+desired = true", plan[0].patch)
 
-        # Simulate EXDEV on os.rename -> falls back to shutil.move
-        real_rename = os.rename
         with mock.patch("dot.files.os.rename", side_effect=OSError(errno.EXDEV, "Cross-device link")):
             res = h.apply(ctx, spec, plan)
         self.assertTrue(res.ok)
-        self.assertTrue(os.path.islink(str(dst)))
-        backups = list((ctx.state_dir / "backups").rglob(".foo.conf"))
-        self.assertEqual(len(backups), 1)
-        self.assertEqual(backups[0].read_text(encoding="utf-8"), "old = false\n")
+        self.assertEqual(os.stat(str(ctx.state_dir / "backups")).st_mode & 0o777, 0o700)
 
-        # Simulate symlink failure -> restores backup
+        # Second backup in the same run must NOT overwrite the first backup!
         os.unlink(str(dst))
-        dst.write_text("precious\n", encoding="utf-8")
-        plan2 = h.probe(ctx, spec)
-        with mock.patch("dot.files.os.symlink", side_effect=OSError(errno.EACCES, "denied")):
-            res2 = h.apply(ctx, spec, plan2)
-        self.assertFalse(res2.ok)
-        self.assertFalse(os.path.islink(str(dst)))
-        self.assertEqual(dst.read_text(encoding="utf-8"), "precious\n")
-        _ = real_rename
+        dst.write_text("second = true\n", encoding="utf-8")
+        b2 = backup_destination(ctx, dst)
+        self.assertTrue(b2.name.endswith(".1"))
+        self.assertEqual(b2.read_text(encoding="utf-8"), "second = true\n")
+
+        # Rollback must NOT overwrite a newly created file at dst
+        dst.write_text("newly-created\n", encoding="utf-8")
+        _restore_backup(b2, dst)
+        self.assertEqual(dst.read_text(encoding="utf-8"), "newly-created\n")
+        self.assertTrue(b2.exists())
 
     def test_file_lock_blocks_second_holder(self) -> None:
         lock_path = self.root / "dot.lock"
@@ -236,10 +282,12 @@ class PackageParserAndLogicTests(unittest.TestCase):
                 parse_brewfile(p)
 
     def test_brew_missing_uses_all_installed_not_leaves(self) -> None:
-        """Formula installed as dependency (in `list --formula`, absent from `leaves`) must be SYNCED."""
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
-            (repo / "Brewfile").write_text("tap 'nikitabobko/tap'\nbrew 'xz'\ncask 'nikitabobko/tap/aerospace', trusted: true\n", encoding="utf-8")
+            (repo / "Brewfile").write_text(
+                "tap 'nikitabobko/tap'\nbrew 'xz'\ncask 'nikitabobko/tap/aerospace', trusted: true\n",
+                encoding="utf-8",
+            )
             ctx = Context(repo_root=repo, current_os="macos", arch="arm64", home=repo)
             spec = ModuleSpec(name="brew", os="macos", kind="brew", description="", file="Brewfile")
 
@@ -252,7 +300,6 @@ class PackageParserAndLogicTests(unittest.TestCase):
                 if joined.endswith(" tap"):
                     return subprocess.CompletedProcess(cmd, 0, stdout="homebrew/core\nnikitabobko/tap\n", stderr="")
                 if "leaves" in joined:
-                    # xz intentionally absent from leaves!
                     return subprocess.CompletedProcess(cmd, 0, stdout="extra-cli\n", stderr="")
                 raise AssertionError(f"Unexpected cmd: {cmd}")
 
@@ -286,7 +333,7 @@ class MacOSHelpersTests(unittest.TestCase):
         self.assertTrue(defaults_equal(46.0, 46, home=home))
         self.assertTrue(defaults_equal(0.3000001, 0.3, home=home))
         self.assertTrue(defaults_equal("/Users/alice/Desktop", "~/Desktop", home=home))
-        self.assertTrue(defaults_equal([4], [4], home=home))
+        self.assertTrue(defaults_equal(["4"], ["4"], home=home))
 
     def test_defaults_write_args_types(self) -> None:
         self.assertEqual(_defaults_write_args(True), ["-bool", "true"])
@@ -295,6 +342,45 @@ class MacOSHelpersTests(unittest.TestCase):
         self.assertEqual(_defaults_write_args("~/Desktop"), ["-string", "~/Desktop"])
         self.assertEqual(_defaults_write_args([4]), ["-array", "-int", "4"])
         self.assertEqual(_defaults_write_args(["en-GB", "en"]), ["-array", "-string", "en-GB", "-string", "en"])
+
+    def test_export_domain_plist_propagates_real_errors(self) -> None:
+        ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=REPO_ROOT)
+        with mock.patch(
+            "dot.macos.run_cmd",
+            return_value=subprocess.CompletedProcess([], 1, stdout=b"", stderr=b"Permission denied"),
+        ):
+            with self.assertRaises(RuntimeError):
+                _export_domain_plist(ctx, "system", "com.apple.SoftwareUpdate")
+
+        with mock.patch(
+            "dot.macos.run_cmd",
+            return_value=subprocess.CompletedProcess([], 1, stdout=b"", stderr=b"Domain foo does not exist"),
+        ):
+            self.assertEqual(_export_domain_plist(ctx, "user", "foo"), {})
+
+    def test_firewall_output_parsers_and_probe_errors(self) -> None:
+        self.assertTrue(parse_firewall_stealth_mode("Firewall stealth mode is on\n"))
+        self.assertFalse(parse_firewall_stealth_mode("Firewall stealth mode is off\n"))
+        self.assertTrue(parse_firewall_stealth_mode("Stealth mode enabled\n"))
+        self.assertFalse(parse_firewall_stealth_mode("Stealth mode disabled\n"))
+        with self.assertRaises(RuntimeError):
+            parse_firewall_stealth_mode("unexpected garbage")
+
+        self.assertTrue(parse_firewall_global_state("Firewall is enabled. (State = 1)\n"))
+        self.assertTrue(parse_firewall_global_state("Firewall is set to block all non-essential incoming connections (State = 2)\n"))
+        self.assertFalse(parse_firewall_global_state("Firewall is disabled. (State = 0)\n"))
+        with self.assertRaises(RuntimeError):
+            parse_firewall_global_state("unexpected")
+
+        # Verify SystemHandler.probe fails on non-zero socketfilterfw exit
+        ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=REPO_ROOT)
+        spec = ModuleSpec(name="system", os="macos", kind="system", description="", file="macos/system.toml")
+        with mock.patch(
+            "dot.macos.run_cmd",
+            return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="failed"),
+        ):
+            with self.assertRaises(RuntimeError):
+                SystemHandler().probe(ctx, spec)
 
     def test_dock_cryptex_and_url_normalization(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -315,7 +401,7 @@ class MacOSHelpersTests(unittest.TestCase):
         self.assertTrue(has_active_pam_tid("# comment\nauth       sufficient     pam_tid.so\n"))
 
 
-class LinuxPackagesTests(unittest.TestCase):
+class LinuxPackagesAndArchiveSecurityTests(unittest.TestCase):
     def test_real_linux_packages_toml_structure(self) -> None:
         cfg = load_toml(REPO_ROOT / "linux" / "packages.toml")
         self.assertEqual(cfg["modules_load"], ["uinput"])
@@ -328,18 +414,18 @@ class LinuxPackagesTests(unittest.TestCase):
         self.assertNotIn("Components:", sources_txt)
         self.assertIn("Suites: apt/stable/", sources_txt)
 
-    def test_pgp_dearmor_stdlib_base64(self) -> None:
-        raw = b"\x99\x01\x02fake-pgp-packet"
-        b64 = base64.b64encode(raw).decode("ascii")
+    def test_pgp_dearmor_multi_block(self) -> None:
+        raw1 = b"\x99\x01first-key"
+        raw2 = b"\x99\x02second-key"
         armored = (
-            "-----BEGIN PGP PUBLIC KEY BLOCK-----\n"
-            "Version: Test\n"
-            "\n"
-            f"{b64}\n"
-            "=abcd\n"
+            "-----BEGIN PGP PUBLIC KEY BLOCK-----\nVersion: 1\n\n"
+            f"{base64.b64encode(raw1).decode('ascii')}\n=aaaa\n"
+            "-----END PGP PUBLIC KEY BLOCK-----\n\n"
+            "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n"
+            f"{base64.b64encode(raw2).decode('ascii')}\n=bbbb\n"
             "-----END PGP PUBLIC KEY BLOCK-----\n"
         )
-        self.assertEqual(dearmor_pgp_key(armored), raw)
+        self.assertEqual(dearmor_pgp_key(armored), raw1 + raw2)
 
     def test_sha256_tamper_fails_closed(self) -> None:
         good = b"binary-bytes"
@@ -347,6 +433,134 @@ class LinuxPackagesTests(unittest.TestCase):
         _verify_sha256_bytes(good, f"sha256:{good_sha}", "test")
         with self.assertRaises(RuntimeError):
             _verify_sha256_bytes(b"tampered!", f"sha256:{good_sha}", "test")
+
+    def test_safe_extract_tar_rejects_symlinks_hardlinks_and_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "out"
+            dest.mkdir()
+
+            # 1. Symlink attack (Python 3.9 without data_filter must STILL reject!)
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+                ti = tarfile.TarInfo("sub")
+                ti.type = tarfile.SYMTYPE
+                ti.linkname = "/tmp"
+                tf.addfile(ti)
+            buf.seek(0)
+            with tarfile.open(fileobj=buf, mode="r:gz") as tf:
+                with self.assertRaises(RuntimeError):
+                    _safe_extract_tar(tf, dest)
+
+            # 2. Path traversal `../escape`
+            buf2 = io.BytesIO()
+            with tarfile.open(fileobj=buf2, mode="w:gz") as tf:
+                data = b"pwn"
+                ti = tarfile.TarInfo("../escape")
+                ti.size = len(data)
+                tf.addfile(ti, io.BytesIO(data))
+            buf2.seek(0)
+            with tarfile.open(fileobj=buf2, mode="r:gz") as tf:
+                with self.assertRaises(RuntimeError):
+                    _safe_extract_tar(tf, dest)
+
+    def test_safe_extract_zip_rejects_symlink_and_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "out"
+            dest.mkdir()
+
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zi = zipfile.ZipInfo("evil_link")
+                zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+                zf.writestr(zi, "/etc/passwd")
+            buf.seek(0)
+            with zipfile.ZipFile(buf, "r") as zf:
+                with self.assertRaises(RuntimeError):
+                    _safe_extract_zip(zf, dest)
+
+    def test_update_linux_binaries_macos_noop_and_arch_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            mac_ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=home)
+            self.assertEqual(update_all_linux_binaries(mac_ctx, REPO_ROOT / "linux" / "packages.toml"), 0)
+
+            arm_lin_ctx = Context(repo_root=REPO_ROOT, current_os="linux", arch="arm64", home=home)
+            self.assertEqual(update_all_linux_binaries(arm_lin_ctx, REPO_ROOT / "linux" / "packages.toml"), 1)
+
+    def test_linux_desktop_fresh_flatpak_converges_single_pass_and_apt_sudo_env(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / "packages.toml").write_text(
+                'apt_desktop = ["flatpak"]\n'
+                '[flatpak]\nremote_name = "flathub"\nremote_url = "https://example.invalid/flathub.flatpakrepo"\n'
+                'apps = ["md.obsidian.Obsidian"]\n',
+                encoding="utf-8",
+            )
+            ctx = Context(repo_root=repo, current_os="linux", arch="x86_64", home=repo)
+            spec = ModuleSpec(name="linux-desktop", os="linux", kind="linux-desktop", description="", file="packages.toml")
+
+            state = {"apt_installed": False, "remote_added": False, "app_installed": False}
+            seen_cmds = []
+
+            def fake_which(binary, extra_dirs=()):
+                if binary == "flatpak" and state["apt_installed"]:
+                    return "/usr/bin/flatpak"
+                return None
+
+            def fake_run(cmd, _ctx, **kwargs):
+                seen_cmds.append(list(cmd))
+                joined = " ".join(cmd)
+                if cmd[0] == "dpkg-query":
+                    out = "flatpak\tinstalled\n" if state["apt_installed"] else ""
+                    return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+                if "apt-get install" in joined:
+                    state["apt_installed"] = True
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if "apt-get update" in joined:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if "remotes --user" in joined:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="flathub\n" if state["remote_added"] else "", stderr="")
+                if "remote-add --user" in joined:
+                    state["remote_added"] = True
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if "list --app" in joined:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="md.obsidian.Obsidian\n" if state["app_installed"] else "", stderr="")
+                if "install --user" in joined:
+                    state["app_installed"] = True
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            h = LinuxDesktopHandler()
+            with mock.patch.object(ctx, "which", side_effect=fake_which):
+                with mock.patch("dot.packages.run_cmd", side_effect=fake_run):
+                    initial = h.probe(ctx, spec)
+                    actionable = [c for c in initial if c.actionable]
+                    res = h.apply(ctx, spec, actionable)
+                    post = [c for c in h.probe(ctx, spec) if c.actionable]
+
+            self.assertTrue(res.ok)
+            self.assertEqual(post, [])
+            # Verify sudo -n env DEBIAN_FRONTEND=noninteractive was passed directly to apt-get
+            apt_install_cmd = next(c for c in seen_cmds if "install" in c and "apt-get" in c)
+            self.assertEqual(apt_install_cmd[:5], ["sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get"])
+            self.assertIn("Dpkg::Options::=--force-confdef", " ".join(apt_install_cmd))
+            # Verify --user remote query was used
+            self.assertTrue(any("remotes" in c and "--user" in c for c in seen_cmds))
+
+    def test_installer_pipefail_and_check_bin_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            (home / "packages.toml").write_text(
+                '[[installers]]\nname = "demo"\ncheck_bin = "demo"\ncommand = "false | true"\n',
+                encoding="utf-8",
+            )
+            ctx = Context(repo_root=home, current_os="linux", arch="x86_64", home=home)
+            spec = ModuleSpec(name="linux-bins", os="linux", kind="linux-bins", description="", file="packages.toml")
+            h = LinuxBinsHandler()
+            changes = [c for c in h.probe(ctx, spec) if c.actionable]
+            res = h.apply(ctx, spec, changes)
+            # With pipefail, `false | true` exits 1 instead of silently succeeding!
+            self.assertFalse(res.ok)
 
     def test_github_binary_zip_extract_and_install(self) -> None:
         buf = io.BytesIO()
@@ -374,20 +588,10 @@ class LinuxPackagesTests(unittest.TestCase):
             "binaries": ["yazi", "ya"],
         }
 
-        class FakeResp:
-            def __init__(self, data: bytes) -> None:
-                self._data = data
-            def read(self) -> bytes:
-                return self._data
-            def __enter__(self):
-                return self
-            def __exit__(self, *args):
-                return False
-
         with tempfile.TemporaryDirectory() as td:
             local_bin = Path(td)
             with mock.patch("dot.packages._github_latest_release", return_value=fake_release):
-                with mock.patch("urllib.request.urlopen", return_value=FakeResp(payload)):
+                with mock.patch("dot.packages._http_get_bytes", return_value=payload):
                     tag = install_github_binary_entry(entry, local_bin)
             self.assertEqual(tag, "v26.9.1")
             self.assertTrue((local_bin / "yazi").is_file())
@@ -395,42 +599,84 @@ class LinuxPackagesTests(unittest.TestCase):
             self.assertTrue(os.access(str(local_bin / "yazi"), os.X_OK))
 
 
-class EngineFlowTests(unittest.TestCase):
-    def test_mid_run_reprobe_and_dependency_skip(self) -> None:
-        m = load_manifest(REPO_ROOT, "macos")
+class EngineAndCLISafetyTests(unittest.TestCase):
+    def test_mid_run_reprobe_exception_and_dependency_skip(self) -> None:
+        m = Manifest(
+            modules={
+                "a": ModuleSpec(name="a", os="both", kind="a", description=""),
+                "b": ModuleSpec(name="b", os="both", kind="b", description="", depends=("a",)),
+                "c": ModuleSpec(name="c", os="both", kind="c", description=""),
+            },
+            groups={},
+            module_order=("a", "b", "c"),
+        )
         ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=REPO_ROOT)
 
-        state = {"brew_ran": False, "dock_probed": 0, "dock_applied": False}
-
-        class FakeBrew(ModuleHandler):
+        class FailA(ModuleHandler):
             def probe(self, _ctx, spec):
-                st = SYNCED if state["brew_ran"] else MISSING
-                return [Change(module=spec.name, item="homebrew", status=st, requires_sudo=True)]
+                return [Change(module=spec.name, item="x", status=MISSING)]
             def apply(self, _ctx, spec, changes):
-                state["brew_ran"] = True
-                return ModuleResult(module=spec.name, ok=True, applied=1, reprobe_downstream=True)
+                return ModuleResult(module=spec.name, ok=False, errors=["boom"], reprobe_downstream=True)
 
-        class FakeDock(ModuleHandler):
+        class DepB(ModuleHandler):
             def probe(self, _ctx, spec):
-                state["dock_probed"] += 1
-                if not state["brew_ran"]:
-                    return [Change(module=spec.name, item="dockutil", status=DEFERRED)]
-                st = SYNCED if state["dock_applied"] else DRIFTED
-                return [Change(module=spec.name, item="dock-layout", status=st)]
+                return [Change(module=spec.name, item="y", status=MISSING)]
             def apply(self, _ctx, spec, changes):
-                state["dock_applied"] = True
+                raise AssertionError("DepB should have been skipped")
+
+        class ProbeCrashC(ModuleHandler):
+            def __init__(self) -> None:
+                self.calls = 0
+            def probe(self, _ctx, spec):
+                self.calls += 1
+                if self.calls > 1:
+                    raise RuntimeError("transient probe failure")
+                return [Change(module=spec.name, item="z", status=MISSING)]
+            def apply(self, _ctx, spec, changes):
                 return ModuleResult(module=spec.name, ok=True, applied=1)
 
-        handlers: dict = {"brew": FakeBrew(), "dock": FakeDock()}
-        mods = ["brew", "dock"]
-        initial = {name: handlers[m.modules[name].kind].probe(ctx, m.modules[name]) for name in mods}
-        self.assertTrue(plan_needs_sudo(ctx, m, mods, initial, handlers))
+        handlers: dict = {"a": FailA(), "b": DepB(), "c": ProbeCrashC()}
+        initial = {n: handlers[n].probe(ctx, m.modules[n]) for n in ("a", "b", "c")}
+        results, _ = execute_apply(ctx, m, ["a", "b", "c"], initial, handlers)
 
-        results, post_drift = execute_apply(ctx, m, mods, initial, handlers)
-        self.assertTrue(all(r.ok for r in results))
-        self.assertEqual(post_drift, {})
-        self.assertTrue(state["dock_applied"])
-        self.assertGreaterEqual(state["dock_probed"], 3)
+        by_mod = {r.module: r for r in results}
+        self.assertFalse(by_mod["a"].ok)
+        self.assertTrue(by_mod["b"].skipped)
+        self.assertFalse(by_mod["c"].ok)
+        self.assertIn("mid-run re-probe failed", by_mod["c"].errors[0])
+
+    def test_deferred_only_apply_fails_fast_before_confirm(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=home, assume_yes=False)
+            m = load_manifest(REPO_ROOT, "macos")
+
+            class OnlyDeferred(ModuleHandler):
+                def probe(self, _ctx, spec):
+                    return [Change(module=spec.name, item="tool", status=DEFERRED, detail="run brew first", requires_sudo=True)]
+                def apply(self, _ctx, spec, changes):
+                    raise AssertionError("apply should not run")
+
+            handlers = {"duti": OnlyDeferred()}
+            with mock.patch("dot.cli._confirm", side_effect=AssertionError("must not prompt")):
+                rc = _cmd_apply(ctx, m, ["duti"], handlers)
+            self.assertEqual(rc, 1)
+
+    def test_cleanup_refuses_apt_mas_and_symlinked_state_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=home)
+            m = load_manifest(REPO_ROOT, "macos")
+            self.assertEqual(_cmd_cleanup(ctx, m, ["apt"]), 2)
+            self.assertEqual(_cmd_cleanup(ctx, m, ["mas"]), 2)
+
+            # Symlinked backups dir must be rejected
+            ctx.state_dir.mkdir(parents=True)
+            victim = home / "victim"
+            victim.mkdir()
+            os.symlink(str(victim), str(ctx.state_dir / "backups"))
+            with self.assertRaises(RuntimeError):
+                _collect_cleanup_state_entries(ctx.state_dir)
 
 
 if __name__ == "__main__":

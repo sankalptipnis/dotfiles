@@ -3,6 +3,9 @@
 # declared in linux/packages.toml using `./dot`'s fail-closed SHA-256 installer.
 set -euo pipefail
 
+# Safe no-op on macOS (shared topgrade.toml runs this command on both OSes)
+[[ "$(uname -s)" == "Linux" ]] || exit 0
+
 script_src="${BASH_SOURCE[0]}"
 while [[ -L "$script_src" ]]; do
 	script_dir="$(cd -P "$(dirname "$script_src")" && pwd)"

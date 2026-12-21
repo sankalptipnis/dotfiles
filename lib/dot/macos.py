@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import plistlib
+import re
 import stat
 import urllib.parse
 from pathlib import Path
@@ -36,7 +37,6 @@ _DOMAIN_RESTART_MAP: Dict[str, str] = {
 
 def defaults_equal(live: Any, desired: Any, home: Optional[Path] = None) -> bool:
     """Compare live plist value vs desired TOML value with macOS type tolerances."""
-    # Exact bool vs int(0/1) tolerance (e.g. ActuateDetents stored as <integer>0</integer>)
     if isinstance(desired, bool) and isinstance(live, int) and not isinstance(live, bool):
         return live == (1 if desired else 0)
     if isinstance(live, bool) and isinstance(desired, int) and not isinstance(desired, bool):
@@ -51,7 +51,6 @@ def defaults_equal(live: Any, desired: Any, home: Optional[Path] = None) -> bool
     if isinstance(desired, str) and isinstance(live, str):
         if live == desired:
             return True
-        # Handle ~/Desktop vs /Users/.../Desktop comparison while keeping literal ~/Desktop on write
         base_home = str(home if home is not None else Path.home()).rstrip("/")
         norm_live = live.rstrip("/")
         norm_des = desired.rstrip("/")
@@ -107,9 +106,10 @@ def _export_domain_plist(ctx: Context, scope: str, domain: str) -> Dict[str, Any
     res = run_cmd(cmd, ctx, capture=True, input_data=b"")
     if res.returncode != 0:
         err = res.stderr.decode("utf-8", errors="replace") if isinstance(res.stderr, bytes) else (res.stderr or "")
-        if "does not exist" in err.lower() or "could not be found" in err.lower() or not res.stdout:
+        low = err.lower()
+        if "does not exist" in low or "could not be found" in low or "domain/default pair" in low:
             return {}
-        raise RuntimeError(f"defaults export failed for {scope}.{domain}: {err.strip()}")
+        raise RuntimeError(f"defaults export failed for {scope}.{domain} (rc={res.returncode}): {err.strip()}")
     if not res.stdout:
         return {}
     raw_bytes = res.stdout if isinstance(res.stdout, bytes) else res.stdout.encode("utf-8")
@@ -120,14 +120,25 @@ class DefaultsHandler(ModuleHandler):
     def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
         cfg = load_toml(ctx.repo_file(spec))
         changes: List[Change] = []
-        domain_filter = ctx.defaults_domain_filter
+        filters = ctx.defaults_domain_filters
+
+        all_domains = set()
+        for scope in ("user", "currentHost", "system"):
+            domains = cfg.get(scope, {})
+            if isinstance(domains, dict):
+                all_domains.update(domains.keys())
+
+        if filters:
+            unknown = sorted(filters - all_domains)
+            if unknown:
+                raise ConfigError(f"Unknown defaults domain filter(s): {', '.join(unknown)}")
 
         for scope in ("user", "currentHost", "system"):
             domains = cfg.get(scope, {})
             if not isinstance(domains, dict):
                 continue
             for domain, kv in domains.items():
-                if domain_filter and domain != domain_filter:
+                if filters and domain not in filters:
                     continue
                 if not isinstance(kv, dict):
                     raise ConfigError(f"defaults.toml: [{scope}.{domain}] must be a table")
@@ -152,8 +163,10 @@ class DefaultsHandler(ModuleHandler):
         return changes
 
     def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
-        # Quit System Settings so it doesn't overwrite plist edits on exit
-        run_cmd(["osascript", "-e", 'tell application "System Settings" to quit'], ctx)
+        # Quit System Settings without AppleEvents/TCC prompts
+        chk = run_cmd(["pgrep", "-xq", "System Settings"], ctx)
+        if chk.returncode == 0:
+            run_cmd(["killall", "System Settings"], ctx)
 
         applied = 0
         errors: List[str] = []
@@ -171,7 +184,7 @@ class DefaultsHandler(ModuleHandler):
                 elif scope == "currentHost":
                     cmd = ["defaults", "-currentHost", "write", domain, key, *val_args]
                 elif scope == "system":
-                    cmd = ["sudo", "defaults", "write", f"/Library/Preferences/{domain}", key, *val_args]
+                    cmd = ["sudo", "-n", "defaults", "write", f"/Library/Preferences/{domain}", key, *val_args]
                 else:
                     raise ConfigError(f"Unknown scope {scope!r}")
 
@@ -202,6 +215,30 @@ _SOCKETFILTERFW = "/usr/libexec/ApplicationFirewall/socketfilterfw"
 _SUDO_LOCAL = Path("/etc/pam.d/sudo_local")
 _SUDO_LOCAL_TEMPLATE = Path("/etc/pam.d/sudo_local.template")
 _PAM_TID_LINE = "auth       sufficient     pam_tid.so"
+_FW_STATE_RE = re.compile(r"state\s*=\s*(\d+)", re.IGNORECASE)
+
+
+def parse_firewall_global_state(stdout: str) -> bool:
+    """Parse `socketfilterfw --getglobalstate` output across macOS versions."""
+    low = stdout.lower()
+    m = _FW_STATE_RE.search(stdout)
+    if m:
+        return int(m.group(1)) in (1, 2)
+    if "enabled" in low or "block all" in low:
+        return True
+    if "disabled" in low:
+        return False
+    raise RuntimeError(f"Unrecognized socketfilterfw --getglobalstate output: {stdout.strip()!r}")
+
+
+def parse_firewall_stealth_mode(stdout: str) -> bool:
+    """Parse `socketfilterfw --getstealthmode` output (`is on`/`is off` and `enabled`/`disabled`)."""
+    low = stdout.lower()
+    if "is on" in low or "enabled" in low:
+        return True
+    if "is off" in low or "disabled" in low:
+        return False
+    raise RuntimeError(f"Unrecognized socketfilterfw --getstealthmode output: {stdout.strip()!r}")
 
 
 def has_active_pam_tid(content: str) -> bool:
@@ -224,7 +261,9 @@ class SystemHandler(ModuleHandler):
         fw = cfg.get("firewall", {})
         if "enabled" in fw:
             r = run_cmd([_SOCKETFILTERFW, "--getglobalstate"], ctx)
-            is_on = "enabled" in (r.stdout or "").lower()
+            if r.returncode != 0:
+                raise RuntimeError(f"socketfilterfw --getglobalstate failed (rc={r.returncode}): {(r.stderr or '').strip()}")
+            is_on = parse_firewall_global_state(r.stdout or "")
             want = bool(fw["enabled"])
             st = SYNCED if is_on == want else DRIFTED
             changes.append(
@@ -239,7 +278,9 @@ class SystemHandler(ModuleHandler):
             )
         if "stealth_mode" in fw:
             r = run_cmd([_SOCKETFILTERFW, "--getstealthmode"], ctx)
-            is_on = "enabled" in (r.stdout or "").lower()
+            if r.returncode != 0:
+                raise RuntimeError(f"socketfilterfw --getstealthmode failed (rc={r.returncode}): {(r.stderr or '').strip()}")
+            is_on = parse_firewall_stealth_mode(r.stdout or "")
             want = bool(fw["stealth_mode"])
             st = SYNCED if is_on == want else DRIFTED
             changes.append(
@@ -273,10 +314,11 @@ class SystemHandler(ModuleHandler):
             p = ctx.expand(raw_path)
             if not p.exists():
                 continue
-            flags = getattr(os.stat(str(p)), "st_flags", 0)
+            pst = os.stat(str(p))
+            flags = getattr(pst, "st_flags", 0)
             hidden = bool(flags & getattr(stat, "UF_HIDDEN", 0x8000))
             st = SYNCED if not hidden else DRIFTED
-            need_sudo = not os.access(str(p), os.W_OK)
+            need_sudo = pst.st_uid != os.geteuid()
             changes.append(
                 Change(
                     module=spec.name,
@@ -296,11 +338,11 @@ class SystemHandler(ModuleHandler):
             try:
                 if kind == "fw_enabled":
                     flag = "on" if ch.meta["value"] else "off"
-                    run_cmd(["sudo", _SOCKETFILTERFW, "--setglobalstate", flag], ctx, check=True)
+                    run_cmd(["sudo", "-n", _SOCKETFILTERFW, "--setglobalstate", flag], ctx, check=True)
                     applied += 1
                 elif kind == "fw_stealth":
                     flag = "on" if ch.meta["value"] else "off"
-                    run_cmd(["sudo", _SOCKETFILTERFW, "--setstealthmode", flag], ctx, check=True)
+                    run_cmd(["sudo", "-n", _SOCKETFILTERFW, "--setstealthmode", flag], ctx, check=True)
                     applied += 1
                 elif kind == "touch_id":
                     if _SUDO_LOCAL.is_file():
@@ -317,12 +359,12 @@ class SystemHandler(ModuleHandler):
                         new_content = "\n".join(new_lines) + "\n"
                     else:
                         new_content = f"# Managed by ./dot\n{_PAM_TID_LINE}\n"
-                    run_cmd(["sudo", "tee", str(_SUDO_LOCAL)], ctx, input_data=new_content.encode("utf-8"), check=True)
-                    run_cmd(["sudo", "chmod", "0444", str(_SUDO_LOCAL)], ctx, check=True)
+                    run_cmd(["sudo", "-n", "tee", str(_SUDO_LOCAL)], ctx, input_data=new_content.encode("utf-8"), check=True)
+                    run_cmd(["sudo", "-n", "chmod", "0444", str(_SUDO_LOCAL)], ctx, check=True)
                     applied += 1
                 elif kind == "unhide":
                     p: Path = ch.meta["path"]  # type: ignore[assignment]
-                    cmd = (["sudo"] if ch.meta.get("need_sudo") else []) + ["chflags", "nohidden", str(p)]
+                    cmd = (["sudo", "-n"] if ch.meta.get("need_sudo") else []) + ["chflags", "nohidden", str(p)]
                     run_cmd(cmd, ctx, check=True)
                     applied += 1
             except Exception as exc:
@@ -404,7 +446,7 @@ class DockHandler(ModuleHandler):
             if not p.exists():
                 if folder.get("optional", False):
                     continue
-                continue
+                raise ConfigError(f"dock.toml: required folder does not exist: {folder['path']!r}")
             desired_folders.append(
                 {
                     "path": str(p),

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import datetime
 import os
 import platform
 import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 if sys.version_info >= (3, 11):
     import tomllib as _toml
@@ -123,7 +124,7 @@ class Manifest:
 def _parse_octal_mode(raw: Any, context: str) -> Optional[int]:
     if raw is None:
         return None
-    if not isinstance(raw, str) or not raw.isdigit():
+    if not isinstance(raw, str) or not raw or not all(ch in "01234567" for ch in raw):
         raise ConfigError(f"{context}: dir_mode must be an octal string like '0700', got {raw!r}")
     return int(raw, 8)
 
@@ -242,7 +243,8 @@ class Context:
     verbose: bool = False
     patch: bool = False
     assume_yes: bool = False
-    defaults_domain_filter: Optional[str] = None
+    defaults_domain_filters: Set[str] = field(default_factory=set)
+    backup_stamp: str = field(init=False)
     logger: Optional[Any] = None
     sudo_session: Optional[Any] = None
     pending_restarts: set = field(default_factory=set)
@@ -253,6 +255,7 @@ class Context:
             self.state_dir = Path(xdg_state) / "dot"
         else:
             self.state_dir = self.home / ".local" / "state" / "dot"
+        self.backup_stamp = f"{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
 
     def expand(self, raw: str) -> Path:
         return expand_path(raw, home=self.home)

@@ -144,8 +144,8 @@ RichText = 0
 PlainTextEncoding = 4
 PlainTextEncodingForWrite = 4
 
-[user."com.apple.terminal"]
-StringEncodings = [4]
+[user."com.apple.Terminal"]
+StringEncodings = ["4"]
 
 [user."com.apple.print.PrintingPrefs"]
 "Quit When Finished" = true

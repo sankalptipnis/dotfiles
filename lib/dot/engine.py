@@ -12,7 +12,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from dot.config import ConfigError, Context, Manifest, ModuleSpec
 
@@ -133,8 +133,7 @@ class FileLock:
 class SudoSession:
     """Scoped sudo authentication + background keep-alive thread (never prompts mid-run)."""
 
-    def __init__(self, assume_yes: bool = False, interval: float = 55.0) -> None:
-        self.assume_yes = assume_yes
+    def __init__(self, interval: float = 55.0) -> None:
         self.interval = interval
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -143,19 +142,21 @@ class SudoSession:
 
     def prime(self) -> bool:
         """Authenticate sudo upfront and start background keep-alive."""
-        if not sys.stdin.isatty():
-            res = subprocess.run(
-                ["sudo", "-n", "true"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            if res.returncode != 0:
-                return False
-        else:
-            res = subprocess.run(["sudo", "-v"])
-            if res.returncode != 0:
-                return False
+        try:
+            if not sys.stdin.isatty():
+                res = subprocess.run(
+                    ["sudo", "-n", "true"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            else:
+                res = subprocess.run(["sudo", "-v"])
+        except OSError:
+            return False
+
+        if res.returncode != 0:
+            return False
 
         self.active = True
         self._stop.clear()
@@ -165,13 +166,18 @@ class SudoSession:
 
     def _keepalive_loop(self) -> None:
         while not self._stop.wait(self.interval):
-            res = subprocess.run(
-                ["sudo", "-n", "-v"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            if res.returncode != 0:
+            try:
+                res = subprocess.run(
+                    ["sudo", "-n", "-v"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                )
+                if res.returncode != 0:
+                    self.refresh_failed = True
+                    break
+            except (OSError, subprocess.SubprocessError):
                 self.refresh_failed = True
                 break
 
@@ -225,12 +231,12 @@ def resolve_targets(
     manifest: Manifest,
     raw_targets: Sequence[str],
     current_os: str,
-) -> Tuple[List[str], Optional[str]]:
+) -> Tuple[List[str], Set[str]]:
     """Expand module/group names + `depends` into topologically ordered module names.
 
     Also handles optional `defaults.<domain>` sub-targeting.
     """
-    domain_filter: Optional[str] = None
+    domain_filters: Set[str] = set()
     selected: List[str] = []
 
     if not raw_targets or (len(raw_targets) == 1 and raw_targets[0] == "all"):
@@ -247,10 +253,13 @@ def resolve_targets(
                 if "defaults" not in manifest.modules:
                     raise ConfigError("Unknown target: 'defaults'")
                 if not manifest.modules["defaults"].applies_to(current_os):
-                    continue
-                domain_filter = tok[len("defaults."):]
-                if not domain_filter:
+                    raise ConfigError(
+                        f"Target {tok!r} is scoped to {manifest.modules['defaults'].os!r}, not {current_os!r}"
+                    )
+                dom = tok[len("defaults."):]
+                if not dom:
                     raise ConfigError("Empty domain in 'defaults.' target")
+                domain_filters.add(dom)
                 if "defaults" not in selected:
                     selected.append("defaults")
             elif tok in manifest.groups:
@@ -279,7 +288,6 @@ def resolve_targets(
 
     # Topological sort using both `depends` and ordering-only `after` (for selected modules)
     ts: graphlib.TopologicalSorter = graphlib.TopologicalSorter()
-    # Preserve manifest order for independent modules
     ordered_candidates = [m for m in manifest.module_order if m in selected_set]
     for mod_name in ordered_candidates:
         spec = manifest.modules[mod_name]
@@ -291,7 +299,7 @@ def resolve_targets(
     except graphlib.CycleError as exc:
         raise ConfigError(f"Dependency cycle in manifest.toml: {exc}") from exc
 
-    return resolved, domain_filter
+    return resolved, domain_filters
 
 
 def probe_modules(
@@ -363,7 +371,20 @@ def execute_apply(
 
         # Re-probe if an earlier module installed tools/apps (e.g. brew, mas, linux-apt)
         if dirty_downstream:
-            changes = handler.probe(ctx, spec)
+            try:
+                changes = handler.probe(ctx, spec)
+            except Exception as exc:
+                results.append(
+                    ModuleResult(
+                        module=name,
+                        ok=False,
+                        errors=[f"mid-run re-probe failed: {exc}"],
+                        best_effort=handler.best_effort,
+                    )
+                )
+                if not handler.best_effort:
+                    failed_modules.add(name)
+                continue
         else:
             changes = initial_plan.get(name, [])
 
@@ -372,26 +393,14 @@ def execute_apply(
 
         if not actionable:
             if deferred:
-                # Prerequisite still missing (e.g. targeted apply without brew)
-                if ctx.test_mode and name in ("mas", "vscode-ext"):
-                    results.append(
-                        ModuleResult(
-                            module=name,
-                            ok=True,
-                            skipped=True,
-                            warnings=[deferred[0].detail or "Skipped under --test (prerequisite omitted)"],
-                            best_effort=True,
-                        )
+                results.append(
+                    ModuleResult(
+                        module=name,
+                        ok=False,
+                        errors=[deferred[0].detail or f"Prerequisite missing for module {name!r}"],
                     )
-                else:
-                    results.append(
-                        ModuleResult(
-                            module=name,
-                            ok=False,
-                            errors=[deferred[0].detail or f"Prerequisite missing for module {name!r}"],
-                        )
-                    )
-                    failed_modules.add(name)
+                )
+                failed_modules.add(name)
             else:
                 results.append(ModuleResult(module=name, ok=True, applied=0))
             continue
@@ -418,7 +427,17 @@ def execute_apply(
     for name in applied_modules:
         spec = manifest.modules[name]
         handler = handlers[spec.kind]
-        recheck = [c for c in handler.probe(ctx, spec) if c.actionable]
+        try:
+            recheck = [c for c in handler.probe(ctx, spec) if c.actionable]
+        except Exception as exc:
+            recheck = [
+                Change(
+                    module=name,
+                    item="<verification-probe>",
+                    status=DRIFTED,
+                    detail=f"post-apply probe failed: {exc}",
+                )
+            ]
         if recheck:
             post_drift[name] = recheck
 
