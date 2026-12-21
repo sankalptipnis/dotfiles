@@ -1,3 +1,10 @@
+# ANSI code legend (<style>;<color>):
+#   Style:  0=normal  1=bold  2=dim  4=underline
+#   Normal: 30=black  31=red  32=green  33=yellow  34=blue  35=magenta  36=cyan  37=white
+#   Bright: 90=bright black  91=bright red  92=bright green  93=bright yellow
+#           94=bright blue   95=bright magenta  96=bright cyan  97=bright white
+#   256-color: 38;5;<0-255> (e.g. 38;5;245 = neutral gray)
+
 COLOR tty
 
 TERM alacritty
