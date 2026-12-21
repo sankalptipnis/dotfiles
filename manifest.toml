@@ -1,0 +1,244 @@
+# Central declarative wiring for `./dot` (macOS + Ubuntu Linux)
+# Link modes:
+#   "file"     (default) — symlink a single tracked file into place
+#   "dir"                — symlink a tracked directory into place
+#   "external"           — symlink to an external path outside the repo (valid even when dangling)
+
+[groups]
+links = [
+  "shell",
+  "starship",
+  "ghostty",
+  "git",
+  "ssh",
+  "zed",
+  "vscode-links",
+  "sublime",
+  "latex",
+  "topgrade",
+  "t3",
+  "hammerspoon",
+  "aerospace",
+  "linearmouse",
+]
+linux-packages = [
+  "linux-repos",
+  "linux-apt",
+  "linux-bins",
+  "linux-desktop",
+]
+packages = [
+  "brew",
+  "mas",
+  "vscode-ext",
+  "linux-repos",
+  "linux-apt",
+  "linux-bins",
+  "linux-desktop",
+]
+macos = [
+  "defaults",
+  "system",
+  "dock",
+  "duti",
+]
+vscode = [
+  "vscode-links",
+  "vscode-ext",
+]
+
+# ─── Symlink Modules ─────────────────────────────────────────────────────────
+
+[modules.shell]
+os = "both"
+description = "Bash 5 & shell startup symlinks (remaining scripts sourced from $DOTFILES_DIR)"
+links = [
+  { src = "shell/.hushlogin", dst = "~/.hushlogin" },
+  { src = "bash/.bashrc", dst = "~/.bashrc" },
+  { src = "bash/.inputrc", dst = "~/.inputrc" },
+  { src = "bash/.bash_profile", dst = "~/.bash_profile", os = "macos" },
+]
+
+[modules.starship]
+os = "both"
+description = "Starship prompt configuration"
+links = [
+  { src = "starship/starship.toml", dst = "~/.config/starship.toml" },
+]
+
+[modules.ghostty]
+os = "both"
+description = "Ghostty terminal configuration"
+links = [
+  { src = "ghostty/config", dst = "~/.config/ghostty/config" },
+]
+
+[modules.git]
+os = "both"
+description = "Git global config & ignore (~/.config/git/)"
+links = [
+  { src = "git/config", dst = "~/.config/git/config" },
+  { src = "git/ignore", dst = "~/.config/git/ignore" },
+]
+
+[modules.ssh]
+os = "both"
+description = "SSH client config & macOS 1Password agent socket symlink"
+links = [
+  { src = "ssh/config", dst = "~/.ssh/config", dir_mode = "0700" },
+  { src = "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock", dst = "~/.1password/agent.sock", mode = "external", dir_mode = "0700", os = "macos" },
+]
+
+[modules.zed]
+os = "both"
+description = "Zed editor settings"
+links = [
+  { src = "zed/settings.json", dst = "~/.config/zed/settings.json" },
+]
+
+[modules.vscode-links]
+os = "both"
+description = "VS Code settings & keybindings"
+links = [
+  { src = "vscode/settings/settings.json", dst_macos = "~/Library/Application Support/Code/User/settings.json", dst_linux = "~/.config/Code/User/settings.json" },
+  { src = "vscode/settings/keybindings.json", dst_macos = "~/Library/Application Support/Code/User/keybindings.json", dst_linux = "~/.config/Code/User/keybindings.json" },
+]
+
+[modules.sublime]
+os = "both"
+description = "Sublime Text User settings directory"
+links = [
+  { src = "sublime-text/User", mode = "dir", dst_macos = "~/Library/Application Support/Sublime Text/Packages/User", dst_linux = "~/.config/sublime-text/Packages/User" },
+]
+
+[modules.latex]
+os = "both"
+description = "latexmk configuration"
+links = [
+  { src = "latex/.latexmkrc", dst = "~/.latexmkrc" },
+]
+
+[modules.topgrade]
+os = "both"
+description = "Topgrade cross-OS updater config"
+links = [
+  { src = "topgrade/topgrade.toml", dst = "~/.config/topgrade.toml" },
+]
+
+[modules.t3]
+os = "both"
+description = "T3 Code custom theme & shared council skill across harnesses"
+links = [
+  { src = "t3/skills/council", dst = "~/.t3/skills/council", mode = "dir" },
+  { src = "t3/skills/council", dst = "~/.claude/skills/council", mode = "dir" },
+  { src = "t3/skills/council", dst = "~/.codex/skills/council", mode = "dir" },
+  { src = "t3/skills/council", dst = "~/.gemini/config/skills/council", mode = "dir" },
+  { src = "t3/themes/t3-clawd-custom.json", dst = "~/.t3/userdata/themes/t3-clawd-custom.json" },
+]
+
+[modules.hammerspoon]
+os = "macos"
+description = "Hammerspoon window & hotkey automation"
+links = [
+  { src = "hammerspoon/init.lua", dst = "~/.hammerspoon/init.lua" },
+]
+
+[modules.aerospace]
+os = "macos"
+description = "AeroSpace tiling window manager config"
+links = [
+  { src = "aerospace/aerospace.toml", dst = "~/.config/aerospace/aerospace.toml" },
+]
+
+[modules.linearmouse]
+os = "macos"
+description = "LinearMouse external mouse tuning"
+links = [
+  { src = "linearmouse/linearmouse.json", dst = "~/.config/linearmouse/linearmouse.json" },
+]
+
+# ─── Package, Shell & OS Modules ─────────────────────────────────────────────
+
+[modules.brew]
+os = "macos"
+kind = "brew"
+description = "Homebrew bootstrap & Brewfile formulae/casks/taps"
+file = "homebrew/Brewfile"
+test_file = "homebrew/Brewfile.test"
+after = ["shell"]
+
+[modules.mas]
+os = "macos"
+kind = "mas"
+description = "Mac App Store apps (Masfile, best-effort)"
+file = "homebrew/Masfile"
+test_file = "homebrew/Masfile.test"
+after = ["brew"]
+
+[modules.vscode-ext]
+os = "both"
+kind = "vscode-ext"
+description = "VS Code extensions (Codefile)"
+file = "vscode/extensions/Codefile"
+test_file = "vscode/extensions/Codefile.test"
+after = ["brew", "linux-apt", "vscode-links"]
+
+[modules.linux-repos]
+os = "linux"
+kind = "linux-repos"
+description = "Ubuntu signed DEB822 third-party repos & /etc/modules-load.d"
+file = "linux/packages.toml"
+
+[modules.linux-apt]
+os = "linux"
+kind = "linux-apt"
+description = "Ubuntu CLI APT packages, configured repo packages & fd/bat symlinks"
+file = "linux/packages.toml"
+after = ["linux-repos"]
+
+[modules.linux-bins]
+os = "linux"
+kind = "linux-bins"
+description = "SHA-256 GitHub release binaries, user installers & Nerd Fonts"
+file = "linux/packages.toml"
+after = ["linux-apt"]
+
+[modules.linux-desktop]
+os = "linux"
+kind = "linux-desktop"
+description = "Ubuntu GUI APT packages, user Flatpaks & GNOME extensions"
+file = "linux/packages.toml"
+after = ["linux-apt"]
+
+[modules.login-shell]
+os = "both"
+kind = "login-shell"
+description = "Ensure Bash 5 is in /etc/shells and set as login shell"
+after = ["brew", "linux-apt", "shell"]
+
+[modules.defaults]
+os = "macos"
+kind = "defaults"
+description = "Declarative macOS defaults preferences"
+file = "macos/defaults.toml"
+after = ["brew"]
+
+[modules.system]
+os = "macos"
+kind = "system"
+description = "macOS Firewall, Touch ID sudo_local & Finder visibility"
+file = "macos/system.toml"
+
+[modules.dock]
+os = "macos"
+kind = "dock"
+description = "Authoritative macOS Dock layout via dockutil"
+file = "macos/dock.toml"
+after = ["brew", "mas", "defaults"]
+
+[modules.duti]
+os = "macos"
+kind = "duti"
+description = "macOS default file handlers via duti"
+file = "duti/Dutifile"
+after = ["brew", "mas"]

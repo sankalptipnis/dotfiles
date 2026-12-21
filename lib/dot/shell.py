@@ -1,0 +1,125 @@
+"""Login shell management (account DB check, /etc/shells registration, chsh/usermod)."""
+
+from __future__ import annotations
+
+import getpass
+from pathlib import Path
+from typing import List, Optional
+
+from dot.config import Context, ModuleSpec, default_homebrew_prefix
+from dot.engine import (
+    DEFERRED,
+    DRIFTED,
+    MISSING,
+    SYNCED,
+    Change,
+    ModuleHandler,
+    ModuleResult,
+    run_cmd,
+)
+
+
+def desired_login_shell(ctx: Context) -> Path:
+    if ctx.current_os == "macos":
+        return default_homebrew_prefix(ctx.arch) / "bin" / "bash"
+    return Path("/bin/bash")
+
+
+def current_account_shell(ctx: Context, user: str) -> Optional[str]:
+    """Query the user's configured login shell from the OS account DB (never $SHELL)."""
+    if ctx.current_os == "macos":
+        res = run_cmd(["dscl", ".", "-read", f"/Users/{user}", "UserShell"], ctx)
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                if line.startswith("UserShell:"):
+                    return line.split(":", 1)[1].strip()
+    else:
+        res = run_cmd(["getent", "passwd", user], ctx)
+        if res.returncode == 0 and res.stdout.strip():
+            parts = res.stdout.strip().splitlines()[0].split(":")
+            if len(parts) >= 7:
+                return parts[6]
+    return None
+
+
+def _is_bash5(ctx: Context, shell_path: Path) -> bool:
+    if not shell_path.is_file():
+        return False
+    res = run_cmd([str(shell_path), "-c", 'echo "${BASH_VERSINFO[0]}"'], ctx)
+    return res.returncode == 0 and res.stdout.strip().isdigit() and int(res.stdout.strip()) >= 5
+
+
+class LoginShellHandler(ModuleHandler):
+    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+        target = desired_login_shell(ctx)
+        if not target.is_file() or not _is_bash5(ctx, target):
+            hint = "run './dot apply brew' first" if ctx.current_os == "macos" else "install bash 5"
+            return [
+                Change(
+                    module=spec.name,
+                    item="login-shell",
+                    status=DEFERRED,
+                    detail=f"deferred until {target} (Bash 5) is installed; {hint}",
+                    requires_sudo=True,
+                )
+            ]
+
+        changes: List[Change] = []
+        etc_shells = Path("/etc/shells")
+        shell_lines = (
+            [l.strip() for l in etc_shells.read_text(encoding="utf-8").splitlines()]
+            if etc_shells.is_file()
+            else []
+        )
+        if str(target) in shell_lines:
+            changes.append(Change(module=spec.name, item="/etc/shells", status=SYNCED, detail=str(target)))
+        else:
+            changes.append(
+                Change(
+                    module=spec.name,
+                    item="/etc/shells",
+                    status=MISSING,
+                    detail=f"add {target}",
+                    requires_sudo=True,
+                    meta={"kind": "etc_shells", "target": str(target)},
+                )
+            )
+
+        user = getpass.getuser()
+        cur = current_account_shell(ctx, user)
+        if cur == str(target):
+            changes.append(Change(module=spec.name, item=f"user-shell:{user}", status=SYNCED, detail=str(target)))
+        else:
+            changes.append(
+                Change(
+                    module=spec.name,
+                    item=f"user-shell:{user}",
+                    status=DRIFTED,
+                    detail=f"{cur or '<unknown>'} -> {target}",
+                    requires_sudo=True,
+                    meta={"kind": "chsh", "user": user, "target": str(target)},
+                )
+            )
+        return changes
+
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+        applied = 0
+        errors: List[str] = []
+        for ch in changes:
+            kind = ch.meta.get("kind")
+            try:
+                if kind == "etc_shells":
+                    target = str(ch.meta["target"])
+                    run_cmd(["sudo", "tee", "-a", "/etc/shells"], ctx, input_data=(target + "\n").encode("utf-8"), check=True)
+                    applied += 1
+                elif kind == "chsh":
+                    user = str(ch.meta["user"])
+                    target = str(ch.meta["target"])
+                    if ctx.current_os == "macos":
+                        run_cmd(["sudo", "chsh", "-s", target, user], ctx, check=True)
+                    else:
+                        run_cmd(["sudo", "usermod", "-s", target, user], ctx, check=True)
+                    applied += 1
+            except Exception as exc:
+                errors.append(f"{ch.item}: {exc}")
+        return ModuleResult(module=spec.name, ok=not errors, applied=applied, errors=errors)
