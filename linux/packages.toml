@@ -1,11 +1,11 @@
 # Portable Ubuntu / GNOME desktop package stack (applied by `./dot`)
 # Zero homelab/server/GPU/Docker-host packages here.
 
-# ─── Stock APT Packages ──────────────────────────────────────────────────────
+# ─── Stock CLI APT Packages (Headless / Docker Safe) ─────────────────────────
 # Note: Do NOT install apt `yq` (Ubuntu ships Python kislyuk/yq; use Go yq below).
 apt = [
-  # Shell, prompt & terminal
-  "bash-completion", "ghostty", "starship", "tmux", "direnv", "fastfetch",
+  # Shell, prompt & terminal multiplexer
+  "bash-completion", "starship", "tmux", "direnv", "fastfetch",
   # Modern CLI & search
   "eza", "tree", "ripgrep", "fd-find", "bat", "fzf", "zoxide",
   # Git & dev
@@ -14,21 +14,26 @@ apt = [
   # System, disk, archives & bootstrap tools
   "btop", "gdu", "duf", "rsync", "openssh-client", "restic", "7zip", "xz-utils",
   "curl", "unzip", "bsdextrautils",
-  # Clipboard & notifications
-  "libnotify-bin", "wl-clipboard", "xclip",
-  # Media, docs & yazi preview helpers
-  "ffmpeg", "imagemagick", "pandoc", "poppler-utils", "yt-dlp", "mpv", "celluloid", "resvg", "chafa",
-  # Flatpak, GNOME desktop plumbing & Vicinae runtime lib
-  "flatpak", "gnome-software-plugin-flatpak", "gnome-shell-extension-manager", "gnome-tweaks", "dconf-cli", "libopengl0",
+  # Media, docs & yazi preview helpers (CLI)
+  "ffmpeg", "imagemagick", "pandoc", "poppler-utils", "yt-dlp", "resvg", "chafa",
 ]
+
+# ─── Desktop / GUI APT Packages (Installed by `linux-desktop`) ────────────────
+apt_desktop = [
+  "ghostty",
+  "libnotify-bin", "wl-clipboard", "xclip",
+  "mpv", "celluloid",
+  "flatpak", "gnome-software-plugin-flatpak", "gnome-shell-extension-manager", "gnome-tweaks", "dconf-cli",
+  "libopengl0",
+]
+
+# Kernel modules loaded at boot (/etc/modules-load.d/<mod>.conf) for Vicinae & Toshy
+modules_load = ["uinput"]
 
 # Debian binary-name symlinks in ~/.local/bin so `fd` and `bat` work everywhere
 [local_bin_symlinks]
 fd = "/usr/bin/fdfind"
 bat = "/usr/bin/batcat"
-
-# Kernel modules loaded at boot (/etc/modules-load.d/<mod>.conf) for Vicinae & Toshy
-modules_load = ["uinput"]
 
 # ─── Signed DEB822 Third-Party APT Repositories ──────────────────────────────
 # Note: Vendor keys are ASCII-armored and dearmored to binary .gpg keyrings by `./dot`.
@@ -82,7 +87,7 @@ repo_reenable_on_distupgrade="false"
 packages = ["google-chrome-stable"]
 
 # ─── Standalone GitHub Release Binaries (~/.local/bin) ───────────────────────
-# yq, yazi/ya, and lazydocker are kept updated by `bin/update-linux-binaries` (topgrade self-updates).
+# Single source of truth: installed by `./dot apply linux-bins`; updated via `bin/update-linux-binaries` (topgrade).
 [[github_binaries]]
 name = "yq"
 repo = "mikefarah/yq"

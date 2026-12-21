@@ -15,6 +15,3 @@ unhide_paths = [
   "~/Library",
   "/Volumes",
 ]
-
-[hostname]
-# Optional: set per-machine via `./dot apply --hostname <name>` rather than hardcoding here.

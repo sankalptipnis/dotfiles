@@ -1,4 +1,6 @@
 # Fast subset of Brewfile for Tart VM / CI smoke tests (`./dot apply --test`)
+# Intentionally omits `mas`, `visual-studio-code`, and `1password-cli`;
+# `./dot apply --test` skips downstream modules whose CLI tools are absent.
 
 # Core shell & CLI
 brew 'bash'

@@ -2,7 +2,7 @@
 
 ## 1. Prerequisites
 
-- Clone this repo directly to `~/dotfiles` (outside Google Drive / iCloud / Dropbox).
+- Clone this repo directly to `~/dotfiles` (outside Google Drive / iCloud / Dropbox) — use HTTPS (`https://github.com/sankalptipnis/dotfiles.git`) on a brand-new machine before SSH keys are configured.
 - **macOS:** Install Xcode Command Line Tools (`xcode-select --install`) if not present.
 - **Ubuntu:** Ensure `curl`, `git`, and `python3` are available.
 
@@ -25,13 +25,17 @@ Create these only on machines that need them:
 
 ## 4. Manual Post-Install Steps (macOS)
 
-1. **1Password:** Sign in, enable **Settings → Developer → Use the SSH Agent**, and enable **Integrate with 1Password CLI**. (`./dot` creates the `~/.1password/agent.sock` symlink pointing to `~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock`.)
-2. **Raycast:** Sign in / import settings, remap **Caps Lock → Hyper Key** (`Ctrl+Opt+Cmd` with **"Include Shift" OFF** so `Caps Lock` triggers Hammerspoon `hyper` and `Shift + Caps Lock` triggers `ultra`), and bind Spotlight shortcut (`Cmd+Space`) to Raycast.
-3. **Hammerspoon:** Grant Accessibility permissions in **System Settings → Privacy & Security → Accessibility**.
-4. **BetterTouchTool:** Import `btt/triggers/Default.bttpreset` (trackpad gestures only — keep window snapping and mouse hooks disabled so Hammerspoon and LinearMouse own them).
-5. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).
-6. **FileVault & Privacy/TCC:** Verify FileVault is enabled and grant Screen Recording / Accessibility permissions to CleanShot X, AltTab, LinearMouse, and AeroSpace (if enabled).
-7. **Manual App Installs (not in Homebrew / MAS):**
+1. **Hostname (optional, per machine):**
+   ```bash
+   sudo scutil --set ComputerName athena && sudo scutil --set HostName athena && sudo scutil --set LocalHostName athena
+   ```
+2. **1Password:** Sign in, enable **Settings → Developer → Use the SSH Agent**, and enable **Integrate with 1Password CLI**. (`./dot` creates the `~/.1password/agent.sock` symlink pointing to `~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock`.)
+3. **Raycast:** Sign in / import settings, remap **Caps Lock → Hyper Key** (`Ctrl+Opt+Cmd` with **"Include Shift" OFF** so `Caps Lock` triggers Hammerspoon `hyper` and `Shift + Caps Lock` triggers `ultra`), and bind Spotlight shortcut (`Cmd+Space`) to Raycast.
+4. **Hammerspoon:** Grant Accessibility permissions in **System Settings → Privacy & Security → Accessibility**.
+5. **BetterTouchTool:** Import `btt/triggers/Default.bttpreset` (trackpad gestures only — keep window snapping and mouse hooks disabled so Hammerspoon and LinearMouse own them).
+6. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).
+7. **FileVault & Privacy/TCC:** Verify FileVault is enabled and grant Screen Recording / Accessibility permissions to CleanShot X, AltTab, LinearMouse, and AeroSpace (if enabled).
+8. **Manual App Installs (not in Homebrew / MAS):**
    - **Amphetamine Enhancer** — DMG download (enables closed-lid awake on battery for Amphetamine).
    - **Z-Library** — manual desktop app download (optional).
    - **LearnHarness** — manual app install/transfer (optional).
@@ -39,8 +43,9 @@ Create these only on machines that need them:
 ## 5. Manual Post-Install Steps (Ubuntu / GNOME)
 
 1. **1Password:** Sign in and enable SSH agent (`~/.1password/agent.sock`).
-2. **Toshy (macOS keyboard muscle memory):** From a **desktop Wayland terminal (Ghostty)** — not headless SSH — run:
+2. **Toshy (macOS keyboard muscle memory):** From a **desktop Wayland terminal (Ghostty)** — not headless SSH — clone and install:
    ```bash
+   git clone https://github.com/RedBearAK/toshy ~/.local/src/toshy
    cd ~/.local/src/toshy
    ./setup_toshy.py install
    ```

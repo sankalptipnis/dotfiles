@@ -1,7 +1,21 @@
 #!/usr/bin/env bash
 
-# Define dotfiles directory
-export DOTFILES_DIR="${DOTFILES_DIR:-$HOME/dotfiles}"
+# Resolve dotfiles directory from symlinked .bashrc (falls back to $HOME/dotfiles)
+if [[ -z "${DOTFILES_DIR:-}" ]]; then
+	_bashrc_src="${BASH_SOURCE[0]}"
+	while [[ -L "$_bashrc_src" ]]; do
+		_bashrc_dir="$(cd -P "$(dirname "$_bashrc_src")" && pwd)"
+		_bashrc_src="$(readlink "$_bashrc_src")"
+		[[ "$_bashrc_src" != /* ]] && _bashrc_src="$_bashrc_dir/$_bashrc_src"
+	done
+	_dotfiles_candidate="$(cd -P "$(dirname "$_bashrc_src")/.." && pwd)"
+	if [[ -r "$_dotfiles_candidate/shell/.init.sh" ]]; then
+		export DOTFILES_DIR="$_dotfiles_candidate"
+	else
+		export DOTFILES_DIR="$HOME/dotfiles"
+	fi
+	unset _bashrc_src _bashrc_dir _dotfiles_candidate
+fi
 
 # Initialize shared PATH, colors, exports, and (if interactive) aliases/functions
 [[ -r "$DOTFILES_DIR/shell/.init.sh" ]] && source "$DOTFILES_DIR/shell/.init.sh"
