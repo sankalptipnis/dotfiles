@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pwd
+from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
@@ -17,7 +18,19 @@ from dot.engine import (
     ModuleHandler,
     ModuleResult,
     run_cmd,
+    sudo_cmd,
 )
+
+
+@dataclass(frozen=True)
+class _EtcShellsAction:
+    target: str
+
+
+@dataclass(frozen=True)
+class _ChshAction:
+    user: str
+    target: str
 
 
 def desired_login_shell(ctx: Context) -> Path:
@@ -62,9 +75,9 @@ class LoginShellHandler(ModuleHandler):
             hint = "run './dot apply brew' first" if ctx.current_os == "macos" else "install bash 5"
             return [
                 Change(
-                    module=spec.name,
-                    item="login-shell",
-                    status=DEFERRED,
+                    spec.name,
+                    "login-shell",
+                    DEFERRED,
                     detail=f"deferred until {target} (Bash 5) is installed; {hint}",
                     requires_sudo=True,
                 )
@@ -73,21 +86,21 @@ class LoginShellHandler(ModuleHandler):
         changes: List[Change] = []
         etc_shells = Path("/etc/shells")
         shell_lines = (
-            [l.strip() for l in etc_shells.read_text(encoding="utf-8").splitlines()]
+            [line.strip() for line in etc_shells.read_text(encoding="utf-8").splitlines()]
             if etc_shells.is_file()
             else []
         )
         if str(target) in shell_lines:
-            changes.append(Change(module=spec.name, item="/etc/shells", status=SYNCED, detail=str(target)))
+            changes.append(Change(spec.name, "/etc/shells", SYNCED, detail=str(target)))
         else:
             changes.append(
                 Change(
-                    module=spec.name,
-                    item="/etc/shells",
-                    status=MISSING,
+                    spec.name,
+                    "/etc/shells",
+                    MISSING,
                     detail=f"add {target}",
                     requires_sudo=True,
-                    meta={"kind": "etc_shells", "target": str(target)},
+                    payload=_EtcShellsAction(target=str(target)),
                 )
             )
 
@@ -96,16 +109,16 @@ class LoginShellHandler(ModuleHandler):
         if cur is None:
             raise RuntimeError(f"Failed to query configured login shell for account {user!r}")
         if cur == str(target):
-            changes.append(Change(module=spec.name, item=f"user-shell:{user}", status=SYNCED, detail=str(target)))
+            changes.append(Change(spec.name, f"user-shell:{user}", SYNCED, detail=str(target)))
         else:
             changes.append(
                 Change(
-                    module=spec.name,
-                    item=f"user-shell:{user}",
-                    status=DRIFTED,
+                    spec.name,
+                    f"user-shell:{user}",
+                    DRIFTED,
                     detail=f"{cur} -> {target}",
                     requires_sudo=True,
-                    meta={"kind": "chsh", "user": user, "target": str(target)},
+                    payload=_ChshAction(user=user, target=str(target)),
                 )
             )
         return changes
@@ -116,10 +129,8 @@ class LoginShellHandler(ModuleHandler):
         etc_shells_failed = False
 
         for ch in changes:
-            kind = ch.meta.get("kind")
             try:
-                if kind == "etc_shells":
-                    target = str(ch.meta["target"])
+                if isinstance(ch.payload, _EtcShellsAction):
                     etc_shells = Path("/etc/shells")
                     prefix_nl = ""
                     if etc_shells.is_file():
@@ -127,25 +138,25 @@ class LoginShellHandler(ModuleHandler):
                         if raw and not raw.endswith(b"\n"):
                             prefix_nl = "\n"
                     run_cmd(
-                        ["sudo", "-n", "tee", "-a", "/etc/shells"],
+                        sudo_cmd("tee", "-a", "/etc/shells"),
                         ctx,
-                        input_data=(prefix_nl + target + "\n").encode("utf-8"),
+                        input_data=(prefix_nl + ch.payload.target + "\n").encode("utf-8"),
                         check=True,
                     )
                     applied += 1
-                elif kind == "chsh":
+                elif isinstance(ch.payload, _ChshAction):
                     if etc_shells_failed:
                         errors.append("Skipped shell change because /etc/shells registration failed")
                         continue
-                    user = str(ch.meta["user"])
-                    target = str(ch.meta["target"])
-                    if ctx.current_os == "macos":
-                        run_cmd(["sudo", "-n", "chsh", "-s", target, user], ctx, check=True)
-                    else:
-                        run_cmd(["sudo", "-n", "usermod", "-s", target, user], ctx, check=True)
+                    cmd = (
+                        sudo_cmd("chsh", "-s", ch.payload.target, ch.payload.user)
+                        if ctx.current_os == "macos"
+                        else sudo_cmd("usermod", "-s", ch.payload.target, ch.payload.user)
+                    )
+                    run_cmd(cmd, ctx, check=True)
                     applied += 1
             except Exception as exc:
-                if kind == "etc_shells":
+                if isinstance(ch.payload, _EtcShellsAction):
                     etc_shells_failed = True
                 errors.append(f"{ch.item}: {exc}")
         return ModuleResult(module=spec.name, ok=not errors, applied=applied, errors=errors)

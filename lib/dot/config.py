@@ -9,7 +9,10 @@ import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
+
+if TYPE_CHECKING:
+    from dot.engine import RunLogger
 
 if sys.version_info >= (3, 11):
     import tomllib as _toml
@@ -74,9 +77,7 @@ def detect_arch() -> str:
 def default_homebrew_prefix(arch: Optional[str] = None) -> Path:
     """Return canonical Homebrew prefix for macOS architecture."""
     resolved = arch or detect_arch()
-    if resolved == "arm64":
-        return Path("/opt/homebrew")
-    return Path("/usr/local")
+    return Path("/opt/homebrew") if resolved == "arm64" else Path("/usr/local")
 
 
 def expand_path(raw: str, home: Optional[Path] = None) -> Path:
@@ -129,6 +130,77 @@ def _parse_octal_mode(raw: Any, context: str) -> Optional[int]:
     return int(raw, 8)
 
 
+def _parse_link_spec(lk: Any, current_os: str, ctx_label: str) -> Optional[LinkSpec]:
+    if not isinstance(lk, dict):
+        raise ConfigError(f"{ctx_label} must be a table")
+    lk_os = lk.get("os", "both")
+    if lk_os not in VALID_OS_VALUES:
+        raise ConfigError(f"{ctx_label}.os invalid: {lk_os!r}")
+    mode = lk.get("mode", "file")
+    if mode not in VALID_LINK_MODES:
+        raise ConfigError(f"{ctx_label}.mode invalid: {mode!r}")
+
+    if lk_os != "both" and lk_os != current_os:
+        return None
+
+    src = lk.get(f"src_{current_os}") or lk.get("src")
+    dst = lk.get(f"dst_{current_os}") or lk.get("dst")
+    if not isinstance(src, str) or not src:
+        raise ConfigError(f"{ctx_label}: missing src")
+    if not isinstance(dst, str) or not dst:
+        raise ConfigError(f"{ctx_label}: missing dst for OS {current_os!r}")
+    dir_mode = _parse_octal_mode(lk.get("dir_mode"), ctx_label)
+    return LinkSpec(src=src, dst=dst, mode=mode, dir_mode=dir_mode, os=lk_os)
+
+
+def _parse_module_spec(mod_name: str, entry: Any, current_os: str, manifest_path: Path) -> ModuleSpec:
+    prefix = f"{manifest_path}: [modules.{mod_name}]"
+    if not isinstance(entry, dict):
+        raise ConfigError(f"{prefix} must be a table")
+
+    mod_os = entry.get("os", "both")
+    if mod_os not in VALID_OS_VALUES:
+        raise ConfigError(f"{prefix}.os invalid: {mod_os!r}")
+
+    kind = entry.get("kind", "links")
+    if kind not in VALID_MODULE_KINDS:
+        raise ConfigError(f"{prefix}.kind invalid: {kind!r}")
+
+    depends = tuple(entry.get("depends", ()))
+    after = tuple(entry.get("after", ()))
+    if not all(isinstance(x, str) for x in depends + after):
+        raise ConfigError(f"{prefix} depends/after must be string lists")
+
+    file_rel = entry.get("file")
+    test_file_rel = entry.get("test_file")
+    if file_rel is not None and not isinstance(file_rel, str):
+        raise ConfigError(f"{prefix}.file must be a string")
+    if test_file_rel is not None and not isinstance(test_file_rel, str):
+        raise ConfigError(f"{prefix}.test_file must be a string")
+
+    raw_links = entry.get("links", [])
+    if not isinstance(raw_links, list):
+        raise ConfigError(f"{prefix}.links must be a list")
+
+    parsed_links: List[LinkSpec] = []
+    for idx, lk in enumerate(raw_links):
+        spec = _parse_link_spec(lk, current_os, f"{prefix}.links[{idx}]")
+        if spec is not None:
+            parsed_links.append(spec)
+
+    return ModuleSpec(
+        name=mod_name,
+        os=mod_os,
+        kind=kind,
+        description=str(entry.get("description", "")),
+        links=tuple(parsed_links),
+        file=file_rel,
+        test_file=test_file_rel,
+        depends=depends,
+        after=after,
+    )
+
+
 def load_manifest(repo_root: Path, current_os: str) -> Manifest:
     """Load and validate manifest.toml."""
     manifest_path = repo_root / "manifest.toml"
@@ -140,78 +212,15 @@ def load_manifest(repo_root: Path, current_os: str) -> Manifest:
 
     modules: Dict[str, ModuleSpec] = {}
     order: List[str] = []
-
     for mod_name, entry in raw_modules.items():
-        if not isinstance(entry, dict):
-            raise ConfigError(f"{manifest_path}: [modules.{mod_name}] must be a table")
-
-        mod_os = entry.get("os", "both")
-        if mod_os not in VALID_OS_VALUES:
-            raise ConfigError(f"{manifest_path}: [modules.{mod_name}].os invalid: {mod_os!r}")
-
-        kind = entry.get("kind", "links")
-        if kind not in VALID_MODULE_KINDS:
-            raise ConfigError(f"{manifest_path}: [modules.{mod_name}].kind invalid: {kind!r}")
-
-        desc = str(entry.get("description", ""))
-        depends = tuple(entry.get("depends", ()))
-        after = tuple(entry.get("after", ()))
-        if not all(isinstance(x, str) for x in depends + after):
-            raise ConfigError(f"{manifest_path}: [modules.{mod_name}] depends/after must be string lists")
-
-        file_rel = entry.get("file")
-        test_file_rel = entry.get("test_file")
-        if file_rel is not None and not isinstance(file_rel, str):
-            raise ConfigError(f"{manifest_path}: [modules.{mod_name}].file must be a string")
-        if test_file_rel is not None and not isinstance(test_file_rel, str):
-            raise ConfigError(f"{manifest_path}: [modules.{mod_name}].test_file must be a string")
-
-        parsed_links: List[LinkSpec] = []
-        raw_links = entry.get("links", [])
-        if not isinstance(raw_links, list):
-            raise ConfigError(f"{manifest_path}: [modules.{mod_name}].links must be a list")
-
-        for idx, lk in enumerate(raw_links):
-            ctx_label = f"{manifest_path}: [modules.{mod_name}].links[{idx}]"
-            if not isinstance(lk, dict):
-                raise ConfigError(f"{ctx_label} must be a table")
-            lk_os = lk.get("os", "both")
-            if lk_os not in VALID_OS_VALUES:
-                raise ConfigError(f"{ctx_label}.os invalid: {lk_os!r}")
-            mode = lk.get("mode", "file")
-            if mode not in VALID_LINK_MODES:
-                raise ConfigError(f"{ctx_label}.mode invalid: {mode!r}")
-
-            src = lk.get(f"src_{current_os}") or lk.get("src")
-            dst = lk.get(f"dst_{current_os}") or lk.get("dst")
-            if lk_os == "both" or lk_os == current_os:
-                if not isinstance(src, str) or not src:
-                    raise ConfigError(f"{ctx_label}: missing src")
-                if not isinstance(dst, str) or not dst:
-                    raise ConfigError(f"{ctx_label}: missing dst for OS {current_os!r}")
-                dir_mode = _parse_octal_mode(lk.get("dir_mode"), ctx_label)
-                parsed_links.append(LinkSpec(src=src, dst=dst, mode=mode, dir_mode=dir_mode, os=lk_os))
-
-        modules[mod_name] = ModuleSpec(
-            name=mod_name,
-            os=mod_os,
-            kind=kind,
-            description=desc,
-            links=tuple(parsed_links),
-            file=file_rel,
-            test_file=test_file_rel,
-            depends=depends,
-            after=after,
-        )
+        modules[mod_name] = _parse_module_spec(mod_name, entry, current_os, manifest_path)
         order.append(mod_name)
 
-    # Validate dependency references
     for mod in modules.values():
         for dep in mod.depends + mod.after:
             if dep not in modules:
                 raise ConfigError(f"{manifest_path}: [modules.{mod.name}] references unknown module {dep!r}")
 
-    # Parse & validate groups
     raw_groups = data.get("groups", {})
     if not isinstance(raw_groups, dict):
         raise ConfigError(f"{manifest_path}: [groups] must be a table")
@@ -245,9 +254,8 @@ class Context:
     assume_yes: bool = False
     defaults_domain_filters: Set[str] = field(default_factory=set)
     backup_stamp: str = field(init=False)
-    logger: Optional[Any] = None
-    sudo_session: Optional[Any] = None
-    pending_restarts: set = field(default_factory=set)
+    logger: Optional[RunLogger] = None
+    pending_restarts: Set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         xdg_state = os.environ.get("XDG_STATE_HOME")
@@ -266,6 +274,15 @@ class Context:
             raise ConfigError(f"Module {spec.name!r} has no configured file")
         return self.repo_root / rel
 
+    def homebrew_bin_dirs(self) -> Tuple[Path, ...]:
+        """Deduplicated Homebrew bin directories with native architecture prefix first."""
+        dirs = (
+            default_homebrew_prefix(self.arch) / "bin",
+            Path("/opt/homebrew/bin"),
+            Path("/usr/local/bin"),
+        )
+        return tuple(dict.fromkeys(dirs))
+
     def which(self, binary: str, extra_dirs: Tuple[Path, ...] = ()) -> Optional[str]:
         """Locate an executable on PATH or extra well-known directories."""
         found = shutil.which(binary)
@@ -276,3 +293,7 @@ class Context:
             if candidate.is_file() and os.access(str(candidate), os.X_OK):
                 return str(candidate)
         return None
+
+    def which_brew_tool(self, binary: str) -> Optional[str]:
+        """Locate a Homebrew-installed binary (PATH first, then Homebrew prefixes)."""
+        return self.which(binary, extra_dirs=self.homebrew_bin_dirs())

@@ -9,10 +9,9 @@ import os
 import subprocess
 import sys
 import threading
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Type, TypeVar
 
 from dot.config import ConfigError, Context, Manifest, ModuleSpec
 
@@ -28,6 +27,8 @@ SKIPPED = "skipped"
 
 ACTIONABLE_STATUSES = (MISSING, DRIFTED, CONFLICT)
 
+_T = TypeVar("_T")
+
 
 @dataclass
 class Change:
@@ -37,11 +38,19 @@ class Change:
     detail: str = ""
     patch: str = ""
     requires_sudo: bool = False
-    meta: Dict[str, object] = field(default_factory=dict)
+    payload: Any = None
 
     @property
     def actionable(self) -> bool:
         return self.status in ACTIONABLE_STATUSES
+
+    def require_payload(self, expected_type: Type[_T]) -> _T:
+        if not isinstance(self.payload, expected_type):
+            raise TypeError(
+                f"Change {self.module}:{self.item} expected payload {expected_type.__name__}, "
+                f"got {type(self.payload).__name__}"
+            )
+        return self.payload
 
 
 @dataclass
@@ -67,12 +76,43 @@ class ModuleHandler:
     def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
         raise NotImplementedError
 
-    def may_need_sudo(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> bool:
-        return any(c.requires_sudo for c in changes if c.actionable or c.status == DEFERRED)
+
+def apply_each(
+    spec: ModuleSpec,
+    changes: Sequence[Change],
+    fn: Callable[[Change], None],
+    *,
+    as_warnings: bool = False,
+    best_effort: bool = False,
+    reprobe_on_apply: bool = False,
+) -> ModuleResult:
+    """Run `fn(ch)` across changes, collecting per-item errors (or warnings if best-effort)."""
+    applied = 0
+    errors: List[str] = []
+    warnings: List[str] = []
+    for ch in changes:
+        try:
+            fn(ch)
+            applied += 1
+        except Exception as exc:
+            msg = f"{ch.item}: {exc}"
+            if as_warnings:
+                warnings.append(msg)
+            else:
+                errors.append(msg)
+    return ModuleResult(
+        module=spec.name,
+        ok=(True if as_warnings else not errors),
+        applied=applied,
+        warnings=warnings,
+        errors=errors,
+        best_effort=best_effort,
+        reprobe_downstream=(reprobe_on_apply and applied > 0),
+    )
 
 
 class RunLogger:
-    """Records executed commands and exit codes to ~/.local/state/dot/logs/."""
+    """Context-managed run logger writing executed commands and exit codes to ~/.local/state/dot/logs/."""
 
     def __init__(self, state_dir: Path, enabled: bool = True) -> None:
         self.enabled = enabled
@@ -85,6 +125,14 @@ class RunLogger:
             self.path = log_dir / f"{stamp}-{os.getpid()}.log"
             self._fp = open(self.path, "a", encoding="utf-8")
             self.write(f"=== dot run started at {stamp} ===")
+
+    def __enter__(self) -> "RunLogger":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is KeyboardInterrupt:
+            self.write("=== interrupted by SIGINT ===")
+        self.close()
 
     def write(self, line: str) -> None:
         if self._fp is not None:
@@ -138,7 +186,14 @@ class SudoSession:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self.refresh_failed = False
-        self.active = False
+
+    def __enter__(self) -> "SudoSession":
+        if not self.prime():
+            raise RuntimeError("sudo authentication required and unavailable.")
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
 
     def prime(self) -> bool:
         """Authenticate sudo upfront and start background keep-alive."""
@@ -158,7 +213,6 @@ class SudoSession:
         if res.returncode != 0:
             return False
 
-        self.active = True
         self._stop.clear()
         self._thread = threading.Thread(target=self._keepalive_loop, daemon=True)
         self._thread.start()
@@ -186,7 +240,11 @@ class SudoSession:
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
-        self.active = False
+
+
+def sudo_cmd(*args: str) -> List[str]:
+    """Build a non-interactive post-prime sudo argv list."""
+    return ["sudo", "-n", *args]
 
 
 def run_cmd(
@@ -194,6 +252,7 @@ def run_cmd(
     ctx: Optional[Context] = None,
     *,
     capture: bool = True,
+    text: Optional[bool] = None,
     env: Optional[Dict[str, str]] = None,
     input_data: Optional[bytes] = None,
     check: bool = False,
@@ -204,21 +263,31 @@ def run_cmd(
         merged_env = os.environ.copy()
         merged_env.update(env)
 
-    kwargs: Dict[str, object] = {
-        "env": merged_env,
-        "check": False,
-    }
-    if input_data is not None:
-        kwargs["input"] = input_data
-    else:
-        kwargs["stdin"] = subprocess.DEVNULL
+    use_text = False if input_data is not None else (True if text is None else text)
+    stdout_opt = subprocess.PIPE if capture else None
+    stderr_opt = subprocess.PIPE if capture else None
 
-    if capture:
-        kwargs["stdout"] = subprocess.PIPE
-        kwargs["stderr"] = subprocess.PIPE
-        if input_data is None:
-            kwargs["text"] = True
-    res = subprocess.run(list(cmd), **kwargs)  # type: ignore[arg-type]
+    if input_data is not None:
+        res = subprocess.run(
+            list(cmd),
+            input=input_data,
+            stdout=stdout_opt,
+            stderr=stderr_opt,
+            env=merged_env,
+            text=False,
+            check=False,
+        )
+    else:
+        res = subprocess.run(
+            list(cmd),
+            stdin=subprocess.DEVNULL,
+            stdout=stdout_opt,
+            stderr=stderr_opt,
+            env=merged_env,
+            text=use_text,
+            check=False,
+        )
+
     if ctx is not None and ctx.logger is not None:
         ctx.logger.log_cmd(cmd, res.returncode)
     if check and res.returncode != 0:
@@ -227,71 +296,74 @@ def run_cmd(
     return res
 
 
+def sudo_write_bytes(ctx: Context, dst: Path, content: bytes, mode: str = "0644", *, create_parent: bool = True) -> None:
+    """Write a root-owned file atomically via `sudo -n` and apply exact file permissions."""
+    if create_parent:
+        run_cmd(sudo_cmd("install", "-d", "-m", "0755", str(dst.parent)), ctx, check=True)
+    run_cmd(sudo_cmd("tee", str(dst)), ctx, input_data=content, check=True)
+    run_cmd(sudo_cmd("chmod", mode, str(dst)), ctx, check=True)
+
+
+def stdout_lines(res: subprocess.CompletedProcess) -> List[str]:
+    """Return stripped non-empty lines from a CompletedProcess stdout."""
+    raw = res.stdout.decode("utf-8", errors="replace") if isinstance(res.stdout, bytes) else (res.stdout or "")
+    return [line.strip() for line in raw.splitlines() if line.strip()]
+
+
 def resolve_targets(
     manifest: Manifest,
     raw_targets: Sequence[str],
     current_os: str,
 ) -> Tuple[List[str], Set[str]]:
-    """Expand module/group names + `depends` into topologically ordered module names.
-
-    Also handles optional `defaults.<domain>` sub-targeting.
-    """
+    """Expand module/group names + `depends` into topologically ordered module names."""
     domain_filters: Set[str] = set()
-    selected: List[str] = []
+    selected: Dict[str, None] = {}
+    tokens = tuple(raw_targets) if raw_targets else ("all",)
 
-    if not raw_targets or (len(raw_targets) == 1 and raw_targets[0] == "all"):
-        for name in manifest.module_order:
-            if manifest.modules[name].applies_to(current_os):
-                selected.append(name)
-    else:
-        for tok in raw_targets:
-            if tok == "all":
-                for name in manifest.module_order:
-                    if manifest.modules[name].applies_to(current_os) and name not in selected:
-                        selected.append(name)
-            elif tok.startswith("defaults."):
-                if "defaults" not in manifest.modules:
-                    raise ConfigError("Unknown target: 'defaults'")
-                if not manifest.modules["defaults"].applies_to(current_os):
-                    raise ConfigError(
-                        f"Target {tok!r} is scoped to {manifest.modules['defaults'].os!r}, not {current_os!r}"
-                    )
-                dom = tok[len("defaults."):]
-                if not dom:
-                    raise ConfigError("Empty domain in 'defaults.' target")
-                domain_filters.add(dom)
-                if "defaults" not in selected:
-                    selected.append("defaults")
-            elif tok in manifest.groups:
-                for member in manifest.groups[tok]:
-                    if manifest.modules[member].applies_to(current_os) and member not in selected:
-                        selected.append(member)
-            elif tok in manifest.modules:
-                if not manifest.modules[tok].applies_to(current_os):
-                    raise ConfigError(
-                        f"Module {tok!r} is scoped to {manifest.modules[tok].os!r}, not {current_os!r}"
-                    )
-                if tok not in selected:
-                    selected.append(tok)
-            else:
-                raise ConfigError(f"Unknown target {tok!r}. Run './dot list' to see valid targets.")
+    for tok in tokens:
+        if tok == "all":
+            for name in manifest.module_order:
+                if manifest.modules[name].applies_to(current_os):
+                    selected[name] = None
+        elif tok.startswith("defaults."):
+            if "defaults" not in manifest.modules:
+                raise ConfigError("Unknown target: 'defaults'")
+            if not manifest.modules["defaults"].applies_to(current_os):
+                raise ConfigError(
+                    f"Target {tok!r} is scoped to {manifest.modules['defaults'].os!r}, not {current_os!r}"
+                )
+            dom = tok[len("defaults."):]
+            if not dom:
+                raise ConfigError("Empty domain in 'defaults.' target")
+            domain_filters.add(dom)
+            selected["defaults"] = None
+        elif tok in manifest.groups:
+            for member in manifest.groups[tok]:
+                if manifest.modules[member].applies_to(current_os):
+                    selected[member] = None
+        elif tok in manifest.modules:
+            if not manifest.modules[tok].applies_to(current_os):
+                raise ConfigError(
+                    f"Module {tok!r} is scoped to {manifest.modules[tok].os!r}, not {current_os!r}"
+                )
+            selected[tok] = None
+        else:
+            raise ConfigError(f"Unknown target {tok!r}. Run './dot list' to see valid targets.")
 
     # Pull in transitive `depends`
-    selected_set = set(selected)
-    queue = list(selected)
+    queue = list(selected.keys())
     while queue:
         cur = queue.pop(0)
         for dep in manifest.modules[cur].depends:
-            if manifest.modules[dep].applies_to(current_os) and dep not in selected_set:
-                selected_set.add(dep)
+            if manifest.modules[dep].applies_to(current_os) and dep not in selected:
+                selected[dep] = None
                 queue.append(dep)
 
-    # Topological sort using both `depends` and ordering-only `after` (for selected modules)
     ts: graphlib.TopologicalSorter = graphlib.TopologicalSorter()
-    ordered_candidates = [m for m in manifest.module_order if m in selected_set]
+    ordered_candidates = [m for m in manifest.module_order if m in selected]
     for mod_name in ordered_candidates:
         spec = manifest.modules[mod_name]
-        preds = [p for p in (spec.depends + spec.after) if p in selected_set]
+        preds = [p for p in (spec.depends + spec.after) if p in selected]
         ts.add(mod_name, *preds)
 
     try:
@@ -309,31 +381,23 @@ def probe_modules(
     handlers: Dict[str, ModuleHandler],
 ) -> Dict[str, List[Change]]:
     """Read-only probe across all selected modules."""
-    results: Dict[str, List[Change]] = {}
-    for name in module_names:
-        spec = manifest.modules[name]
-        handler = handlers[spec.kind]
-        results[name] = handler.probe(ctx, spec)
-    return results
+    return {
+        name: handlers[manifest.modules[name].kind].probe(ctx, manifest.modules[name])
+        for name in module_names
+    }
 
 
 def has_actionable_drift(plan: Dict[str, List[Change]]) -> bool:
     return any(c.actionable for changes in plan.values() for c in changes)
 
 
-def plan_needs_sudo(
-    ctx: Context,
-    manifest: Manifest,
-    module_names: Sequence[str],
-    plan: Dict[str, List[Change]],
-    handlers: Dict[str, ModuleHandler],
-) -> bool:
-    for name in module_names:
-        spec = manifest.modules[name]
-        handler = handlers[spec.kind]
-        if handler.may_need_sudo(ctx, spec, plan.get(name, [])):
-            return True
-    return False
+def plan_needs_sudo(plan: Dict[str, List[Change]]) -> bool:
+    return any(
+        c.requires_sudo
+        for changes in plan.values()
+        for c in changes
+        if c.actionable or c.status == DEFERRED
+    )
 
 
 def execute_apply(
@@ -347,7 +411,7 @@ def execute_apply(
 ) -> Tuple[List[ModuleResult], Dict[str, List[Change]]]:
     """Execute an approved plan with mid-run re-probing, dependency skipping, and post-apply verification."""
     results: List[ModuleResult] = []
-    failed_modules: set = set()
+    failed_modules: Set[str] = set()
     dirty_downstream = False
     applied_modules: List[str] = []
 
@@ -355,7 +419,6 @@ def execute_apply(
         spec = manifest.modules[name]
         handler = handlers[spec.kind]
 
-        # Skip if a required `depends` predecessor failed
         blocked_by = [d for d in spec.depends if d in failed_modules]
         if blocked_by:
             results.append(
@@ -369,7 +432,6 @@ def execute_apply(
             failed_modules.add(name)
             continue
 
-        # Re-probe if an earlier module installed tools/apps (e.g. brew, mas, linux-apt)
         if dirty_downstream:
             try:
                 changes = handler.probe(ctx, spec)
@@ -393,14 +455,19 @@ def execute_apply(
 
         if not actionable:
             if deferred:
+                msg = deferred[0].detail or f"Prerequisite missing for module {name!r}"
                 results.append(
                     ModuleResult(
                         module=name,
-                        ok=False,
-                        errors=[deferred[0].detail or f"Prerequisite missing for module {name!r}"],
+                        ok=handler.best_effort,
+                        skipped=handler.best_effort,
+                        warnings=[msg] if handler.best_effort else [],
+                        errors=[] if handler.best_effort else [msg],
+                        best_effort=handler.best_effort,
                     )
                 )
-                failed_modules.add(name)
+                if not handler.best_effort:
+                    failed_modules.add(name)
             else:
                 results.append(ModuleResult(module=name, ok=True, applied=0))
             continue
@@ -413,16 +480,16 @@ def execute_apply(
         results.append(res)
         if res.reprobe_downstream:
             dirty_downstream = True
-        if res.ok or res.best_effort:
-            if not res.best_effort:
-                applied_modules.append(name)
+        if res.best_effort:
+            pass
+        elif res.ok:
+            applied_modules.append(name)
         else:
             failed_modules.add(name)
 
     if flush_restarts is not None and ctx.pending_restarts:
         flush_restarts(ctx)
 
-    # Post-apply verification: re-probe non-best-effort modules that were applied
     post_drift: Dict[str, List[Change]] = {}
     for name in applied_modules:
         spec = manifest.modules[name]

@@ -20,7 +20,32 @@ from dot.engine import (
     Change,
     ModuleHandler,
     ModuleResult,
+    apply_each,
 )
+
+
+@dataclass(frozen=True)
+class _SymlinkIdentity:
+    st_dev: int
+    st_ino: int
+    raw_target: str
+
+
+@dataclass(frozen=True)
+class _LinkAction:
+    link: LinkSpec
+    desired: Path
+    dst: Path
+    chmod_only: bool = False
+    identity: Optional[_SymlinkIdentity] = None
+
+
+@dataclass(frozen=True)
+class UnlinkEntry:
+    module: str
+    dst: Path
+    reason: str
+    identity: _SymlinkIdentity
 
 
 def _resolve_target(ctx: Context, link: LinkSpec) -> Path:
@@ -30,22 +55,41 @@ def _resolve_target(ctx: Context, link: LinkSpec) -> Path:
 
 
 def _is_repo_owned_target(ctx: Context, target_raw: str, dst: Path) -> bool:
-    """Return True if a symlink target resolves inside ctx.repo_root."""
     resolved_target = Path(target_raw)
     if not resolved_target.is_absolute():
         resolved_target = (dst.parent / resolved_target).resolve()
     else:
         resolved_target = resolved_target.resolve()
-    repo_root = ctx.repo_root.resolve()
     try:
-        resolved_target.relative_to(repo_root)
+        resolved_target.relative_to(ctx.repo_root.resolve())
         return True
     except ValueError:
         return False
 
 
+def _move_exdev_safe(src: Path, dst: Path) -> None:
+    try:
+        os.rename(str(src), str(dst))
+    except OSError as exc:
+        if exc.errno == errno.EXDEV:
+            shutil.move(str(src), str(dst))
+        else:
+            raise
+
+
+def _verify_symlink_identity(dst: Path, expected: _SymlinkIdentity, verb: str) -> None:
+    """Revalidate device, inode, symlink type, and raw target immediately before mutation."""
+    st = os.lstat(str(dst))
+    if not stat.S_ISLNK(st.st_mode):
+        raise OSError(f"Refusing {verb}: {dst} is no longer a symlink")
+    if st.st_dev != expected.st_dev or st.st_ino != expected.st_ino:
+        raise OSError(f"Refusing {verb}: {dst} changed since planning (inode/device mismatch)")
+    cur_target = os.readlink(str(dst))
+    if cur_target != expected.raw_target:
+        raise OSError(f"Refusing {verb}: {dst} target changed ({cur_target!r} != {expected.raw_target!r})")
+
+
 def _unified_diff(src: Path, dst: Path) -> str:
-    """Generate a unified diff between an existing regular file and the desired repo file."""
     if not src.is_file() or not dst.is_file():
         return ""
     try:
@@ -53,14 +97,9 @@ def _unified_diff(src: Path, dst: Path) -> str:
         src_lines = src.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
         return "(binary or unreadable file — diff omitted)"
-    diff = difflib.unified_diff(
-        dst_lines,
-        src_lines,
-        fromfile=str(dst),
-        tofile=str(src),
-        lineterm="",
+    return "\n".join(
+        difflib.unified_diff(dst_lines, src_lines, fromfile=str(dst), tofile=str(src), lineterm="")
     )
-    return "\n".join(diff)
 
 
 def backup_destination(ctx: Context, dst: Path) -> Path:
@@ -71,7 +110,13 @@ def backup_destination(ctx: Context, dst: Path) -> Path:
         rel = Path(str(dst).lstrip("/"))
 
     backups_root = ctx.state_dir / "backups"
-    backups_root.mkdir(parents=True, exist_ok=True)
+    backups_root.parent.mkdir(parents=True, exist_ok=True)
+    if backups_root.exists() or backups_root.is_symlink():
+        bst = os.lstat(str(backups_root))
+        if stat.S_ISLNK(bst.st_mode) or not stat.S_ISDIR(bst.st_mode):
+            raise OSError(f"Refusing backup into symlinked or non-directory path: {backups_root}")
+    else:
+        backups_root.mkdir(mode=0o700)
     os.chmod(str(backups_root), 0o700)
 
     run_dir = backups_root / ctx.backup_stamp
@@ -89,13 +134,7 @@ def backup_destination(ctx: Context, dst: Path) -> Path:
             idx += 1
 
     backup_path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.rename(str(dst), str(backup_path))
-    except OSError as exc:
-        if exc.errno == errno.EXDEV:
-            shutil.move(str(dst), str(backup_path))
-        else:
-            raise
+    _move_exdev_safe(dst, backup_path)
     return backup_path
 
 
@@ -103,37 +142,85 @@ def _restore_backup(backup_path: Path, dst: Path) -> None:
     """Restore backup only when dst is still vacant; never clobber a newly created file."""
     try:
         os.lstat(str(dst))
-        # Something appeared at dst — preserve backup intact instead of overwriting!
         return
     except FileNotFoundError:
         pass
-
     if backup_path.exists() or backup_path.is_symlink():
-        try:
-            os.rename(str(backup_path), str(dst))
-        except OSError as exc:
-            if exc.errno == errno.EXDEV:
-                shutil.move(str(backup_path), str(dst))
-            else:
-                raise
+        _move_exdev_safe(backup_path, dst)
 
 
-def _atomic_replace_symlink(desired: Path, dst: Path) -> None:
+def _atomic_replace_symlink(
+    desired: Path,
+    dst: Path,
+    *,
+    expected: Optional[_SymlinkIdentity] = None,
+) -> None:
     """Atomically swap an existing symlink at dst using a sibling temp link + os.replace."""
+    if expected is not None:
+        _verify_symlink_identity(dst, expected, "symlink replacement")
+
     tmp_link = dst.parent / f".{dst.name}.dot-link-{os.getpid()}"
     idx = 0
     while tmp_link.exists() or tmp_link.is_symlink():
         idx += 1
         tmp_link = dst.parent / f".{dst.name}.dot-link-{os.getpid()}-{idx}"
+
     os.symlink(str(desired), str(tmp_link))
+    replaced = False
     try:
+        if expected is not None:
+            _verify_symlink_identity(dst, expected, "symlink replacement")
         os.replace(str(tmp_link), str(dst))
-    except OSError:
+        replaced = True
+    finally:
+        if not replaced:
+            try:
+                os.unlink(str(tmp_link))
+            except OSError:
+                pass
+
+
+def install_symlink(
+    ctx: Context,
+    desired: Path,
+    dst: Path,
+    *,
+    dir_mode: Optional[int] = None,
+    expected_identity: Optional[_SymlinkIdentity] = None,
+) -> None:
+    """Shared safe symlink installer (atomic swap for existing symlinks; backup + rollback for real files)."""
+    if not dst.parent.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+    if dir_mode is not None:
+        pst = os.lstat(str(dst.parent))
+        if stat.S_ISLNK(pst.st_mode) or not stat.S_ISDIR(pst.st_mode):
+            raise OSError(f"Refusing to chmod non-directory or symlink parent: {dst.parent}")
+        os.chmod(str(dst.parent), dir_mode)
+
+    try:
+        cur_st = os.lstat(str(dst))
+    except FileNotFoundError:
+        os.symlink(str(desired), str(dst))
+        if ctx.logger:
+            ctx.logger.write(f"[symlink] {dst} -> {desired}")
+        return
+
+    if stat.S_ISLNK(cur_st.st_mode):
+        _atomic_replace_symlink(desired, dst, expected=expected_identity)
+    else:
+        if expected_identity is not None:
+            raise OSError(f"Refusing symlink replacement: {dst} changed from symlink to real file/dir")
+        backup_path = backup_destination(ctx, dst)
+        if ctx.logger:
+            ctx.logger.write(f"[backup] {dst} -> {backup_path}")
         try:
-            os.unlink(str(tmp_link))
+            os.symlink(str(desired), str(dst))
         except OSError:
-            pass
-        raise
+            _restore_backup(backup_path, dst)
+            raise
+
+    if ctx.logger:
+        ctx.logger.write(f"[symlink] {dst} -> {desired}")
 
 
 class LinksHandler(ModuleHandler):
@@ -156,11 +243,11 @@ class LinksHandler(ModuleHandler):
             except FileNotFoundError:
                 changes.append(
                     Change(
-                        module=spec.name,
-                        item=link.dst,
-                        status=MISSING,
+                        spec.name,
+                        link.dst,
+                        MISSING,
                         detail=f"-> {desired}",
-                        meta={"link": link, "desired": desired, "dst": dst},
+                        payload=_LinkAction(link=link, desired=desired, dst=dst),
                     )
                 )
                 continue
@@ -169,14 +256,12 @@ class LinksHandler(ModuleHandler):
 
             if stat.S_ISLNK(st.st_mode):
                 raw_current = os.readlink(str(dst))
+                ident = _SymlinkIdentity(st.st_dev, st.st_ino, raw_current)
                 if link.mode == "external":
                     matches = raw_current == str(desired)
                 else:
                     cur_path = Path(raw_current)
-                    if not cur_path.is_absolute():
-                        cur_path = (dst.parent / cur_path).resolve()
-                    else:
-                        cur_path = cur_path.resolve()
+                    cur_path = (dst.parent / cur_path).resolve() if not cur_path.is_absolute() else cur_path.resolve()
                     matches = cur_path == desired
 
                 if matches:
@@ -186,11 +271,11 @@ class LinksHandler(ModuleHandler):
                             if stat.S_ISDIR(pst.st_mode) and (pst.st_mode & 0o777) != link.dir_mode:
                                 changes.append(
                                     Change(
-                                        module=spec.name,
-                                        item=link.dst,
-                                        status=DRIFTED,
+                                        spec.name,
+                                        link.dst,
+                                        DRIFTED,
                                         detail=f"parent chmod {oct(pst.st_mode & 0o777)} -> {oct(link.dir_mode)}",
-                                        meta={"link": link, "desired": desired, "dst": dst, "chmod_only": True},
+                                        payload=_LinkAction(link=link, desired=desired, dst=dst, chmod_only=True),
                                     )
                                 )
                                 continue
@@ -198,94 +283,57 @@ class LinksHandler(ModuleHandler):
                             pass
                     changes.append(
                         Change(
-                            module=spec.name,
-                            item=link.dst,
-                            status=SYNCED,
+                            spec.name,
+                            link.dst,
+                            SYNCED,
                             detail=f"-> {desired}",
-                            meta={"link": link, "desired": desired, "dst": dst},
+                            payload=_LinkAction(link=link, desired=desired, dst=dst),
                         )
                     )
                 else:
                     changes.append(
                         Change(
-                            module=spec.name,
-                            item=link.dst,
-                            status=DRIFTED,
+                            spec.name,
+                            link.dst,
+                            DRIFTED,
                             detail=f"symlink {raw_current} -> {desired}",
-                            meta={"link": link, "desired": desired, "dst": dst, "old_target": raw_current},
+                            payload=_LinkAction(link=link, desired=desired, dst=dst, identity=ident),
                         )
                     )
             else:
                 kind_str = "directory" if stat.S_ISDIR(st.st_mode) else "file"
-                patch_text = ""
-                if ctx.patch and link.mode == "file" and kind_str == "file":
-                    patch_text = _unified_diff(desired, dst)
+                patch_text = _unified_diff(desired, dst) if (ctx.patch and link.mode == "file" and kind_str == "file") else ""
                 changes.append(
                     Change(
-                        module=spec.name,
-                        item=link.dst,
-                        status=CONFLICT,
+                        spec.name,
+                        link.dst,
+                        CONFLICT,
                         detail=f"existing {kind_str} will be backed up -> {desired}",
                         patch=patch_text,
-                        meta={"link": link, "desired": desired, "dst": dst},
+                        payload=_LinkAction(link=link, desired=desired, dst=dst),
                     )
                 )
         return changes
 
     def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
-        applied = 0
-        errors: List[str] = []
+        def _apply_one(ch: Change) -> None:
+            act = ch.require_payload(_LinkAction)
+            if act.chmod_only:
+                pst = os.lstat(str(act.dst.parent))
+                if stat.S_ISLNK(pst.st_mode) or not stat.S_ISDIR(pst.st_mode):
+                    raise OSError(f"Refusing to chmod non-directory or symlink parent: {act.dst.parent}")
+                if act.link.dir_mode is not None:
+                    os.chmod(str(act.dst.parent), act.link.dir_mode)
+                return
+            install_symlink(
+                ctx,
+                act.desired,
+                act.dst,
+                dir_mode=act.link.dir_mode,
+                expected_identity=act.identity if ch.status == DRIFTED else None,
+            )
 
-        for ch in changes:
-            link: LinkSpec = ch.meta["link"]  # type: ignore[assignment]
-            desired: Path = ch.meta["desired"]  # type: ignore[assignment]
-            dst: Path = ch.meta["dst"]  # type: ignore[assignment]
-
-            try:
-                if not dst.parent.exists():
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                if link.dir_mode is not None:
-                    pst = os.lstat(str(dst.parent))
-                    if stat.S_ISLNK(pst.st_mode) or not stat.S_ISDIR(pst.st_mode):
-                        raise OSError(f"Refusing to chmod non-directory or symlink parent: {dst.parent}")
-                    os.chmod(str(dst.parent), link.dir_mode)
-
-                if ch.meta.get("chmod_only"):
-                    applied += 1
-                    continue
-
-                if ch.status == DRIFTED:
-                    _atomic_replace_symlink(desired, dst)
-                else:
-                    backup_path: Optional[Path] = None
-                    if ch.status == CONFLICT:
-                        backup_path = backup_destination(ctx, dst)
-                        if ctx.logger:
-                            ctx.logger.write(f"[backup] {dst} -> {backup_path}")
-                    try:
-                        os.symlink(str(desired), str(dst))
-                    except OSError:
-                        if backup_path is not None:
-                            _restore_backup(backup_path, dst)
-                        raise
-
-                if ctx.logger:
-                    ctx.logger.write(f"[symlink] {dst} -> {desired}")
-                applied += 1
-            except OSError as exc:
-                errors.append(f"{link.dst}: {exc}")
-
-        return ModuleResult(module=spec.name, ok=not errors, applied=applied, errors=errors)
-
-
-@dataclass(frozen=True)
-class UnlinkEntry:
-    module: str
-    dst: Path
-    reason: str
-    st_dev: int
-    st_ino: int
-    raw_target: str
+        return apply_each(spec, changes, _apply_one)
 
 
 def plan_unlink(ctx: Context, specs: List[ModuleSpec]) -> List[UnlinkEntry]:
@@ -306,27 +354,16 @@ def plan_unlink(ctx: Context, specs: List[ModuleSpec]) -> List[UnlinkEntry]:
                 continue
             raw_target = os.readlink(str(dst))
             desired = _resolve_target(ctx, link)
+            ident = _SymlinkIdentity(st.st_dev, st.st_ino, raw_target)
             if link.mode == "external":
                 if raw_target == str(desired):
-                    removable.append(
-                        UnlinkEntry(spec.name, dst, f"external -> {raw_target}", st.st_dev, st.st_ino, raw_target)
-                    )
-            else:
-                if _is_repo_owned_target(ctx, raw_target, dst):
-                    removable.append(
-                        UnlinkEntry(spec.name, dst, f"repo -> {raw_target}", st.st_dev, st.st_ino, raw_target)
-                    )
+                    removable.append(UnlinkEntry(spec.name, dst, f"external -> {raw_target}", ident))
+            elif _is_repo_owned_target(ctx, raw_target, dst):
+                removable.append(UnlinkEntry(spec.name, dst, f"repo -> {raw_target}", ident))
     return removable
 
 
 def execute_unlink(entry: UnlinkEntry) -> None:
     """Revalidate device, inode, symlink type, and raw target immediately before unlinking."""
-    st = os.lstat(str(entry.dst))
-    if not stat.S_ISLNK(st.st_mode):
-        raise OSError(f"Refusing unlink: {entry.dst} is no longer a symlink")
-    if st.st_dev != entry.st_dev or st.st_ino != entry.st_ino:
-        raise OSError(f"Refusing unlink: {entry.dst} changed since planning (inode/device mismatch)")
-    cur_target = os.readlink(str(entry.dst))
-    if cur_target != entry.raw_target:
-        raise OSError(f"Refusing unlink: {entry.dst} target changed ({cur_target!r} != {entry.raw_target!r})")
+    _verify_symlink_identity(entry.dst, entry.identity, "unlink")
     os.unlink(str(entry.dst))

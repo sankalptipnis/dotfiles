@@ -3,23 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
-import re
-import shutil
-import stat
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
-from dot.config import (
-    ConfigError,
-    Context,
-    Manifest,
-    default_homebrew_prefix,
-    detect_arch,
-    detect_os,
-    load_manifest,
-)
+from dot.cleanup import plan_cleanup
+from dot.config import ConfigError, Context, Manifest, detect_arch, detect_os, load_manifest
 from dot.engine import (
     CONFLICT,
     DEFERRED,
@@ -41,33 +32,11 @@ from dot.engine import (
     run_cmd,
 )
 from dot.files import LinksHandler, execute_unlink, plan_unlink
+from dot.linux import LinuxAptHandler, LinuxDesktopHandler, LinuxReposHandler
 from dot.macos import DefaultsHandler, DockHandler, DutiHandler, SystemHandler, flush_macos_restarts
-from dot.packages import (
-    BrewHandler,
-    LinuxAptHandler,
-    LinuxBinsHandler,
-    LinuxDesktopHandler,
-    LinuxReposHandler,
-    MasHandler,
-    VscodeExtHandler,
-    find_vscode_bin,
-    parse_codefile,
-    update_all_linux_binaries,
-)
+from dot.packages import BrewHandler, MasHandler, VscodeExtHandler
+from dot.releases import LinuxBinsHandler, update_all_linux_binaries
 from dot.shell import LoginShellHandler
-
-
-_RUN_ENTRY_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?(?:\.log)?$")
-
-
-def _use_color() -> bool:
-    return sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-
-
-def _c(text: str, code: str) -> str:
-    if not _use_color():
-        return text
-    return f"\033[{code}m{text}\033[0m"
 
 
 _GLYPHS = {
@@ -79,6 +48,12 @@ _GLYPHS = {
     UNTRACKED: ("?", "35"),
     SKIPPED: ("-", "90"),
 }
+
+
+def _c(text: str, code: str) -> str:
+    if not (sys.stdout.isatty() and not os.environ.get("NO_COLOR")):
+        return text
+    return f"\033[{code}m{text}\033[0m"
 
 
 def build_handlers() -> Dict[str, ModuleHandler]:
@@ -137,6 +112,17 @@ def _confirm(prompt: str, assume_yes: bool) -> bool:
     return ans in ("y", "yes")
 
 
+def _plan_targets(
+    ctx: Context,
+    manifest: Manifest,
+    targets: Sequence[str],
+    handlers: Dict[str, ModuleHandler],
+) -> Tuple[List[str], Dict[str, List[Change]]]:
+    module_names, dom_filters = resolve_targets(manifest, targets, ctx.current_os)
+    ctx.defaults_domain_filters = dom_filters
+    return module_names, probe_modules(ctx, manifest, module_names, handlers)
+
+
 def _cmd_list(ctx: Context, manifest: Manifest) -> int:
     print(_c(f"Current OS: {ctx.current_os} ({ctx.arch})\n", "1"))
     print(_c("Modules:", "1"))
@@ -152,19 +138,14 @@ def _cmd_list(ctx: Context, manifest: Manifest) -> int:
 
 
 def _cmd_diff(ctx: Context, manifest: Manifest, targets: Sequence[str], handlers: Dict[str, ModuleHandler]) -> int:
-    module_names, dom_filters = resolve_targets(manifest, targets, ctx.current_os)
-    ctx.defaults_domain_filters = dom_filters
-    plan = probe_modules(ctx, manifest, module_names, handlers)
+    _, plan = _plan_targets(ctx, manifest, targets, handlers)
     _print_plan(plan, verbose=ctx.verbose, show_patch=ctx.patch)
     return 1 if has_actionable_drift(plan) else 0
 
 
 def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handlers: Dict[str, ModuleHandler]) -> int:
-    module_names, dom_filters = resolve_targets(manifest, targets, ctx.current_os)
-    ctx.defaults_domain_filters = dom_filters
-
     with FileLock(ctx.state_dir / "lock"):
-        plan = probe_modules(ctx, manifest, module_names, handlers)
+        module_names, plan = _plan_targets(ctx, manifest, targets, handlers)
         _print_plan(plan, verbose=ctx.verbose, show_patch=ctx.patch)
 
         actionable = has_actionable_drift(plan)
@@ -182,17 +163,13 @@ def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handler
             print("Aborted.")
             return 2
 
-        sudo_session: Optional[SudoSession] = None
-        logger = RunLogger(ctx.state_dir, enabled=True)
-        ctx.logger = logger
+        with contextlib.ExitStack() as stack:
+            logger = stack.enter_context(RunLogger(ctx.state_dir, enabled=True))
+            ctx.logger = logger
 
-        try:
-            if plan_needs_sudo(ctx, manifest, module_names, plan, handlers):
-                sudo_session = SudoSession()
-                if not sudo_session.prime():
-                    print("Error: sudo authentication required and unavailable.", file=sys.stderr)
-                    return 1
-                ctx.sudo_session = sudo_session
+            sudo_session: Optional[SudoSession] = None
+            if plan_needs_sudo(plan):
+                sudo_session = stack.enter_context(SudoSession())
 
             results, post_drift = execute_apply(
                 ctx,
@@ -227,14 +204,6 @@ def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handler
             if logger.path:
                 print(_c(f"Log: {logger.path}", "90"))
             return 1 if had_failure else 0
-        except KeyboardInterrupt:
-            logger.write("=== interrupted by SIGINT ===")
-            print("\nInterrupted.", file=sys.stderr)
-            return 130
-        finally:
-            if sudo_session is not None:
-                sudo_session.close()
-            logger.close()
 
 
 def _cmd_unlink(ctx: Context, manifest: Manifest, targets: Sequence[str]) -> int:
@@ -263,33 +232,6 @@ def _cmd_unlink(ctx: Context, manifest: Manifest, targets: Sequence[str]) -> int
         return 1 if errors else 0
 
 
-def _collect_cleanup_state_entries(state_dir: Path, keep: int = 5) -> List[Path]:
-    """Return old generated backup/log entries safely (rejecting symlinked state subdirs)."""
-    old_paths: List[Path] = []
-    for sub in ("backups", "logs"):
-        d = state_dir / sub
-        try:
-            st = os.lstat(str(d))
-        except FileNotFoundError:
-            continue
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-            raise RuntimeError(f"Refusing cleanup on symlinked or non-directory state path: {d}")
-        candidates: List[Path] = []
-        for entry in d.iterdir():
-            if not _RUN_ENTRY_RE.match(entry.name):
-                continue
-            try:
-                est = os.lstat(str(entry))
-            except OSError:
-                continue
-            if stat.S_ISLNK(est.st_mode):
-                continue
-            candidates.append(entry)
-        candidates.sort(key=lambda p: os.lstat(str(p)).st_mtime, reverse=True)
-        old_paths.extend(candidates[keep:])
-    return old_paths
-
-
 def _cmd_cleanup(ctx: Context, manifest: Manifest, targets: Sequence[str]) -> int:
     valid = ("brew", "vscode-ext", "state")
     if not targets:
@@ -311,111 +253,27 @@ def _cmd_cleanup(ctx: Context, manifest: Manifest, targets: Sequence[str]) -> in
             chosen.append(t)
 
     with FileLock(ctx.state_dir / "lock"):
-        actions: List[tuple] = []
-        brew_scope_flags = ["--formula", "--cask", "--tap"]
-
-        if "brew" in chosen:
-            bf = ctx.repo_file(manifest.modules["brew"])
-            prefix = default_homebrew_prefix(ctx.arch)
-            brew_bin = ctx.which("brew", extra_dirs=(prefix / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")))
-            if brew_bin:
-                r = run_cmd(
-                    [brew_bin, "bundle", "cleanup", *brew_scope_flags, f"--file={bf}"],
-                    ctx,
-                    env={"HOMEBREW_NO_AUTO_UPDATE": "1"},
-                )
-                if r.returncode not in (0, 1):
-                    raise RuntimeError(
-                        f"brew bundle cleanup preview failed (rc={r.returncode}): {(r.stderr or '').strip()}"
-                    )
-                lines = [
-                    l.strip()
-                    for l in (r.stdout or "").splitlines()
-                    if l.strip()
-                    and not l.startswith("Run `")
-                    and not l.startswith("Would ")
-                ]
-                if lines:
-                    actions.append(("brew", brew_bin, bf, lines))
-
-        if "vscode-ext" in chosen:
-            code_bin = find_vscode_bin(ctx)
-            if code_bin:
-                decl = {x.lower() for x in parse_codefile(ctx.repo_file(manifest.modules["vscode-ext"]))}
-                r = run_cmd([code_bin, "--list-extensions"], ctx)
-                if r.returncode != 0:
-                    raise RuntimeError(f"code --list-extensions failed (rc={r.returncode}): {(r.stderr or '').strip()}")
-                extras = [x.strip() for x in r.stdout.splitlines() if x.strip() and x.strip().lower() not in decl]
-                if extras:
-                    actions.append(("vscode-ext", code_bin, None, extras))
-
-        if "state" in chosen:
-            old_paths = _collect_cleanup_state_entries(ctx.state_dir, keep=5)
-            if old_paths:
-                actions.append(("state", None, None, old_paths))
-
+        actions = plan_cleanup(ctx, manifest, chosen)
         if not actions:
             print(_c("Nothing to clean up.", "32"))
             return 0
 
         print(_c("Planned removals:", "1"))
-        has_brew = False
-        for kind, _, _, items in actions:
-            if kind == "brew":
-                has_brew = True
-            print(_c(f"\n[{kind}]", "1"))
-            for item in items:
+        for act in actions:
+            print(_c(f"\n[{act.kind}]", "1"))
+            for item in act.items:
                 print(f"  {_c('-', '31')} {item}")
-        if has_brew:
-            print(_c("\nNote: `brew bundle cleanup --force` also resets Homebrew's bundle trust store.", "33"))
+            if act.note:
+                print(_c(f"\nNote: {act.note}", "33"))
 
         if not _confirm("Proceed with cleanup?", ctx.assume_yes):
             print("Aborted.")
             return 2
 
-        sudo_session: Optional[SudoSession] = None
-        errors = 0
-        try:
-            if has_brew:
-                sudo_session = SudoSession()
-                if not sudo_session.prime():
-                    print("Error: sudo authentication required for brew cask cleanup.", file=sys.stderr)
-                    return 1
-
-            for kind, binary, bf, items in actions:
-                if kind == "brew":
-                    r = run_cmd(
-                        [binary, "bundle", "cleanup", *brew_scope_flags, f"--file={bf}", "--force"],
-                        ctx,
-                        capture=False,
-                        env={"HOMEBREW_NO_AUTO_UPDATE": "1"},
-                    )
-                    if r.returncode != 0:
-                        errors += 1
-                elif kind == "vscode-ext":
-                    for ext in items:
-                        r = run_cmd([binary, "--uninstall-extension", ext], ctx)
-                        if r.returncode != 0:
-                            errors += 1
-                elif kind == "state":
-                    for p in items:
-                        try:
-                            pst = os.lstat(str(p))
-                            if stat.S_ISLNK(pst.st_mode):
-                                continue
-                            if stat.S_ISDIR(pst.st_mode):
-                                shutil.rmtree(str(p))
-                            else:
-                                p.unlink()
-                        except OSError as exc:
-                            print(f"Failed removing {p}: {exc}", file=sys.stderr)
-                            errors += 1
-        except KeyboardInterrupt:
-            print("\nInterrupted.", file=sys.stderr)
-            return 130
-        finally:
-            if sudo_session is not None:
-                sudo_session.close()
+        with contextlib.ExitStack() as stack:
+            if any(a.needs_sudo for a in actions):
+                stack.enter_context(SudoSession())
+            errors = sum(act.run() for act in actions)
         return 1 if errors else 0
 
 
@@ -439,10 +297,9 @@ def _cmd_doctor(ctx: Context) -> int:
             ok(f"Developer directory: {dev_dir}")
             if "Xcode.app" in dev_dir:
                 r_lic = run_cmd(["xcodebuild", "-license", "check"], ctx)
-                if r_lic.returncode == 0:
-                    ok("Xcode license accepted")
-                else:
-                    warn("Xcode license not accepted — run `sudo xcodebuild -license accept`")
+                ok("Xcode license accepted") if r_lic.returncode == 0 else warn(
+                    "Xcode license not accepted — run `sudo xcodebuild -license accept`"
+                )
         else:
             warn("Xcode Command Line Tools missing — run `xcode-select --install`")
 
@@ -452,13 +309,11 @@ def _cmd_doctor(ctx: Context) -> int:
         else:
             warn(f"FileVault status: {(r_fv.stdout or r_fv.stderr or 'unknown').strip()}")
 
-    op_bin = ctx.which("op", extra_dirs=(default_homebrew_prefix(ctx.arch) / "bin", Path("/usr/bin")))
+    op_bin = ctx.which("op", extra_dirs=(*ctx.homebrew_bin_dirs(), Path("/usr/bin")))
     if op_bin:
-        r_op = run_cmd([op_bin, "whoami"], ctx)
-        if r_op.returncode == 0:
-            ok("1Password CLI (`op`) signed in")
-        else:
-            warn("1Password CLI (`op`) installed but not signed in")
+        ok("1Password CLI (`op`) signed in") if run_cmd([op_bin, "whoami"], ctx).returncode == 0 else warn(
+            "1Password CLI (`op`) installed but not signed in"
+        )
     else:
         warn("1Password CLI (`op`) not installed")
 
@@ -476,8 +331,7 @@ def _cmd_doctor(ctx: Context) -> int:
                 if entry.name == "README":
                     continue
                 try:
-                    txt = entry.read_text(encoding="utf-8", errors="ignore")
-                    if "NOPASSWD" in txt:
+                    if "NOPASSWD" in entry.read_text(encoding="utf-8", errors="ignore"):
                         found_nopasswd.append(entry.name)
                 except PermissionError:
                     continue
@@ -496,27 +350,24 @@ def _cmd_doctor(ctx: Context) -> int:
     return 1 if warnings else 0
 
 
+def _add_plan_args(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument("targets", nargs="*", help="Module/group targets (default: all)")
+    subparser.add_argument("-p", "--patch", action="store_true", help="Show unified diff for file conflicts")
+    subparser.add_argument("-v", "--verbose", action="store_true", help="Include synced items")
+    subparser.add_argument("--test", action="store_true", help="Use *.test manifests (VM/CI smoke test)")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="./dot",
-        description="Declarative cross-OS dotfiles & machine setup engine.",
-    )
+    p = argparse.ArgumentParser(prog="./dot", description="Declarative cross-OS dotfiles & machine setup engine.")
     sub = p.add_subparsers(dest="command")
 
     sub.add_parser("list", help="Show all modules, groups, and OS applicability")
 
-    p_diff = sub.add_parser("diff", help="Read-only drift report")
-    p_diff.add_argument("targets", nargs="*", help="Module/group targets (default: all)")
-    p_diff.add_argument("-p", "--patch", action="store_true", help="Show unified diff for file conflicts")
-    p_diff.add_argument("-v", "--verbose", action="store_true", help="Include synced items")
-    p_diff.add_argument("--test", action="store_true", help="Use *.test manifests (VM/CI smoke test)")
+    _add_plan_args(sub.add_parser("diff", help="Read-only drift report"))
 
     p_apply = sub.add_parser("apply", help="Preview plan -> confirm -> converge -> verify")
-    p_apply.add_argument("targets", nargs="*", help="Module/group targets (default: all)")
+    _add_plan_args(p_apply)
     p_apply.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt (unattended)")
-    p_apply.add_argument("-v", "--verbose", action="store_true", help="Include synced items in plan")
-    p_apply.add_argument("-p", "--patch", action="store_true", help="Show unified diff for file conflicts")
-    p_apply.add_argument("--test", action="store_true", help="Use *.test manifests (VM/CI smoke test)")
 
     p_unlink = sub.add_parser("unlink", help="Safely remove repo-owned symlinks")
     p_unlink.add_argument("targets", nargs="*", help="Module/group targets (default: links)")
@@ -561,22 +412,20 @@ def main(argv: Optional[Sequence[str]] = None, repo_root: Optional[str] = None) 
 
         manifest = load_manifest(root, ctx.current_os)
         handlers = build_handlers()
-
-        if args.command == "list":
-            return _cmd_list(ctx, manifest)
-        if args.command == "diff":
-            return _cmd_diff(ctx, manifest, args.targets, handlers)
-        if args.command == "apply":
-            return _cmd_apply(ctx, manifest, args.targets, handlers)
-        if args.command == "unlink":
-            return _cmd_unlink(ctx, manifest, args.targets)
-        if args.command == "cleanup":
-            return _cmd_cleanup(ctx, manifest, args.targets)
+        dispatch = {
+            "list": lambda: _cmd_list(ctx, manifest),
+            "diff": lambda: _cmd_diff(ctx, manifest, args.targets, handlers),
+            "apply": lambda: _cmd_apply(ctx, manifest, args.targets, handlers),
+            "unlink": lambda: _cmd_unlink(ctx, manifest, args.targets),
+            "cleanup": lambda: _cmd_cleanup(ctx, manifest, args.targets),
+        }
+        return dispatch[args.command]()
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
     except ConfigError as exc:
         print(f"Config error: {exc}", file=sys.stderr)
         return 2
-    except RuntimeError as exc:
+    except (RuntimeError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
-
-    return 2
