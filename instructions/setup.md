@@ -10,8 +10,11 @@
 
 ```bash
 cd ~/dotfiles
+./dot list              # Show modules, groups, and opt-in status
 ./dot diff              # Dry-run preview (read-only)
-./dot apply             # Full apply (use --test for fast VM smoke test)
+./dot apply             # Full apply (use --test for near-production VM rehearsal)
+./dot apply duti        # Opt-in (macOS): default file handlers (Finder prompts per file type)
+./dot cleanup           # Opt-in: remove untracked Brew/VS Code items or old backups/logs
 ./dot doctor            # Verify symlinks, binaries, and OS settings
 ```
 
@@ -30,12 +33,14 @@ Create these only on machines that need them:
    sudo scutil --set ComputerName athena && sudo scutil --set HostName athena && sudo scutil --set LocalHostName athena
    ```
 2. **1Password:** Sign in, enable **Settings → Developer → Use the SSH Agent**, and enable **Integrate with 1Password CLI**. (`./dot` creates the `~/.1password/agent.sock` symlink pointing to `~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock`.)
-3. **Raycast:** Sign in / import settings, remap **Caps Lock → Hyper Key** (`Ctrl+Opt+Cmd` with **"Include Shift" OFF** so `Caps Lock` triggers Hammerspoon `hyper` and `Shift + Caps Lock` triggers `ultra`), and bind Spotlight shortcut (`Cmd+Space`) to Raycast.
-4. **Hammerspoon:** Grant Accessibility permissions in **System Settings → Privacy & Security → Accessibility**.
-5. **BetterTouchTool:** Import `btt/triggers/Default.bttpreset` (trackpad gestures only — keep window snapping and mouse hooks disabled so Hammerspoon and LinearMouse own them).
-6. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).
-7. **FileVault & Privacy/TCC:** Verify FileVault is enabled and grant Screen Recording / Accessibility permissions to CleanShot X, AltTab, LinearMouse, and AeroSpace (if enabled).
-8. **Manual App Installs (not in Homebrew / MAS):**
+3. **Tailscale (standalone app):** Approve the one-time **Add VPN Configurations** and **Network Extension** prompts in **System Settings → Login Items & Extensions**, then sign in.
+4. **Default File Handlers (`duti`):** Run `./dot apply duti` interactively at your desk and click **Use ...** on the macOS Finder confirmation prompts (excluded from default `./dot apply` so unattended runs aren't interrupted).
+5. **Raycast:** Sign in / import settings, remap **Caps Lock → Hyper Key** (`Ctrl+Opt+Cmd` with **"Include Shift" OFF** so `Caps Lock` triggers Hammerspoon `hyper` and `Shift + Caps Lock` triggers `ultra`), and bind Spotlight shortcut (`Cmd+Space`) to Raycast.
+6. **Hammerspoon:** Grant Accessibility permissions in **System Settings → Privacy & Security → Accessibility**.
+7. **BetterTouchTool:** Import `btt/triggers/Default.bttpreset` (trackpad gestures only — keep window snapping and mouse hooks disabled so Hammerspoon and LinearMouse own them).
+8. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).
+9. **FileVault & Privacy/TCC:** Verify FileVault is enabled and grant Screen Recording / Accessibility permissions to CleanShot X, AltTab, LinearMouse, and AeroSpace (if enabled).
+10. **Manual App Installs (not in Homebrew / MAS):**
    - **Amphetamine Enhancer** — DMG download (enables closed-lid awake on battery for Amphetamine).
    - **Z-Library** — manual desktop app download (optional).
    - **LearnHarness** — manual app install/transfer (optional).

@@ -20,8 +20,11 @@ Clone outside cloud-synced folders (never inside Google Drive or iCloud):
 ```bash
 git clone git@github.com:sankalptipnis/dotfiles.git ~/dotfiles
 cd ~/dotfiles
+./dot list          # Show all modules, groups, and OS applicability
 ./dot diff          # Preview all changes (read-only)
 ./dot apply         # Apply packages, symlinks, and OS defaults
+./dot apply duti    # Optional (macOS): set default file handlers (prompts per file type)
+./dot cleanup       # Optional: remove untracked Brew/VS Code items or old state
 ./dot doctor        # Verify health & drift
 ```
 
