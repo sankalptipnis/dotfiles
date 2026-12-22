@@ -310,10 +310,13 @@ def _cmd_doctor(ctx: Context) -> int:
     def ok(msg: str) -> None:
         print(f"  {_c('✓', '32')} {msg}")
 
+    def info(msg: str) -> None:
+        print(f"  {_c('i', '33')} {_c('INFO:', '33')} {msg}")
+
     def warn(msg: str) -> None:
         nonlocal warnings
         warnings += 1
-        print(f"  {_c('!', '33')} {msg}")
+        print(f"  {_c('!', '31')} {msg}")
 
     def check(passed: bool, good: str, bad: str) -> None:
         if passed:
@@ -346,13 +349,12 @@ def _cmd_doctor(ctx: Context) -> int:
 
     op_bin = ctx.which("op", extra_dirs=(*ctx.homebrew_bin_dirs(), Path("/usr/bin")))
     if op_bin:
-        check(
-            run_cmd([op_bin, "whoami"], ctx).returncode == 0,
-            "1Password CLI (`op`) signed in",
-            "1Password CLI (`op`) installed but not signed in",
-        )
+        if run_cmd([op_bin, "whoami"], ctx).returncode == 0:
+            ok("1Password CLI (`op`) signed in")
+        else:
+            info("1Password CLI (`op`) installed but not signed in (optional — used for diskless secrets)")
     else:
-        warn("1Password CLI (`op`) not installed")
+        info("1Password CLI (`op`) not installed (optional — used for diskless secrets)")
 
     legacy_gitconfig = ctx.home / ".gitconfig"
     check(
