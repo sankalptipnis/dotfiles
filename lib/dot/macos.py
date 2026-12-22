@@ -27,6 +27,7 @@ from dot.engine import (
     sudo_cmd,
     sudo_write_bytes,
 )
+from dot.packages import config_lines
 
 # ─── Typed Payloads ──────────────────────────────────────────────────────────
 
@@ -90,6 +91,10 @@ _DOMAIN_RESTART_MAP: Dict[str, str] = {
 }
 
 
+def _is_path_string(value: str) -> bool:
+    return value == "~" or value.startswith(("~/", "/"))
+
+
 def defaults_equal(live: Any, desired: Any, home: Optional[Path] = None) -> bool:
     """Compare live plist value vs desired TOML value with macOS type tolerances."""
     if isinstance(desired, bool) and isinstance(live, int) and not isinstance(live, bool):
@@ -103,9 +108,11 @@ def defaults_equal(live: Any, desired: Any, home: Optional[Path] = None) -> bool
     if isinstance(desired, str) and isinstance(live, str):
         if live == desired:
             return True
-        norm_live = str(expand_path(live, home=home) if live.startswith("~") else Path(live)).rstrip("/")
-        norm_des = str(expand_path(desired, home=home) if desired.startswith("~") else Path(desired)).rstrip("/")
-        return norm_live == norm_des
+        if _is_path_string(live) and _is_path_string(desired):
+            norm_live = str(expand_path(live, home=home)).rstrip("/") or "/"
+            norm_des = str(expand_path(desired, home=home)).rstrip("/") or "/"
+            return norm_live == norm_des
+        return False
     if isinstance(desired, list) and isinstance(live, list):
         return len(live) == len(desired) and all(defaults_equal(a, b, home=home) for a, b in zip(live, desired))
     return live == desired
@@ -146,15 +153,9 @@ def _export_domain_plist(ctx: Context, scope: str, domain: str) -> Dict[str, Any
     cmd = [*_defaults_argv(scope, "export", domain), "-"]
     res = run_cmd(cmd, ctx, capture=True, text=False)
     if res.returncode != 0:
-        err = res.stderr.decode("utf-8", errors="replace") if isinstance(res.stderr, bytes) else (res.stderr or "")
-        low = err.lower()
-        if "does not exist" in low or "could not be found" in low or "domain/default pair" in low:
-            return {}
-        raise RuntimeError(f"defaults export failed for {scope}.{domain} (rc={res.returncode}): {err.strip()}")
-    if not res.stdout:
-        return {}
-    raw_bytes = res.stdout if isinstance(res.stdout, bytes) else res.stdout.encode("utf-8")
-    return plistlib.loads(raw_bytes)
+        err = res.stderr.decode("utf-8", errors="replace").strip() if res.stderr else ""
+        raise RuntimeError(f"defaults export failed for {scope}.{domain} (rc={res.returncode}): {err}")
+    return plistlib.loads(res.stdout) if res.stdout else {}
 
 
 class DefaultsHandler(ModuleHandler):
@@ -237,6 +238,7 @@ _SOCKETFILTERFW = "/usr/libexec/ApplicationFirewall/socketfilterfw"
 _SUDO_LOCAL = Path("/etc/pam.d/sudo_local")
 _SUDO_LOCAL_TEMPLATE = Path("/etc/pam.d/sudo_local.template")
 _PAM_TID_LINE = "auth       sufficient     pam_tid.so"
+_COMMENTED_PAM_TID_RE = re.compile(r"^\s*#\s*auth\s+sufficient\s+pam_tid\.so\b")
 _FW_STATE_RE = re.compile(r"state\s*=\s*(\d+)", re.IGNORECASE)
 
 
@@ -284,10 +286,13 @@ def has_active_pam_tid(content: str) -> bool:
 def render_sudo_local(existing: Optional[str], template: Optional[str]) -> str:
     """Produce `/etc/pam.d/sudo_local` content with Touch ID enabled while preserving custom lines."""
     if existing is not None:
-        return existing.rstrip("\n") + "\n" + _PAM_TID_LINE + "\n"
+        if has_active_pam_tid(existing):
+            return existing
+        stripped = existing.rstrip("\n")
+        return f"{stripped}\n{_PAM_TID_LINE}\n" if stripped else f"{_PAM_TID_LINE}\n"
     if template is not None:
         lines = [
-            _PAM_TID_LINE if line.lstrip().startswith("#") and "pam_tid.so" in line else line
+            _PAM_TID_LINE if _COMMENTED_PAM_TID_RE.match(line) else line
             for line in template.splitlines()
         ]
         if not has_active_pam_tid("\n".join(lines)):
@@ -355,7 +360,7 @@ class SystemHandler(ModuleHandler):
                 existing = _SUDO_LOCAL.read_text(encoding="utf-8") if _SUDO_LOCAL.is_file() else None
                 template = _SUDO_LOCAL_TEMPLATE.read_text(encoding="utf-8") if _SUDO_LOCAL_TEMPLATE.is_file() else None
                 new_content = render_sudo_local(existing, template)
-                sudo_write_bytes(ctx, _SUDO_LOCAL, new_content.encode("utf-8"), mode="0444", create_parent=False)
+                sudo_write_bytes(ctx, _SUDO_LOCAL, new_content.encode("utf-8"), mode="0444")
             elif isinstance(p, _UnhideAction):
                 cmd = sudo_cmd("chflags", "nohidden", str(p.path)) if p.need_sudo else ["chflags", "nohidden", str(p.path)]
                 run_cmd(cmd, ctx, check=True)
@@ -490,10 +495,7 @@ class DockHandler(ModuleHandler):
 def parse_dutifile(path: Path) -> List[Tuple[str, str, str]]:
     """Parse (bundle_id, extension, role) tuples from Dutifile."""
     rules: List[Tuple[str, str, str]] = []
-    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
+    for lineno, line in config_lines(path):
         parts = line.split()
         if len(parts) != 3:
             raise ConfigError(f"{path}:{lineno}: expected '<bundle_id> <ext> <role>', got {line!r}")

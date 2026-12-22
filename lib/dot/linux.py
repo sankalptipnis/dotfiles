@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import base64
 import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from dot.config import Context, ModuleSpec, load_toml
 from dot.engine import (
+    CONFLICT,
     DEFERRED,
     DRIFTED,
     MISSING,
@@ -24,7 +26,7 @@ from dot.engine import (
     sudo_cmd,
     sudo_write_bytes,
 )
-from dot.files import install_symlink
+from dot.files import FileIdentity, SymlinkIdentity, install_symlink
 from dot.releases import http_get_bytes
 
 _APT_ENV_CMD = ("env", "DEBIAN_FRONTEND=noninteractive", "apt-get")
@@ -57,6 +59,8 @@ class _AptPkgAction:
 class _BinSymlinkAction:
     dst: Path
     target: Path
+    symlink_id: Optional[SymlinkIdentity] = None
+    conflict_id: Optional[FileIdentity] = None
 
 
 @dataclass(frozen=True)
@@ -252,29 +256,64 @@ class LinuxAptHandler(ModuleHandler):
         installed = _installed_dpkg_set(ctx)
         changes: List[Change] = []
 
-        desired_pkgs: List[str] = list(cfg.get("apt", []))
-        for repo in cfg.get("deb822_repos", []):
-            if Path(repo["sources_file"]).is_file():
-                desired_pkgs.extend(repo.get("packages", []))
-
-        for pkg in desired_pkgs:
+        for pkg in cfg.get("apt", []):
             st = SYNCED if pkg in installed else MISSING
             changes.append(Change(spec.name, f"apt:{pkg}", st, requires_sudo=(st == MISSING), payload=_AptPkgAction(pkg)))
+
+        for repo in cfg.get("deb822_repos", []):
+            repo_ready = Path(repo["sources_file"]).is_file()
+            for pkg in repo.get("packages", []):
+                if pkg in installed:
+                    changes.append(Change(spec.name, f"apt:{pkg}", SYNCED, payload=_AptPkgAction(pkg)))
+                elif repo_ready:
+                    changes.append(Change(spec.name, f"apt:{pkg}", MISSING, requires_sudo=True, payload=_AptPkgAction(pkg)))
+                else:
+                    changes.append(
+                        Change(
+                            spec.name,
+                            f"apt:{pkg}",
+                            DEFERRED,
+                            detail=f"requires linux-repos ({repo['name']})",
+                            requires_sudo=True,
+                        )
+                    )
 
         local_bin = ctx.home / ".local" / "bin"
         for name, target in cfg.get("local_bin_symlinks", {}).items():
             dst = local_bin / name
-            if os.path.islink(str(dst)) and os.readlink(str(dst)) == target:
-                changes.append(Change(spec.name, f"symlink:~/.local/bin/{name}", SYNCED))
+            label = f"symlink:~/.local/bin/{name}"
+            try:
+                st = os.lstat(str(dst))
+            except FileNotFoundError:
+                changes.append(
+                    Change(spec.name, label, MISSING, detail=f"-> {target}", payload=_BinSymlinkAction(dst, Path(target)))
+                )
+                continue
+
+            if stat.S_ISLNK(st.st_mode):
+                raw_cur = os.readlink(str(dst))
+                if raw_cur == target:
+                    changes.append(Change(spec.name, label, SYNCED))
+                else:
+                    ident = SymlinkIdentity(st.st_dev, st.st_ino, raw_cur)
+                    changes.append(
+                        Change(
+                            spec.name,
+                            label,
+                            DRIFTED,
+                            detail=f"symlink {raw_cur} -> {target}",
+                            payload=_BinSymlinkAction(dst, Path(target), symlink_id=ident),
+                        )
+                    )
             else:
-                st = DRIFTED if (dst.exists() or dst.is_symlink()) else MISSING
+                conflict_id = FileIdentity(st.st_dev, st.st_ino, stat.S_ISDIR(st.st_mode))
                 changes.append(
                     Change(
                         spec.name,
-                        f"symlink:~/.local/bin/{name}",
-                        st,
-                        detail=f"-> {target}",
-                        payload=_BinSymlinkAction(dst, Path(target)),
+                        label,
+                        CONFLICT,
+                        detail=f"existing entry will be backed up -> {target}",
+                        payload=_BinSymlinkAction(dst, Path(target), conflict_id=conflict_id),
                     )
                 )
         return changes
@@ -296,7 +335,14 @@ class LinuxAptHandler(ModuleHandler):
             for ch in symlinks:
                 act = ch.require_payload(_BinSymlinkAction)
                 try:
-                    install_symlink(ctx, act.target, act.dst)
+                    install_symlink(
+                        ctx,
+                        act.target,
+                        act.dst,
+                        expected_status=ch.status,
+                        expected_symlink=act.symlink_id,
+                        expected_conflict=act.conflict_id,
+                    )
                     applied += 1
                 except OSError as exc:
                     errors.append(f"{act.dst}: {exc}")
@@ -327,16 +373,16 @@ class LinuxDesktopHandler(ModuleHandler):
                     )
                 )
             else:
-                r_rem = run_cmd([flatpak_bin, "remotes", "--user", "--columns=name"], ctx)
-                remotes = set(stdout_lines(r_rem)) if r_rem.returncode == 0 else set()
+                r_rem = run_cmd([flatpak_bin, "remotes", "--user", "--columns=name"], ctx, check=True)
+                remotes = set(stdout_lines(r_rem))
                 rname = fp.get("remote_name", "flathub")
                 st_rem = SYNCED if rname in remotes else MISSING
                 changes.append(
                     Change(spec.name, f"flatpak-remote:{rname}", st_rem, payload=_FlatpakRemoteAction(rname, fp.get("remote_url", "")))
                 )
 
-                r_apps = run_cmd([flatpak_bin, "list", "--app", "--columns=application"], ctx)
-                inst_apps = set(stdout_lines(r_apps)) if r_apps.returncode == 0 else set()
+                r_apps = run_cmd([flatpak_bin, "list", "--user", "--app", "--columns=application"], ctx, check=True)
+                inst_apps = set(stdout_lines(r_apps))
                 for app in fp.get("apps", []):
                     st_app = SYNCED if app in inst_apps else MISSING
                     changes.append(Change(spec.name, f"flatpak:{app}", st_app, payload=_FlatpakAppAction(rname, app)))
@@ -356,7 +402,7 @@ class LinuxDesktopHandler(ModuleHandler):
             else:
                 r_all = run_cmd([ge_bin, "list"], ctx)
                 r_en = run_cmd([ge_bin, "list", "--enabled"], ctx)
-                if r_all.returncode != 0:
+                if r_all.returncode != 0 or r_en.returncode != 0:
                     changes.append(Change(spec.name, "gnome-extensions", SKIPPED, detail="GNOME Shell unavailable over D-Bus"))
                 else:
                     all_ext = set(stdout_lines(r_all))

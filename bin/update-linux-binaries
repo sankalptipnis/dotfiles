@@ -6,5 +6,6 @@ set -euo pipefail
 # Safe no-op on macOS (shared topgrade.toml runs this command on both OSes)
 [[ "$(uname -s)" == "Linux" ]] || exit 0
 
-repo_root="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
+script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
+repo_root="$(dirname "$(dirname "$script_path")")"
 exec "$repo_root/dot" update-linux-binaries "$@"

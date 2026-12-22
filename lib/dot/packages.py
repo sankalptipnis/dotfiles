@@ -22,8 +22,11 @@ from dot.engine import (
     apply_each,
     run_cmd,
     stdout_lines,
+    sudo_cmd,
 )
 from dot.releases import http_get_bytes
+
+BREW_ENV: Dict[str, str] = {"HOMEBREW_NO_AUTO_UPDATE": "1"}
 
 _BREW_LINE_RE = re.compile(r"""^(tap|brew|cask)\s+(['"])([^'"]+)\2(?:\s*,\s*.*)?$""")
 _MAS_LINE_RE = re.compile(r"""^mas\s+(['"])([^'"]+)\1\s*,\s*id:\s*(\d+)\s*$""")
@@ -41,7 +44,7 @@ class _VscodeExtAction:
 
 
 def _strip_comment(line: str) -> str:
-    """Strip unquoted '#' comments from a Brewfile/Masfile line."""
+    """Strip unquoted '#' comments from a config line."""
     in_quote: Optional[str] = None
     for idx, ch in enumerate(line):
         if in_quote:
@@ -54,7 +57,8 @@ def _strip_comment(line: str) -> str:
     return line.strip()
 
 
-def _config_lines(path: Path) -> Iterator[Tuple[int, str]]:
+def config_lines(path: Path) -> Iterator[Tuple[int, str]]:
+    """Yield (1-based lineno, stripped content) for non-empty, uncommented lines."""
     for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         line = _strip_comment(raw)
         if line:
@@ -64,7 +68,7 @@ def _config_lines(path: Path) -> Iterator[Tuple[int, str]]:
 def parse_brewfile(path: Path) -> Dict[str, List[str]]:
     """Parse taps, formulae, and casks from a Brewfile; reject unsupported directives."""
     parsed: Dict[str, List[str]] = {"tap": [], "brew": [], "cask": []}
-    for lineno, line in _config_lines(path):
+    for lineno, line in config_lines(path):
         m = _BREW_LINE_RE.match(line)
         if not m:
             raise ConfigError(f"{path}:{lineno}: unsupported Brewfile directive: {line!r}")
@@ -81,7 +85,7 @@ def short_brew_name(token: str) -> str:
 def parse_masfile(path: Path) -> List[Tuple[str, str]]:
     """Parse (name, numeric_id) pairs from Masfile."""
     entries: List[Tuple[str, str]] = []
-    for lineno, line in _config_lines(path):
+    for lineno, line in config_lines(path):
         m = _MAS_LINE_RE.match(line)
         if not m:
             raise ConfigError(f"{path}:{lineno}: unsupported Masfile directive: {line!r}")
@@ -91,7 +95,7 @@ def parse_masfile(path: Path) -> List[Tuple[str, str]]:
 
 def parse_codefile(path: Path) -> List[str]:
     """Parse VS Code extension IDs from Codefile."""
-    return [line for _, line in _config_lines(path)]
+    return [line for _, line in config_lines(path)]
 
 
 def parse_brew_cleanup_preview(stdout: str) -> List[str]:
@@ -121,11 +125,10 @@ class BrewHandler(ModuleHandler):
                 )
             ]
 
-        env = {"HOMEBREW_NO_AUTO_UPDATE": "1"}
-        r_form = run_cmd([brew_bin, "list", "--formula", "-1"], ctx, env=env, check=True)
-        r_cask = run_cmd([brew_bin, "list", "--cask", "-1"], ctx, env=env, check=True)
-        r_taps = run_cmd([brew_bin, "tap"], ctx, env=env, check=True)
-        r_leaves = run_cmd([brew_bin, "leaves", "--installed-on-request"], ctx, env=env)
+        r_form = run_cmd([brew_bin, "list", "--formula", "-1"], ctx, env=BREW_ENV, check=True)
+        r_cask = run_cmd([brew_bin, "list", "--cask", "-1"], ctx, env=BREW_ENV, check=True)
+        r_taps = run_cmd([brew_bin, "tap"], ctx, env=BREW_ENV, check=True)
+        r_leaves = run_cmd([brew_bin, "leaves", "--installed-on-request"], ctx, env=BREW_ENV)
 
         inst_formulae = {short_brew_name(x) for x in stdout_lines(r_form)}
         inst_casks = {short_brew_name(x) for x in stdout_lines(r_cask)}
@@ -182,8 +185,7 @@ class BrewHandler(ModuleHandler):
             if not brew_bin:
                 return ModuleResult(module=spec.name, ok=False, errors=["brew still not found after install"])
 
-        env = {"HOMEBREW_NO_AUTO_UPDATE": "1"}
-        res = run_cmd([brew_bin, "bundle", "install", f"--file={bf_path}", "--no-upgrade"], ctx, capture=False, env=env)
+        res = run_cmd([brew_bin, "bundle", "install", f"--file={bf_path}", "--no-upgrade"], ctx, capture=False, env=BREW_ENV)
         errors = [] if res.returncode == 0 else [f"brew bundle install failed (rc={res.returncode})"]
         return ModuleResult(
             module=spec.name,
@@ -238,13 +240,13 @@ class MasHandler(ModuleHandler):
     def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
         mas_bin = ctx.which_brew_tool("mas")
         if not mas_bin:
-            return ModuleResult(module=spec.name, ok=True, skipped=True, best_effort=True, warnings=["mas not installed"])
+            return ModuleResult(module=spec.name, ok=True, skipped=True, warnings=["mas not installed"])
 
         def _install_one(ch: Change) -> None:
             act = ch.require_payload(_MasInstallAction)
-            run_cmd([mas_bin, "install", act.app_id], ctx, check=True)
+            run_cmd(sudo_cmd(mas_bin, "install", act.app_id), ctx, check=True)
 
-        return apply_each(spec, changes, _install_one, as_warnings=True, best_effort=True, reprobe_on_apply=True)
+        return apply_each(spec, changes, _install_one, reprobe_on_apply=True)
 
 
 def find_vscode_bin(ctx: Context) -> Optional[str]:

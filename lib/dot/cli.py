@@ -148,12 +148,19 @@ def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handler
         module_names, plan = _plan_targets(ctx, manifest, targets, handlers)
         _print_plan(plan, verbose=ctx.verbose, show_patch=ctx.patch)
 
-        actionable = has_actionable_drift(plan)
-        deferred_items = [c for chs in plan.values() for c in chs if c.status == DEFERRED]
-        if not actionable:
-            if deferred_items:
+        if not has_actionable_drift(plan):
+            req_deferred: List[Change] = []
+            opt_deferred: List[Change] = []
+            for mod_name, chs in plan.items():
+                is_opt = handlers[manifest.modules[mod_name].kind].best_effort
+                for ch in chs:
+                    if ch.status == DEFERRED:
+                        (opt_deferred if is_opt else req_deferred).append(ch)
+            for ch in opt_deferred:
+                print(_c(f"Warning: [{ch.module}] {ch.detail or ch.item}", "33"))
+            if req_deferred:
                 print(_c("\nPrerequisites missing (no actionable changes to apply):", "31"), file=sys.stderr)
-                for ch in deferred_items:
+                for ch in req_deferred:
                     print(f"  - [{ch.module}] {ch.detail or ch.item}", file=sys.stderr)
                 return 1
             print(_c("Already converged — 0 changes.", "32"))
@@ -164,7 +171,7 @@ def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handler
             return 2
 
         with contextlib.ExitStack() as stack:
-            logger = stack.enter_context(RunLogger(ctx.state_dir, enabled=True))
+            logger = stack.enter_context(RunLogger(ctx.state_dir, ctx.run_id))
             ctx.logger = logger
 
             sudo_session: Optional[SudoSession] = None
@@ -190,7 +197,7 @@ def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handler
                     print(f"      {_c('warn:', '33')} {w}")
                 for e in r.errors:
                     print(f"      {_c('err:', '31')} {e}")
-                if not r.ok and not r.best_effort:
+                if not r.ok:
                     had_failure = True
 
             if sudo_session is not None and sudo_session.refresh_failed:
@@ -201,8 +208,7 @@ def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handler
                 _print_plan(post_drift, verbose=False)
                 had_failure = True
 
-            if logger.path:
-                print(_c(f"Log: {logger.path}", "90"))
+            print(_c(f"Log: {logger.path}", "90"))
             return 1 if had_failure else 0
 
 
@@ -249,7 +255,11 @@ def _cmd_cleanup(ctx: Context, manifest: Manifest, targets: Sequence[str]) -> in
                 print(f"Unknown cleanup target {t!r}. Valid targets: {', '.join(valid)}", file=sys.stderr)
                 return 2
             if t == "brew" and ctx.current_os != "macos":
-                continue
+                print(
+                    f"Refusing cleanup for 'brew': Homebrew cleanup is macOS-only (current OS is {ctx.current_os!r}).",
+                    file=sys.stderr,
+                )
+                return 2
             chosen.append(t)
 
     with FileLock(ctx.state_dir / "lock"):
@@ -288,6 +298,12 @@ def _cmd_doctor(ctx: Context) -> int:
         warnings += 1
         print(f"  {_c('!', '33')} {msg}")
 
+    def check(passed: bool, good: str, bad: str) -> None:
+        if passed:
+            ok(good)
+        else:
+            warn(bad)
+
     print(_c("Running ./dot doctor (read-only):", "1"))
 
     if ctx.current_os == "macos":
@@ -296,32 +312,37 @@ def _cmd_doctor(ctx: Context) -> int:
             dev_dir = r_clt.stdout.strip()
             ok(f"Developer directory: {dev_dir}")
             if "Xcode.app" in dev_dir:
-                r_lic = run_cmd(["xcodebuild", "-license", "check"], ctx)
-                ok("Xcode license accepted") if r_lic.returncode == 0 else warn(
-                    "Xcode license not accepted — run `sudo xcodebuild -license accept`"
+                check(
+                    run_cmd(["xcodebuild", "-license", "check"], ctx).returncode == 0,
+                    "Xcode license accepted",
+                    "Xcode license not accepted — run `sudo xcodebuild -license accept`",
                 )
         else:
             warn("Xcode Command Line Tools missing — run `xcode-select --install`")
 
         r_fv = run_cmd(["fdesetup", "status"], ctx)
-        if r_fv.returncode == 0 and "On" in (r_fv.stdout or ""):
-            ok("FileVault is On")
-        else:
-            warn(f"FileVault status: {(r_fv.stdout or r_fv.stderr or 'unknown').strip()}")
+        check(
+            r_fv.returncode == 0 and "On" in (r_fv.stdout or ""),
+            "FileVault is On",
+            f"FileVault status: {(r_fv.stdout or r_fv.stderr or 'unknown').strip()}",
+        )
 
     op_bin = ctx.which("op", extra_dirs=(*ctx.homebrew_bin_dirs(), Path("/usr/bin")))
     if op_bin:
-        ok("1Password CLI (`op`) signed in") if run_cmd([op_bin, "whoami"], ctx).returncode == 0 else warn(
-            "1Password CLI (`op`) installed but not signed in"
+        check(
+            run_cmd([op_bin, "whoami"], ctx).returncode == 0,
+            "1Password CLI (`op`) signed in",
+            "1Password CLI (`op`) installed but not signed in",
         )
     else:
         warn("1Password CLI (`op`) not installed")
 
     legacy_gitconfig = ctx.home / ".gitconfig"
-    if legacy_gitconfig.exists() or legacy_gitconfig.is_symlink():
-        warn(f"Stale {legacy_gitconfig} exists and shadows ~/.config/git/config")
-    else:
-        ok("No stale ~/.gitconfig shadowing ~/.config/git/config")
+    check(
+        not (legacy_gitconfig.exists() or legacy_gitconfig.is_symlink()),
+        "No stale ~/.gitconfig shadowing ~/.config/git/config",
+        f"Stale {legacy_gitconfig} exists and shadows ~/.config/git/config",
+    )
 
     sudoers_d = Path("/etc/sudoers.d")
     if sudoers_d.is_dir():
@@ -333,19 +354,21 @@ def _cmd_doctor(ctx: Context) -> int:
                 try:
                     if "NOPASSWD" in entry.read_text(encoding="utf-8", errors="ignore"):
                         found_nopasswd.append(entry.name)
-                except PermissionError:
+                except OSError:
                     continue
-        except PermissionError:
+        except OSError:
             pass
-        if found_nopasswd:
-            warn(f"Leftover NOPASSWD sudoers drop-in(s): {', '.join(found_nopasswd)}")
-        else:
-            ok("No readable leftover NOPASSWD sudoers drop-ins")
+        check(
+            not found_nopasswd,
+            "No readable leftover NOPASSWD sudoers drop-ins",
+            f"Leftover NOPASSWD sudoers drop-in(s): {', '.join(found_nopasswd)}",
+        )
 
-    if "GoogleDrive" in str(ctx.repo_root) or "CloudStorage" in str(ctx.repo_root):
-        warn(f"Repo appears to be inside cloud storage ({ctx.repo_root}); clone directly to ~/dotfiles")
-    else:
-        ok(f"Repo path clean: {ctx.repo_root}")
+    check(
+        "GoogleDrive" not in str(ctx.repo_root) and "CloudStorage" not in str(ctx.repo_root),
+        f"Repo path clean: {ctx.repo_root}",
+        f"Repo appears to be inside cloud storage ({ctx.repo_root}); clone directly to ~/dotfiles",
+    )
 
     return 1 if warnings else 0
 

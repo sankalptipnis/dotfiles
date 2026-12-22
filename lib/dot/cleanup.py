@@ -6,13 +6,14 @@ import os
 import re
 import shutil
 import stat
+import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from dot.config import Context, Manifest
 from dot.engine import UNTRACKED, run_cmd
-from dot.packages import VscodeExtHandler, find_vscode_bin, parse_brew_cleanup_preview
+from dot.packages import BREW_ENV, VscodeExtHandler, find_vscode_bin, parse_brew_cleanup_preview
 
 _RUN_ENTRY_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?(?:\.log)?$")
 _BREW_CLEANUP_SCOPE = ("--formula", "--cask", "--tap")
@@ -82,8 +83,7 @@ def plan_brew_cleanup(ctx: Context, manifest: Manifest) -> Optional[CleanupActio
     brew_bin = ctx.which_brew_tool("brew")
     if not brew_bin:
         return None
-    env = {"HOMEBREW_NO_AUTO_UPDATE": "1"}
-    res = run_cmd([brew_bin, "bundle", "cleanup", *_BREW_CLEANUP_SCOPE, f"--file={bf}"], ctx, env=env)
+    res = run_cmd([brew_bin, "bundle", "cleanup", *_BREW_CLEANUP_SCOPE, f"--file={bf}"], ctx, env=BREW_ENV)
     stdout = res.stdout or ""
     if res.returncode not in (0, 1) or (res.returncode == 1 and not stdout.strip()):
         raise RuntimeError(
@@ -98,7 +98,7 @@ def plan_brew_cleanup(ctx: Context, manifest: Manifest) -> Optional[CleanupActio
             [brew_bin, "bundle", "cleanup", *_BREW_CLEANUP_SCOPE, f"--file={bf}", "--force"],
             ctx,
             capture=False,
-            env=env,
+            env=BREW_ENV,
         )
         return 0 if r.returncode == 0 else 1
 
@@ -125,6 +125,8 @@ def plan_vscode_cleanup(ctx: Context, manifest: Manifest) -> Optional[CleanupAct
         for ext in extras:
             r = run_cmd([code_bin, "--uninstall-extension", ext], ctx)
             if r.returncode != 0:
+                detail = (r.stderr or r.stdout or f"rc={r.returncode}").strip()
+                print(f"Failed uninstalling {ext}: {detail}", file=sys.stderr)
                 errors += 1
         return errors
 
@@ -151,7 +153,7 @@ def plan_state_cleanup(ctx: Context, keep: int = 5) -> Optional[CleanupAction]:
                 elif not entry.is_dir and not stat.S_ISDIR(pst.st_mode):
                     entry.path.unlink()
             except (OSError, RuntimeError) as exc:
-                print(f"Failed removing {entry.path}: {exc}")
+                print(f"Failed removing {entry.path}: {exc}", file=sys.stderr)
                 errors += 1
         return errors
 
@@ -159,17 +161,9 @@ def plan_state_cleanup(ctx: Context, keep: int = 5) -> Optional[CleanupAction]:
 
 
 def plan_cleanup(ctx: Context, manifest: Manifest, chosen: Sequence[str]) -> List[CleanupAction]:
-    actions: List[CleanupAction] = []
-    if "brew" in chosen:
-        act = plan_brew_cleanup(ctx, manifest)
-        if act:
-            actions.append(act)
-    if "vscode-ext" in chosen:
-        act = plan_vscode_cleanup(ctx, manifest)
-        if act:
-            actions.append(act)
-    if "state" in chosen:
-        act = plan_state_cleanup(ctx)
-        if act:
-            actions.append(act)
-    return actions
+    planners: Dict[str, Callable[[Context, Manifest], Optional[CleanupAction]]] = {
+        "brew": plan_brew_cleanup,
+        "vscode-ext": plan_vscode_cleanup,
+        "state": lambda c, _m: plan_state_cleanup(c),
+    }
+    return [act for name in chosen if (act := planners[name](ctx, manifest)) is not None]

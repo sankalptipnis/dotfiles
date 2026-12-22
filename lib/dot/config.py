@@ -9,7 +9,7 @@ import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
 if TYPE_CHECKING:
     from dot.engine import RunLogger
@@ -36,6 +36,14 @@ VALID_MODULE_KINDS = (
     "system",
     "dock",
     "duti",
+)
+
+_MANIFEST_KEYS: FrozenSet[str] = frozenset({"modules", "groups"})
+_LINK_KEYS: FrozenSet[str] = frozenset(
+    {"src", "src_macos", "src_linux", "dst", "dst_macos", "dst_linux", "mode", "dir_mode", "os"}
+)
+_MODULE_KEYS: FrozenSet[str] = frozenset(
+    {"os", "kind", "description", "links", "file", "test_file", "depends", "after"}
 )
 
 
@@ -96,7 +104,6 @@ class LinkSpec:
     dst: str
     mode: str = "file"
     dir_mode: Optional[int] = None
-    os: str = "both"
 
 
 @dataclass(frozen=True)
@@ -122,23 +129,37 @@ class Manifest:
     module_order: Tuple[str, ...]
 
 
-def _parse_octal_mode(raw: Any, context: str) -> Optional[int]:
+def _reject_unknown(table: Dict[str, Any], allowed: FrozenSet[str], label: str) -> None:
+    unknown = sorted(set(table.keys()) - allowed)
+    if unknown:
+        raise ConfigError(f"{label}: unknown key(s): {', '.join(unknown)}")
+
+
+def _parse_str_list(raw: Any, label: str) -> Tuple[str, ...]:
+    if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+        raise ConfigError(f"{label} must be a list of strings")
+    return tuple(raw)
+
+
+def _parse_octal_mode(raw: Any, label: str) -> Optional[int]:
     if raw is None:
         return None
     if not isinstance(raw, str) or not raw or not all(ch in "01234567" for ch in raw):
-        raise ConfigError(f"{context}: dir_mode must be an octal string like '0700', got {raw!r}")
+        raise ConfigError(f"{label}: dir_mode must be an octal string like '0700', got {raw!r}")
     return int(raw, 8)
 
 
-def _parse_link_spec(lk: Any, current_os: str, ctx_label: str) -> Optional[LinkSpec]:
+def _parse_link_spec(lk: Any, current_os: str, label: str) -> Optional[LinkSpec]:
     if not isinstance(lk, dict):
-        raise ConfigError(f"{ctx_label} must be a table")
+        raise ConfigError(f"{label} must be a table")
+    _reject_unknown(lk, _LINK_KEYS, label)
+
     lk_os = lk.get("os", "both")
     if lk_os not in VALID_OS_VALUES:
-        raise ConfigError(f"{ctx_label}.os invalid: {lk_os!r}")
+        raise ConfigError(f"{label}.os invalid: {lk_os!r}")
     mode = lk.get("mode", "file")
     if mode not in VALID_LINK_MODES:
-        raise ConfigError(f"{ctx_label}.mode invalid: {mode!r}")
+        raise ConfigError(f"{label}.mode invalid: {mode!r}")
 
     if lk_os != "both" and lk_os != current_os:
         return None
@@ -146,17 +167,18 @@ def _parse_link_spec(lk: Any, current_os: str, ctx_label: str) -> Optional[LinkS
     src = lk.get(f"src_{current_os}") or lk.get("src")
     dst = lk.get(f"dst_{current_os}") or lk.get("dst")
     if not isinstance(src, str) or not src:
-        raise ConfigError(f"{ctx_label}: missing src")
+        raise ConfigError(f"{label}: missing src")
     if not isinstance(dst, str) or not dst:
-        raise ConfigError(f"{ctx_label}: missing dst for OS {current_os!r}")
-    dir_mode = _parse_octal_mode(lk.get("dir_mode"), ctx_label)
-    return LinkSpec(src=src, dst=dst, mode=mode, dir_mode=dir_mode, os=lk_os)
+        raise ConfigError(f"{label}: missing dst for OS {current_os!r}")
+    dir_mode = _parse_octal_mode(lk.get("dir_mode"), label)
+    return LinkSpec(src=src, dst=dst, mode=mode, dir_mode=dir_mode)
 
 
 def _parse_module_spec(mod_name: str, entry: Any, current_os: str, manifest_path: Path) -> ModuleSpec:
     prefix = f"{manifest_path}: [modules.{mod_name}]"
     if not isinstance(entry, dict):
         raise ConfigError(f"{prefix} must be a table")
+    _reject_unknown(entry, _MODULE_KEYS, prefix)
 
     mod_os = entry.get("os", "both")
     if mod_os not in VALID_OS_VALUES:
@@ -166,10 +188,8 @@ def _parse_module_spec(mod_name: str, entry: Any, current_os: str, manifest_path
     if kind not in VALID_MODULE_KINDS:
         raise ConfigError(f"{prefix}.kind invalid: {kind!r}")
 
-    depends = tuple(entry.get("depends", ()))
-    after = tuple(entry.get("after", ()))
-    if not all(isinstance(x, str) for x in depends + after):
-        raise ConfigError(f"{prefix} depends/after must be string lists")
+    depends = _parse_str_list(entry.get("depends", []), f"{prefix}.depends")
+    after = _parse_str_list(entry.get("after", []), f"{prefix}.after")
 
     file_rel = entry.get("file")
     test_file_rel = entry.get("test_file")
@@ -205,6 +225,7 @@ def load_manifest(repo_root: Path, current_os: str) -> Manifest:
     """Load and validate manifest.toml."""
     manifest_path = repo_root / "manifest.toml"
     data = load_toml(manifest_path)
+    _reject_unknown(data, _MANIFEST_KEYS, str(manifest_path))
 
     raw_modules = data.get("modules")
     if not isinstance(raw_modules, dict) or not raw_modules:
@@ -226,17 +247,16 @@ def load_manifest(repo_root: Path, current_os: str) -> Manifest:
         raise ConfigError(f"{manifest_path}: [groups] must be a table")
 
     groups: Dict[str, Tuple[str, ...]] = {}
-    for gname, members in raw_groups.items():
+    for gname, raw_members in raw_groups.items():
         if gname == "all":
             raise ConfigError(f"{manifest_path}: group name 'all' is reserved")
         if gname in modules:
             raise ConfigError(f"{manifest_path}: group {gname!r} collides with module name")
-        if not isinstance(members, list) or not all(isinstance(m, str) for m in members):
-            raise ConfigError(f"{manifest_path}: [groups.{gname}] must be a list of module names")
+        members = _parse_str_list(raw_members, f"{manifest_path}: [groups.{gname}]")
         for m in members:
             if m not in modules:
                 raise ConfigError(f"{manifest_path}: [groups.{gname}] references unknown module {m!r}")
-        groups[gname] = tuple(members)
+        groups[gname] = members
 
     return Manifest(modules=modules, groups=groups, module_order=tuple(order))
 
@@ -253,7 +273,7 @@ class Context:
     patch: bool = False
     assume_yes: bool = False
     defaults_domain_filters: Set[str] = field(default_factory=set)
-    backup_stamp: str = field(init=False)
+    run_id: str = field(init=False)
     logger: Optional[RunLogger] = None
     pending_restarts: Set[str] = field(default_factory=set)
 
@@ -263,7 +283,7 @@ class Context:
             self.state_dir = Path(xdg_state) / "dot"
         else:
             self.state_dir = self.home / ".local" / "state" / "dot"
-        self.backup_stamp = f"{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+        self.run_id = f"{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
 
     def expand(self, raw: str) -> Path:
         return expand_path(raw, home=self.home)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 import fcntl
 import graphlib
 import os
@@ -61,7 +60,6 @@ class ModuleResult:
     warnings: List[str] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
     skipped: bool = False
-    best_effort: bool = False
     reprobe_downstream: bool = False
 
 
@@ -82,49 +80,44 @@ def apply_each(
     changes: Sequence[Change],
     fn: Callable[[Change], None],
     *,
-    as_warnings: bool = False,
-    best_effort: bool = False,
     reprobe_on_apply: bool = False,
 ) -> ModuleResult:
-    """Run `fn(ch)` across changes, collecting per-item errors (or warnings if best-effort)."""
+    """Run `fn(ch)` across changes, collecting per-item errors."""
     applied = 0
     errors: List[str] = []
-    warnings: List[str] = []
     for ch in changes:
         try:
             fn(ch)
             applied += 1
         except Exception as exc:
-            msg = f"{ch.item}: {exc}"
-            if as_warnings:
-                warnings.append(msg)
-            else:
-                errors.append(msg)
+            errors.append(f"{ch.item}: {exc}")
     return ModuleResult(
         module=spec.name,
-        ok=(True if as_warnings else not errors),
+        ok=not errors,
         applied=applied,
-        warnings=warnings,
         errors=errors,
-        best_effort=best_effort,
         reprobe_downstream=(reprobe_on_apply and applied > 0),
     )
+
+
+def _settle_result(res: ModuleResult, best_effort: bool) -> ModuleResult:
+    """Centralized best-effort policy: downgrade errors to warnings and mark ok."""
+    if best_effort and res.errors:
+        res.warnings.extend(res.errors)
+        res.errors.clear()
+        res.ok = True
+    return res
 
 
 class RunLogger:
     """Context-managed run logger writing executed commands and exit codes to ~/.local/state/dot/logs/."""
 
-    def __init__(self, state_dir: Path, enabled: bool = True) -> None:
-        self.enabled = enabled
-        self.path: Optional[Path] = None
-        self._fp = None
-        if enabled:
-            log_dir = state_dir / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-            self.path = log_dir / f"{stamp}-{os.getpid()}.log"
-            self._fp = open(self.path, "a", encoding="utf-8")
-            self.write(f"=== dot run started at {stamp} ===")
+    def __init__(self, state_dir: Path, run_id: str) -> None:
+        log_dir = state_dir / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self.path: Path = log_dir / f"{run_id}.log"
+        self._fp = open(self.path, "a", encoding="utf-8")
+        self.write(f"=== dot run {run_id} ===")
 
     def __enter__(self) -> "RunLogger":
         return self
@@ -139,9 +132,8 @@ class RunLogger:
             self._fp.write(line.rstrip("\n") + "\n")
             self._fp.flush()
 
-    def log_cmd(self, cmd: Sequence[str], rc: int, note: str = "") -> None:
-        suffix = f" ({note})" if note else ""
-        self.write(f"[rc={rc}] {' '.join(cmd)}{suffix}")
+    def log_cmd(self, cmd: Sequence[str], rc: int) -> None:
+        self.write(f"[rc={rc}] {' '.join(cmd)}")
 
     def close(self) -> None:
         if self._fp is not None:
@@ -252,56 +244,48 @@ def run_cmd(
     ctx: Optional[Context] = None,
     *,
     capture: bool = True,
-    text: Optional[bool] = None,
+    text: bool = True,
     env: Optional[Dict[str, str]] = None,
     input_data: Optional[bytes] = None,
     check: bool = False,
 ) -> subprocess.CompletedProcess:
     """Execute a subprocess safely with DEVNULL stdin (unless input_data given) and logging."""
-    merged_env = None
-    if env is not None:
-        merged_env = os.environ.copy()
-        merged_env.update(env)
-
-    use_text = False if input_data is not None else (True if text is None else text)
-    stdout_opt = subprocess.PIPE if capture else None
-    stderr_opt = subprocess.PIPE if capture else None
-
-    if input_data is not None:
-        res = subprocess.run(
-            list(cmd),
-            input=input_data,
-            stdout=stdout_opt,
-            stderr=stderr_opt,
-            env=merged_env,
-            text=False,
-            check=False,
-        )
-    else:
-        res = subprocess.run(
-            list(cmd),
-            stdin=subprocess.DEVNULL,
-            stdout=stdout_opt,
-            stderr=stderr_opt,
-            env=merged_env,
-            text=use_text,
-            check=False,
-        )
+    merged_env = {**os.environ, **env} if env is not None else None
+    res = subprocess.run(
+        list(cmd),
+        input=input_data,
+        stdin=subprocess.DEVNULL if input_data is None else None,
+        capture_output=capture,
+        text=(text and input_data is None),
+        env=merged_env,
+        check=False,
+    )
 
     if ctx is not None and ctx.logger is not None:
         ctx.logger.log_cmd(cmd, res.returncode)
     if check and res.returncode != 0:
-        stderr = res.stderr.decode("utf-8", errors="replace") if isinstance(res.stderr, bytes) else (res.stderr or "")
-        raise RuntimeError(f"Command failed (rc={res.returncode}): {' '.join(cmd)}\n{stderr.strip()}")
+        raw_err = res.stderr.decode("utf-8", errors="replace") if isinstance(res.stderr, bytes) else (res.stderr or "")
+        stderr = raw_err.strip()
+        suffix = f"\n{stderr}" if stderr else ""
+        raise RuntimeError(f"Command failed (rc={res.returncode}): {' '.join(cmd)}{suffix}")
     return res
 
 
-def sudo_write_bytes(ctx: Context, dst: Path, content: bytes, mode: str = "0644", *, create_parent: bool = True) -> None:
-    """Write a root-owned file atomically via `sudo -n` and apply exact file permissions."""
-    if create_parent:
-        run_cmd(sudo_cmd("install", "-d", "-m", "0755", str(dst.parent)), ctx, check=True)
-    run_cmd(sudo_cmd("tee", str(dst)), ctx, input_data=content, check=True)
-    run_cmd(sudo_cmd("chmod", mode, str(dst)), ctx, check=True)
+def sudo_write_bytes(ctx: Context, dst: Path, content: bytes, mode: str = "0644") -> None:
+    """Write a root-owned file atomically via a privileged sibling temp file + rename."""
+    if not dst.parent.is_dir():
+        run_cmd(sudo_cmd("mkdir", "-p", str(dst.parent)), ctx, check=True)
+    tmp_template = str(dst.parent / f".{dst.name}.dot-tmp.XXXXXX")
+    tmp = run_cmd(sudo_cmd("mktemp", tmp_template), ctx, check=True).stdout.strip()
+    if not tmp:
+        raise RuntimeError(f"mktemp returned empty path for {dst}")
+    try:
+        run_cmd(sudo_cmd("tee", tmp), ctx, input_data=content, check=True)
+        run_cmd(sudo_cmd("chmod", mode, tmp), ctx, check=True)
+        run_cmd(sudo_cmd("mv", "-f", tmp, str(dst)), ctx, check=True)
+    except Exception:
+        run_cmd(sudo_cmd("rm", "-f", tmp), ctx)
+        raise
 
 
 def stdout_lines(res: subprocess.CompletedProcess) -> List[str]:
@@ -338,9 +322,11 @@ def resolve_targets(
             domain_filters.add(dom)
             selected["defaults"] = None
         elif tok in manifest.groups:
-            for member in manifest.groups[tok]:
-                if manifest.modules[member].applies_to(current_os):
-                    selected[member] = None
+            matched = [m for m in manifest.groups[tok] if manifest.modules[m].applies_to(current_os)]
+            if not matched:
+                raise ConfigError(f"Group {tok!r} has no modules applicable to {current_os!r}")
+            for member in matched:
+                selected[member] = None
         elif tok in manifest.modules:
             if not manifest.modules[tok].applies_to(current_os):
                 raise ConfigError(
@@ -350,7 +336,6 @@ def resolve_targets(
         else:
             raise ConfigError(f"Unknown target {tok!r}. Run './dot list' to see valid targets.")
 
-    # Pull in transitive `depends`
     queue = list(selected.keys())
     while queue:
         cur = queue.pop(0)
@@ -360,11 +345,9 @@ def resolve_targets(
                 queue.append(dep)
 
     ts: graphlib.TopologicalSorter = graphlib.TopologicalSorter()
-    ordered_candidates = [m for m in manifest.module_order if m in selected]
-    for mod_name in ordered_candidates:
+    for mod_name in (m for m in manifest.module_order if m in selected):
         spec = manifest.modules[mod_name]
-        preds = [p for p in (spec.depends + spec.after) if p in selected]
-        ts.add(mod_name, *preds)
+        ts.add(mod_name, *(p for p in (spec.depends + spec.after) if p in selected))
 
     try:
         resolved = list(ts.static_order())
@@ -436,15 +419,12 @@ def execute_apply(
             try:
                 changes = handler.probe(ctx, spec)
             except Exception as exc:
-                results.append(
-                    ModuleResult(
-                        module=name,
-                        ok=False,
-                        errors=[f"mid-run re-probe failed: {exc}"],
-                        best_effort=handler.best_effort,
-                    )
+                res = _settle_result(
+                    ModuleResult(module=name, ok=False, errors=[f"mid-run re-probe failed: {exc}"]),
+                    handler.best_effort,
                 )
-                if not handler.best_effort:
+                results.append(res)
+                if not res.ok:
                     failed_modules.add(name)
                 continue
         else:
@@ -456,17 +436,12 @@ def execute_apply(
         if not actionable:
             if deferred:
                 msg = deferred[0].detail or f"Prerequisite missing for module {name!r}"
-                results.append(
-                    ModuleResult(
-                        module=name,
-                        ok=handler.best_effort,
-                        skipped=handler.best_effort,
-                        warnings=[msg] if handler.best_effort else [],
-                        errors=[] if handler.best_effort else [msg],
-                        best_effort=handler.best_effort,
-                    )
+                res = _settle_result(
+                    ModuleResult(module=name, ok=False, skipped=handler.best_effort, errors=[msg]),
+                    handler.best_effort,
                 )
-                if not handler.best_effort:
+                results.append(res)
+                if not res.ok:
                     failed_modules.add(name)
             else:
                 results.append(ModuleResult(module=name, ok=True, applied=0))
@@ -475,17 +450,16 @@ def execute_apply(
         try:
             res = handler.apply(ctx, spec, actionable)
         except Exception as exc:
-            res = ModuleResult(module=name, ok=False, errors=[str(exc)], best_effort=handler.best_effort)
+            res = ModuleResult(module=name, ok=False, errors=[str(exc)])
 
+        res = _settle_result(res, handler.best_effort)
         results.append(res)
         if res.reprobe_downstream:
             dirty_downstream = True
-        if res.best_effort:
-            pass
-        elif res.ok:
-            applied_modules.append(name)
-        else:
+        if not res.ok:
             failed_modules.add(name)
+        elif not handler.best_effort:
+            applied_modules.append(name)
 
     if flush_restarts is not None and ctx.pending_restarts:
         flush_restarts(ctx)
@@ -495,7 +469,7 @@ def execute_apply(
         spec = manifest.modules[name]
         handler = handlers[spec.kind]
         try:
-            recheck = [c for c in handler.probe(ctx, spec) if c.actionable]
+            recheck = [c for c in handler.probe(ctx, spec) if c.actionable or c.status == DEFERRED]
         except Exception as exc:
             recheck = [
                 Change(

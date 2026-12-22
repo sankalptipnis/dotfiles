@@ -71,7 +71,7 @@ def _is_bash5(ctx: Context, shell_path: Path) -> bool:
 class LoginShellHandler(ModuleHandler):
     def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
         target = desired_login_shell(ctx)
-        if not target.is_file() or not _is_bash5(ctx, target):
+        if not _is_bash5(ctx, target):
             hint = "run './dot apply brew' first" if ctx.current_os == "macos" else "install bash 5"
             return [
                 Change(
@@ -155,6 +155,8 @@ class LoginShellHandler(ModuleHandler):
                     )
                     run_cmd(cmd, ctx, check=True)
                     applied += 1
+                else:
+                    raise TypeError(f"Unexpected payload in login-shell: {type(ch.payload).__name__}")
             except Exception as exc:
                 if isinstance(ch.payload, _EtcShellsAction):
                     etc_shells_failed = True

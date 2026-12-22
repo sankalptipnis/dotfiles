@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import io
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import shutil
 import stat
 import tarfile
 import tempfile
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -50,13 +52,28 @@ class _NerdFontAction:
     version: str
 
 
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject any redirect to a non-HTTPS scheme (blocks HTTPS->HTTP downgrades)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        if not resolved.lower().startswith("https://"):
+            raise RuntimeError(f"Refusing non-HTTPS redirect target: {resolved!r}")
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+_HTTPS_OPENER = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+
+
 def http_get_bytes(url: str, *, timeout: int = 30, headers: Optional[Dict[str, str]] = None) -> bytes:
-    """Download bytes over HTTPS with a consistent User-Agent and clean context-managed socket."""
+    """Download bytes strictly over HTTPS (blocking non-HTTPS URLs and downgrade redirects)."""
+    if not url.lower().startswith("https://"):
+        raise RuntimeError(f"Refusing non-HTTPS URL: {url!r}")
     hdrs = {"User-Agent": "dot/2.0"}
     if headers:
         hdrs.update(headers)
     req = urllib.request.Request(url, headers=hdrs)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _HTTPS_OPENER.open(req, timeout=timeout) as resp:
         return resp.read()
 
 
@@ -84,14 +101,22 @@ def parse_sha256_manifest(text: str, asset_name: str, *, allow_bare: bool = Fals
     return None
 
 
+def _validate_archive_path(name: str, kind: str) -> None:
+    """Reject absolute paths or '..' traversal components independent of filesystem state."""
+    if os.path.isabs(name) or name.startswith(("/", "\\")):
+        raise RuntimeError(f"Refusing absolute path in {kind} archive: {name!r}")
+    parts = Path(name).parts
+    if ".." in parts:
+        raise RuntimeError(f"Refusing {kind} path traversal entry: {name!r}")
+
+
 def safe_extract_zip(zf: zipfile.ZipFile, dest: Path) -> None:
     """Strictly validate zip entries (rejecting symlinks, absolute paths, and traversal)."""
     root = dest.resolve()
     for info in zf.infolist():
         if stat.S_ISLNK(info.external_attr >> 16):
             raise RuntimeError(f"Refusing symlink entry in zip archive: {info.filename!r}")
-        if os.path.isabs(info.filename):
-            raise RuntimeError(f"Refusing absolute path in zip archive: {info.filename!r}")
+        _validate_archive_path(info.filename, "zip")
         target = (root / info.filename).resolve()
         try:
             target.relative_to(root)
@@ -109,8 +134,7 @@ def safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
             raise RuntimeError(f"Refusing symlink/hardlink entry in tar archive: {member.name!r}")
         if member.isdev() or member.isfifo() or not (member.isfile() or member.isdir()):
             raise RuntimeError(f"Refusing non-regular/non-dir entry in tar archive: {member.name!r}")
-        if os.path.isabs(member.name):
-            raise RuntimeError(f"Refusing absolute path in tar archive: {member.name!r}")
+        _validate_archive_path(member.name, "tar")
         target = (root / member.name).resolve()
         try:
             target.relative_to(root)
@@ -125,24 +149,54 @@ def safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
         tf.extractall(dest, members=safe_members)
 
 
-def _locate_extracted_binaries(root: Path, names: Sequence[str]) -> Dict[str, Path]:
-    found: Dict[str, Path] = {}
-    wanted = set(names)
-    for dirpath, _, filenames in os.walk(str(root)):
-        for fn in filenames:
-            if fn in wanted and fn not in found:
-                cand = Path(dirpath) / fn
-                if cand.is_file() and not cand.is_symlink():
-                    found[fn] = cand
-    missing = [n for n in names if n not in found]
+def _extract_binaries_from_bytes(payload: bytes, fmt: str, binaries: Sequence[str], repo: str) -> Dict[str, bytes]:
+    """Read requested regular-file binaries straight from in-memory archive bytes (zero disk extraction)."""
+    wanted = set(binaries)
+    found: Dict[str, bytes] = {}
+
+    if fmt == "raw":
+        if len(binaries) != 1:
+            raise RuntimeError(f"{repo}: raw format expects exactly 1 binary")
+        return {binaries[0]: payload}
+
+    if fmt == "zip":
+        with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+            for info in zf.infolist():
+                if stat.S_ISLNK(info.external_attr >> 16):
+                    raise RuntimeError(f"Refusing symlink entry in zip archive: {info.filename!r}")
+                _validate_archive_path(info.filename, "zip")
+                if info.is_dir():
+                    continue
+                bname = Path(info.filename).name
+                if bname in wanted and bname not in found:
+                    found[bname] = zf.read(info)
+    elif fmt == "tar.gz":
+        with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tf:
+            for member in tf.getmembers():
+                if member.issym() or member.islnk():
+                    raise RuntimeError(f"Refusing symlink/hardlink entry in tar archive: {member.name!r}")
+                if member.isdev() or member.isfifo() or not (member.isfile() or member.isdir()):
+                    raise RuntimeError(f"Refusing non-regular/non-dir entry in tar archive: {member.name!r}")
+                _validate_archive_path(member.name, "tar")
+                if not member.isfile():
+                    continue
+                bname = Path(member.name).name
+                if bname in wanted and bname not in found:
+                    fp = tf.extractfile(member)
+                    if fp is not None:
+                        found[bname] = fp.read()
+    else:
+        raise ConfigError(f"{repo}: unsupported binary format {fmt!r}")
+
+    missing = [n for n in binaries if n not in found]
     if missing:
         raise RuntimeError(f"Archive missing expected binaries: {', '.join(missing)}")
     return found
 
 
-def _github_latest_release(repo: str, ctx: Optional[Context] = None) -> Dict[str, Any]:
+def _github_latest_release(repo: str, ctx: Context) -> Dict[str, Any]:
     """Fetch latest GitHub release JSON (preferring authenticated `gh api` when available)."""
-    gh_bin = ctx.which("gh") if ctx is not None else shutil.which("gh")
+    gh_bin = ctx.which("gh")
     if gh_bin:
         res = run_cmd([gh_bin, "api", "--hostname", "github.com", f"repos/{repo}/releases/latest"], ctx)
         if res.returncode == 0 and res.stdout.strip():
@@ -178,8 +232,26 @@ def _find_checksum_in_release(release: Dict[str, Any], asset: Dict[str, Any]) ->
     return None
 
 
-def install_github_binary_entry(entry: Dict[str, Any], local_bin: Path, ctx: Optional[Context] = None) -> str:
-    """Download, fail-closed SHA-256 verify, extract, and atomically install a GitHub release entry."""
+def _atomic_write_executable(dst: Path, data: bytes) -> None:
+    """Stage bytes into a fresh private sibling temp file (`O_EXCL`), chmod 0755, and os.replace."""
+    fd, stage_str = tempfile.mkstemp(prefix=f".{dst.name}.dot-tmp-", dir=str(dst.parent))
+    installed = False
+    try:
+        with os.fdopen(fd, "wb") as fp:
+            fp.write(data)
+        os.chmod(stage_str, 0o755)
+        os.replace(stage_str, str(dst))
+        installed = True
+    finally:
+        if not installed:
+            try:
+                os.unlink(stage_str)
+            except OSError:
+                pass
+
+
+def install_github_binary_entry(entry: Dict[str, Any], local_bin: Path, ctx: Context) -> str:
+    """Download, fail-closed SHA-256 verify, extract in memory, and atomically install a GitHub release."""
     repo = entry["repo"]
     pattern = entry["asset_pattern"]
     fmt = entry["format"]
@@ -198,84 +270,59 @@ def install_github_binary_entry(entry: Dict[str, Any], local_bin: Path, ctx: Opt
 
     payload = http_get_bytes(asset["browser_download_url"], timeout=60)
     verify_sha256_bytes(payload, expected_sha, asset["name"])
+    extracted = _extract_binaries_from_bytes(payload, fmt, binaries, repo)
 
     local_bin.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="dot-bin-") as tmp_str:
-        tmp = Path(tmp_str)
-        if fmt == "raw":
-            if len(binaries) != 1:
-                raise RuntimeError(f"{repo}: raw format expects exactly 1 binary")
-            src = tmp / binaries[0]
-            src.write_bytes(payload)
-            found_map = {binaries[0]: src}
-        elif fmt == "zip":
-            archive = tmp / "archive.zip"
-            archive.write_bytes(payload)
-            out_dir = tmp / "out"
-            out_dir.mkdir()
-            with zipfile.ZipFile(archive) as zf:
-                safe_extract_zip(zf, out_dir)
-            found_map = _locate_extracted_binaries(out_dir, binaries)
-        elif fmt == "tar.gz":
-            archive = tmp / "archive.tar.gz"
-            archive.write_bytes(payload)
-            out_dir = tmp / "out"
-            out_dir.mkdir()
-            with tarfile.open(archive, "r:gz") as tf:
-                safe_extract_tar(tf, out_dir)
-            found_map = _locate_extracted_binaries(out_dir, binaries)
-        else:
-            raise ConfigError(f"{repo}: unsupported binary format {fmt!r}")
-
-        for bname, bpath in found_map.items():
-            dst = local_bin / bname
-            stage = local_bin / f".{bname}.dot-tmp-{os.getpid()}"
-            installed = False
-            try:
-                shutil.copy2(str(bpath), str(stage))
-                os.chmod(str(stage), 0o755)
-                os.replace(str(stage), str(dst))
-                installed = True
-            finally:
-                if not installed:
-                    try:
-                        os.unlink(str(stage))
-                    except OSError:
-                        pass
+    for bname, data in extracted.items():
+        _atomic_write_executable(local_bin / bname, data)
     return tag
 
 
+def _remove_path(path: Path, *, ignore_errors: bool = False) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(str(path), ignore_errors=ignore_errors)
+    elif path.exists() or path.is_symlink():
+        try:
+            path.unlink()
+        except OSError:
+            if not ignore_errors:
+                raise
+
+
 def _swap_staged_directory(stage_dir: Path, target_dir: Path) -> None:
-    """Reversibly swap `stage_dir` into `target_dir` (preserving old dir until swap succeeds)."""
-    backup_dir: Optional[Path] = None
+    """Reversibly swap `stage_dir` into `target_dir` using a unique private backup slot."""
+    backup_slot: Optional[Path] = None
+    backup_item: Optional[Path] = None
     if target_dir.exists() or target_dir.is_symlink():
-        backup_dir = target_dir.parent / f".{target_dir.name}.dot-prev-{os.getpid()}"
-        if backup_dir.exists() or backup_dir.is_symlink():
-            shutil.rmtree(str(backup_dir)) if backup_dir.is_dir() and not backup_dir.is_symlink() else backup_dir.unlink()
-        os.rename(str(target_dir), str(backup_dir))
+        backup_slot = Path(tempfile.mkdtemp(prefix=f".{target_dir.name}.dot-prev-", dir=str(target_dir.parent)))
+        backup_item = backup_slot / target_dir.name
+        try:
+            os.rename(str(target_dir), str(backup_item))
+        except Exception:
+            _remove_path(backup_slot, ignore_errors=True)
+            raise
 
     try:
         os.rename(str(stage_dir), str(target_dir))
-    except Exception:
-        if backup_dir is not None and (backup_dir.exists() or backup_dir.is_symlink()):
+    except Exception as swap_exc:
+        if backup_item is not None and (backup_item.exists() or backup_item.is_symlink()):
             try:
-                os.rename(str(backup_dir), str(target_dir))
-            except OSError:
-                pass
+                os.rename(str(backup_item), str(target_dir))
+                if backup_slot is not None:
+                    _remove_path(backup_slot, ignore_errors=True)
+            except OSError as rb_exc:
+                raise RuntimeError(
+                    f"Swap into {target_dir} failed ({swap_exc}) AND rollback failed ({rb_exc}); "
+                    f"previous installation preserved at {backup_item}"
+                ) from swap_exc
         raise
 
-    if backup_dir is not None and (backup_dir.exists() or backup_dir.is_symlink()):
-        if backup_dir.is_dir() and not backup_dir.is_symlink():
-            shutil.rmtree(str(backup_dir), ignore_errors=True)
-        else:
-            try:
-                backup_dir.unlink()
-            except OSError:
-                pass
+    if backup_slot is not None:
+        _remove_path(backup_slot, ignore_errors=True)
 
 
 def install_nerd_font(family: str, version: str, fonts_root: Path) -> None:
-    """Download, SHA-256 verify, stage, and reversibly swap a Nerd Font family."""
+    """Download, SHA-256 verify, stage from memory, and reversibly swap a Nerd Font family."""
     asset_name = f"{family}.tar.xz"
     url = f"https://github.com/ryanoasis/nerd-fonts/releases/download/{version}/{asset_name}"
     sha_url = f"https://github.com/ryanoasis/nerd-fonts/releases/download/{version}/SHA-256.txt"
@@ -292,16 +339,13 @@ def install_nerd_font(family: str, version: str, fonts_root: Path) -> None:
     stage_dir = Path(tempfile.mkdtemp(prefix=f".{family}.dot-stage-", dir=str(fonts_root)))
 
     try:
-        with tempfile.TemporaryDirectory(prefix="dot-nf-") as tmp_str:
-            arc = Path(tmp_str) / asset_name
-            arc.write_bytes(payload)
-            with tarfile.open(arc, "r:xz") as tf:
-                safe_extract_tar(tf, stage_dir)
+        with tarfile.open(fileobj=io.BytesIO(payload), mode="r:xz") as tf:
+            safe_extract_tar(tf, stage_dir)
         (stage_dir / ".dot-version").write_text(f"{version}\n", encoding="utf-8")
+        os.chmod(str(stage_dir), 0o755)
         _swap_staged_directory(stage_dir, target_dir)
     except Exception:
-        if stage_dir.exists():
-            shutil.rmtree(str(stage_dir), ignore_errors=True)
+        _remove_path(stage_dir, ignore_errors=True)
         raise
 
 
@@ -336,9 +380,12 @@ class LinuxBinsHandler(ModuleHandler):
             )
 
         nf = cfg.get("nerd_fonts", {})
+        nf_families = nf.get("families", [])
         nf_version = nf.get("version")
+        if nf_families and not nf_version:
+            raise ConfigError(f"{ctx.repo_file(spec)}: [nerd_fonts] declares families without a version")
         fonts_root = ctx.home / ".local" / "share" / "fonts" / "NerdFonts"
-        for family in nf.get("families", []):
+        for family in nf_families:
             marker = fonts_root / family / ".dot-version"
             if marker.is_file() and marker.read_text(encoding="utf-8").strip() == str(nf_version):
                 st = SYNCED
