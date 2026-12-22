@@ -402,7 +402,7 @@ class LinuxBinsHandler(ModuleHandler):
                     ["/bin/bash", "-euo", "pipefail", "-c", p.entry["command"]],
                     ctx,
                     capture=False,
-                    env={"HOME": str(ctx.home)},
+                    env={"HOME": str(ctx.home), "TERM": os.environ.get("TERM") or "xterm-256color"},
                 )
                 if res.returncode != 0:
                     raise RuntimeError(f"installer {p.entry['name']} exited {res.returncode}")
