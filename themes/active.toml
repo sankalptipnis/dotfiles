@@ -1,0 +1,3 @@
+# Default active palette shared across machines (`athena`, `atlas`, `vulcan`).
+# Override on a single machine without dirtying Git via `~/.config/dot/active-theme`.
+theme = "t3-clawd-custom"
