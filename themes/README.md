@@ -4,7 +4,7 @@ Single-source-of-truth dark TOML color palettes rendered by the standalone `bin/
 
 ## Layout
 - `active.toml` — Shared default palette (`default`), T3 Code UI base (`t3_base`), and optional `[apps]` overrides across `athena`, `atlas`, and `vulcan`.
-- `palettes/*.toml` — Open / custom dark palettes tracked in Git (`monokai-pro`, `monokai-pro-spectrum`, `catppuccin-mocha-transparent`, `blume`, `dracula`).
+- `palettes/*.toml` — Open / custom dark palettes tracked in Git (`classic`, `monokai-pro`, `monokai-pro-spectrum`, `catppuccin-mocha-transparent`, `blume`, `dracula`).
 - `${XDG_CONFIG_HOME:-~/.config}/dot/palettes/*.toml` — Optional **private local overlay** (not in Git) for licensed/personal palettes such as **Dracula Pro**, **Dracula Pro Van Helsing**, and **Nosferatu** variants.
 - `${XDG_CONFIG_HOME:-~/.config}/dot/theme.toml` — Optional machine-local override (`default`, `t3_base`, `[apps]`) for live switching without dirtying Git.
 

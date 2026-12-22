@@ -185,7 +185,7 @@ class PaletteCatalogTests(unittest.TestCase):
             cat = load_catalog(repo, ctx.xdg_config_home)
             self.assertEqual(
                 set(cat.repo_ids),
-                {"monokai-pro", "monokai-pro-spectrum", "catppuccin-mocha-transparent", "blume", "dracula"},
+                {"classic", "monokai-pro", "monokai-pro-spectrum", "catppuccin-mocha-transparent", "blume", "dracula"},
             )
             self.assertEqual(cat.warnings, ())
 
@@ -327,6 +327,7 @@ class T3TwoLayerCompositionTests(unittest.TestCase):
                 self.assertIn(T3_CSS_START, css)
                 self.assertIn(T3_CSS_END, css)
                 self.assertIn(f"--diffs-addition-color-override:{pal.syntax['added']}", css)
+                self.assertIn(".dark :is(.chat-markdown-codeblock,.shiki)", css)
                 self.assertIn('[data-language=diff i],[data-language=patch i]', css)
                 self.assertIn(f"color:{pal.ui['fg_muted']}!important", css)
 

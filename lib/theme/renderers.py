@@ -741,9 +741,9 @@ def _build_t3_injected_css(palette: Palette, *, needs_codeblock_border: bool) ->
         f"--diffs-deletion-color-override:{s['deleted']};"
         f"--diffs-modified-color-override:{s['modified']}}}\n"
         f".dark .chat-markdown-codeblock{{background:var(--app-theme-code-background)!important;"
-        f"color:var(--app-theme-code-foreground)!important;{codeblock_extra}"
-        f"{''.join(general_chunks)}}}\n"
-        f".dark .chat-markdown-codeblock:is([data-language=diff i],[data-language=patch i])"
+        f"color:var(--app-theme-code-foreground)!important;{codeblock_extra}}}\n"
+        f".dark :is(.chat-markdown-codeblock,.shiki){{{''.join(general_chunks)}}}\n"
+        f".dark :is(.chat-markdown-codeblock,.shiki):is([data-language=diff i],[data-language=patch i])"
         f"{{{''.join(diff_chunks)}}}\n"
         f"{T3_CSS_END}"
     )
