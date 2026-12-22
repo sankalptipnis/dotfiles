@@ -1,8 +1,9 @@
 # Near-production subset of Brewfile for Tart macOS VM rehearsals (`./dot apply --test`)
 # Includes all CLI formulae (except `mas`, which requires interactive Apple ID sign-in)
 # and all configured/lightweight casks (including VS Code to test `vscode-ext`).
-# Omits the 10 largest/unconfigured casks (~9.1 GB): mactex-no-gui, chatgpt, orbstack,
-# claude, whatsapp, zoom, spotify, google-drive, adguard, adguard-vpn.
+# Omits the 13 largest/unconfigured casks (~9.3 GB): mactex-no-gui, chatgpt, orbstack,
+# claude, whatsapp, zoom, spotify, google-drive, adguard, adguard-vpn, notion-calendar,
+# airflow, cleanshot.
 
 # ─── Taps ────────────────────────────────────────────────────────────────────
 tap 'nikitabobko/tap'
@@ -118,15 +119,13 @@ cask 'firefox'
 cask '1password'
 cask 'tailscale-app'
 
-# Notes, launcher, screenshots & media
+# Notes, launcher & media
 cask 'obsidian'
 cask 'raycast'
-cask 'cleanshot'
 cask 'iina'
 
 # Communications
 cask 'mimestream'
-cask 'notion-calendar'
 
 # Desktop, window, input & display
 cask 'nikitabobko/tap/aerospace', trusted: true
@@ -139,7 +138,6 @@ cask 'linearmouse'
 cask 'thaw'
 
 # Utilities & PDF
-cask 'airflow'
 cask 'latest'
 cask 'macpacker'
 cask 'skim'
