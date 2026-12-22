@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 import select
+import shutil
 import signal
 import stat
 import sys
@@ -239,7 +241,13 @@ def read_key(fd: int, timeout: Optional[float]) -> Optional[str]:
     return parse_key_bytes(bytes(buf))
 
 
-# ─── TUI Frame Renderer ──────────────────────────────────────────────────────
+# ─── TUI Frame Renderer (Full-Window Responsive Studio) ──────────────────────
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_RESET = "\x1b[0m"
+_BOLD = "\x1b[1m"
+_ITALIC = "\x1b[3m"
+_DIM = "\x1b[2m"
 
 
 def _fg(hex_color: str) -> str:
@@ -250,6 +258,427 @@ def _fg(hex_color: str) -> str:
 def _bg(hex_color: str) -> str:
     r, g, b = hex_to_rgb(hex_color)
     return f"\x1b[48;2;{r};{g};{b}m"
+
+
+def _mix_hex(hex_a: str, hex_b: str, weight_b: float) -> str:
+    ra, ga, ba = hex_to_rgb(hex_a)
+    rb, gb, bb = hex_to_rgb(hex_b)
+    w = max(0.0, min(1.0, weight_b))
+    r = int(round(ra * (1.0 - w) + rb * w))
+    g = int(round(ga * (1.0 - w) + gb * w))
+    b = int(round(ba * (1.0 - w) + bb * w))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def _vis_len(text: str) -> int:
+    return len(_ANSI_RE.sub("", text))
+
+
+def _clip_ansi(text: str, max_width: int) -> str:
+    if max_width <= 0:
+        return ""
+    if _vis_len(text) <= max_width:
+        return text
+    out: List[str] = []
+    vis = 0
+    limit = max_width - 1 if max_width >= 2 else max_width
+    pos = 0
+    for m in _ANSI_RE.finditer(text):
+        chunk = text[pos : m.start()]
+        for ch in chunk:
+            if vis >= limit:
+                break
+            out.append(ch)
+            vis += 1
+        if vis >= limit:
+            break
+        out.append(m.group(0))
+        pos = m.end()
+    if vis < limit:
+        for ch in text[pos:]:
+            if vis >= limit:
+                break
+            out.append(ch)
+            vis += 1
+    if max_width >= 2:
+        out.append("…")
+    return "".join(out)
+
+
+def _fill(text: str, width: int, bg_hex: str) -> str:
+    """Clip and right-pad `text` to exact `width` visible columns on solid `bg_hex`."""
+    if width <= 0:
+        return ""
+    clipped = _clip_ansi(text, width)
+    pad = max(0, width - _vis_len(clipped))
+    bg_code = _bg(bg_hex)
+    # Re-apply background after any internal resets so there are zero dark gaps
+    painted = clipped.replace(_RESET, _RESET + bg_code)
+    return f"{bg_code}{painted}{' ' * pad}{_RESET}"
+
+
+def _box_card(
+    title_left: str,
+    title_right: str,
+    body_lines: Sequence[str],
+    *,
+    width: int,
+    palette: Palette,
+    bg_outer: str,
+) -> List[str]:
+    """Render a crisp bordered card filling `width` columns."""
+    u = palette.ui
+    inner_w = max(4, width - 2)
+    bdr = _fg(u["border"])
+    rows: List[str] = []
+
+    # Top title bar inside border
+    title_bg = u["bg_surface"]
+    gap = max(1, inner_w - _vis_len(title_left) - _vis_len(title_right) - 2)
+    header_inner = f" {title_left}{' ' * gap}{title_right} "
+    rows.append(_fill(f"{bdr}╭{'─' * inner_w}╮", width, bg_outer))
+    rows.append(
+        f"{_bg(bg_outer)}{bdr}│{_fill(header_inner, inner_w, title_bg)}{_bg(bg_outer)}{bdr}│{_RESET}"
+    )
+
+    for line in body_lines:
+        rows.append(
+            f"{_bg(bg_outer)}{bdr}│{_fill(line, inner_w, u['bg'])}{_bg(bg_outer)}{bdr}│{_RESET}"
+        )
+
+    rows.append(_fill(f"{bdr}╰{'─' * inner_w}╯", width, bg_outer))
+    return rows
+
+
+def _build_python_preview(pal: Palette, inner_w: int) -> List[str]:
+    u = pal.ui
+    s = pal.syntax
+    bg_hi = u["bg_surface"]
+    ln_c = _fg(u["fg_subtle"])
+    ln_hi = _fg(u["accent"])
+
+    def _ln(num: int, code: str, *, highlight: bool = False) -> str:
+        gutter = f"{ln_hi if highlight else ln_c} {num:>2} │ "
+        if highlight:
+            return _fill(f"{gutter}{code}", inner_w, bg_hi)
+        return f"{gutter}{code}"
+
+    kw = _fg(s["keyword"])
+    fn = _fg(s["function"])
+    ty = _fg(s["type"])
+    st = _fg(s["string"])
+    nu = _fg(s["number"])
+    co = _fg(s["constant"])
+    cm = _fg(s["comment"])
+    va = _fg(s["variable"])
+    pr = _fg(s["parameter"])
+    pp = _fg(s["property"])
+    op = _fg(s["operator"])
+    pu = _fg(s["punctuation"])
+    er = _fg(s["error"])
+    wa = _fg(s["warning"])
+    fg = _fg(u["fg"])
+
+    return [
+        _ln(1, f"{cm}{_ITALIC}# Evaluate palette contrast & render atomic targets{_RESET}"),
+        _ln(2, f"{kw}@dataclass{pu}({pr}frozen{op}={co}True{pu})"),
+        _ln(3, f"{kw}class {ty}{_ITALIC}ThemeSpec{_RESET}{pu}:"),
+        _ln(4, f"    {pp}name{pu}: {ty}str {op}= {st}\"{pal.id}\""),
+        _ln(5, f"    {pp}slots{pu}: {ty}int {op}= {nu}16  {cm}{_ITALIC}# ANSI c0..c15{_RESET}"),
+        _ln(6, f"    {pp}min_contrast{pu}: {ty}float {op}= {nu}1.06"),
+        _ln(7, ""),
+        _ln(
+            8,
+            f"{kw}def {fn}apply_palette{pu}({pr}spec{pu}: {ty}ThemeSpec{pu}, {pr}dry_run{pu}: {ty}bool {op}= {co}False{pu}) -> {ty}int{pu}:",
+            highlight=True,
+        ),
+        _ln(9, f"    {va}colors {op}= {pu}{{{st}\"bg\"{pu}: {st}\"{u['bg']}\"{pu}, {st}\"accent\"{pu}: {st}\"{u['accent']}\"{pu}}}"),
+        _ln(10, f"    {kw}if {kw}not {va}spec{pu}.{pp}slots {op}>= {nu}16{pu}:"),
+        _ln(11, f"        {kw}raise {ty}ValueError{pu}({st}f\"invalid {{spec.name}}\"{pu})  {er}● error{_RESET}"),
+        _ln(12, f"    {kw}return {nu}0 {kw}if {va}dry_run {kw}else {fn}write_all{pu}({va}colors{pu})  {wa}▲ warn{_RESET}"),
+    ]
+
+
+def _build_diff_preview(pal: Palette, inner_w: int) -> List[str]:
+    u = pal.ui
+    s = pal.syntax
+    del_bg = _mix_hex(u["bg"], s["deleted"], 0.16)
+    add_bg = _mix_hex(u["bg"], s["added"], 0.14)
+    mod_bg = _mix_hex(u["bg"], s["modified"], 0.12)
+    mu = _fg(u["fg_subtle"])
+    fg = _fg(u["fg"])
+    kw = _fg(s["keyword"])
+    fn = _fg(s["function"])
+    st = _fg(s["string"])
+    pu = _fg(s["punctuation"])
+
+    return [
+        _fill(
+            f" {_fg(s['modified'])}@@ -84,4 +84,5 @@ {mu}def safe_atomic_write(path, data):",
+            inner_w,
+            mod_bg,
+        ),
+        f" {mu}84   {kw}if {fg}path{pu}.{fn}exists{pu}() {kw}and {fg}path{pu}.{fn}read_bytes{pu}() == {fg}data:",
+        f" {mu}85       {kw}return {fg}False",
+        _fill(
+            f" {_fg(s['deleted'])}86 -     os.write(fd, data)  # non-atomic overwrite",
+            inner_w,
+            del_bg,
+        ),
+        _fill(
+            f" {_fg(s['added'])}86 +     tmp = mkstemp(prefix={st}\".dot-active.\"{_fg(s['added'])}, suffix={st}\".tmp\"{_fg(s['added'])})",
+            inner_w,
+            add_bg,
+        ),
+        _fill(
+            f" {_fg(s['added'])}87 +     os.chmod(tmp, 0o644) && os.replace(tmp, path)",
+            inner_w,
+            add_bg,
+        ),
+    ]
+
+
+def _build_terminal_preview(pal: Palette) -> List[str]:
+    u = pal.ui
+    a = pal.ansi
+    s = pal.syntax
+    mu = _fg(u["fg_muted"])
+    fg = _fg(u["fg"])
+    return [
+        f" {_fg(a['c6'])}{_BOLD}athena{_RESET} {_fg(a['c4'])}~/dotfiles{_RESET} {_fg(a['c5'])}on  dot-v2{_RESET} {_fg(a['c2'])}❯{_RESET} {fg}theme status",
+        f" {_fg(a['c2'])}✓{_RESET} {fg}ghostty  {_fg(a['c2'])}✓{_RESET} {fg}zed  {_fg(a['c2'])}✓{_RESET} {fg}sublime  {_fg(a['c2'])}✓{_RESET} {fg}vscode  {_fg(a['c2'])}✓{_RESET} {fg}t3  {_fg(a['c3'])}●{_RESET} {mu}bat/delta",
+        f" {_fg(s['property'])}\"default\"{_fg(s['punctuation'])}: {_fg(s['string'])}\"{pal.id}\"{_fg(s['punctuation'])},  {_fg(s['property'])}\"t3_base\"{_fg(s['punctuation'])}: {_fg(s['string'])}\"t3-clawd-custom\"{_fg(s['punctuation'])},  {_fg(s['property'])}\"synced\"{_fg(s['punctuation'])}: {_fg(s['constant'])}true",
+    ]
+
+
+def _build_left_sidebar(
+    *,
+    ordered_ids: Sequence[str],
+    catalog: PaletteCatalog,
+    cursor: int,
+    active_id: Optional[str],
+    app_filter: Optional[str],
+    live_apps: Sequence[str],
+    masked_apps: Mapping[str, str],
+    width: int,
+    height: int,
+    pal: Palette,
+) -> List[str]:
+    u = pal.ui
+    s = pal.syntax
+    a = pal.ansi
+    bg = u["bg_chrome"]
+    rows: List[str] = []
+
+    rows.append(
+        _fill(
+            f" {_fg(u['fg_muted'])}{_BOLD}PALETTES{_RESET} {_fg(u['fg_subtle'])}({len(ordered_ids)})",
+            width,
+            bg,
+        )
+    )
+
+    # Reserve bottom rows for token swatches, ANSI grid, and target scope when tall enough
+    reserved_bottom = 0
+    show_tokens = height >= len(ordered_ids) + 12
+    show_ansi = height >= len(ordered_ids) + 7
+    show_targets = height >= len(ordered_ids) + 17
+    if show_ansi:
+        reserved_bottom += 4
+    if show_tokens:
+        reserved_bottom += 5
+    if show_targets:
+        reserved_bottom += 4
+
+    list_slots = max(3, min(len(ordered_ids), height - 2 - reserved_bottom))
+    start = 0
+    if cursor >= list_slots:
+        start = min(cursor - list_slots + 1, len(ordered_ids) - list_slots)
+    end = start + list_slots
+
+    for idx in range(start, end):
+        pid = ordered_ids[idx]
+        p = catalog.palettes[pid]
+        is_sel = idx == cursor
+        mark = "*" if pid == active_id else " "
+        arrow = "▸" if is_sel else " "
+        row_bg = u["selection"] if is_sel else bg
+        prov = "priv" if p.source == "private" else "repo"
+
+        sw = "".join(
+            f"{_bg(c)} "
+            for c in (
+                p.ui["bg"],
+                p.ui["accent"],
+                p.syntax["keyword"],
+                p.syntax["string"],
+                p.syntax["function"],
+            )
+        )
+        # Compute available label width: " ▸ * <slug> <5 swatches> [repo] "
+        slug_w = max(10, width - 19)
+        slug_txt = pid if len(pid) <= slug_w else pid[: slug_w - 1] + "…"
+        name_c = f"{_BOLD}{_fg(u['fg'])}" if is_sel else _fg(u["fg_muted"])
+        arr_c = _fg(u["accent"]) if is_sel else _fg(u["fg_subtle"])
+        mark_c = _fg(u["accent"]) if pid == active_id else _fg(u["fg_subtle"])
+        prov_c = _fg(u["fg_subtle"])
+        line = f" {arr_c}{arrow} {mark_c}{mark} {name_c}{slug_txt:<{slug_w}} {sw}{_bg(row_bg)} {prov_c}[{prov}]"
+        rows.append(_fill(line, width, row_bg))
+
+    if end < len(ordered_ids) or start > 0:
+        rows.append(
+            _fill(
+                f" {_fg(u['fg_subtle'])}({start + 1}–{end} of {len(ordered_ids)})",
+                width,
+                bg,
+            )
+        )
+
+    if show_tokens:
+        rows.append(_fill(f" {_fg(u['border'])}{'─' * max(1, width - 2)}", width, bg))
+        rows.append(_fill(f" {_fg(u['fg_muted'])}{_BOLD}TOKENS", width, bg))
+        rows.append(
+            _fill(
+                f" {_bg(u['bg'])}  {_bg(bg)} {_fg(u['fg_subtle'])}bg {u['bg']}  "
+                f"{_bg(u['accent'])}  {_bg(bg)} {_fg(u['fg_subtle'])}acc {u['accent']}",
+                width,
+                bg,
+            )
+        )
+        rows.append(
+            _fill(
+                f" {_bg(u['bg_surface'])}  {_bg(bg)} {_fg(u['fg_subtle'])}sf {u['bg_surface']}  "
+                f"{_bg(u['fg'])}  {_bg(bg)} {_fg(u['fg_subtle'])}fg  {u['fg']}",
+                width,
+                bg,
+            )
+        )
+        syn_chips = " ".join(
+            f"{_fg(s[k])}{lbl}"
+            for k, lbl in (
+                ("keyword", "kw"),
+                ("function", "fn"),
+                ("string", "str"),
+                ("type", "typ"),
+                ("number", "num"),
+                ("parameter", "prm"),
+                ("comment", "cmt"),
+            )
+        )
+        rows.append(_fill(f" {syn_chips}", width, bg))
+
+    if show_ansi:
+        rows.append(_fill(f" {_fg(u['border'])}{'─' * max(1, width - 2)}", width, bg))
+        rows.append(_fill(f" {_fg(u['fg_muted'])}{_BOLD}ANSI 0..15", width, bg))
+        row_lo = " ".join(
+            f"{_bg(a[f'c{i}'])}{_fg(u['fg'] if i == 0 else u['bg_chrome'])}{i:02d}{_bg(bg)}"
+            for i in range(8)
+        )
+        row_hi = " ".join(
+            f"{_bg(a[f'c{i}'])}{_fg(u['bg_chrome'])}{i:02d}{_bg(bg)}"
+            for i in range(8, 16)
+        )
+        rows.append(_fill(f" {row_lo}", width, bg))
+        rows.append(_fill(f" {row_hi}", width, bg))
+
+    if show_targets:
+        rows.append(_fill(f" {_fg(u['border'])}{'─' * max(1, width - 2)}", width, bg))
+        rows.append(_fill(f" {_fg(u['fg_muted'])}{_BOLD}TARGETS", width, bg))
+        live_set = set(live_apps)
+        scope_set = {app_filter} if app_filter else set(VALID_APPS)
+        chips1: List[str] = []
+        chips2: List[str] = []
+        for idx, app_name in enumerate(VALID_APPS):
+            if app_name not in scope_set:
+                chip = f"{_fg(u['fg_subtle'])}·{app_name}"
+            elif app_filter is None and app_name in masked_apps:
+                chip = f"{_fg(s['warning'])}⊘{app_name}"
+            elif app_name in live_set:
+                chip = f"{_fg(s['added'])}●{app_name}"
+            else:
+                chip = f"{_fg(u['fg_muted'])}○{app_name}"
+            (chips1 if idx < 4 else chips2).append(chip)
+        rows.append(_fill(" " + "  ".join(chips1), width, bg))
+        rows.append(_fill(" " + "  ".join(chips2), width, bg))
+
+    while len(rows) < height:
+        rows.append(_fill("", width, bg))
+    return rows[:height]
+
+
+def _build_right_preview(
+    *,
+    pal: Palette,
+    width: int,
+    height: int,
+) -> List[str]:
+    u = pal.ui
+    s = pal.syntax
+    bg = u["bg_chrome"]
+    card_w = max(24, width - 2)
+    inner_w = max(20, card_w - 2)
+    rows: List[str] = []
+
+    py_lines = _build_python_preview(pal, inner_w)
+    diff_lines = _build_diff_preview(pal, inner_w)
+    term_lines = _build_terminal_preview(pal)
+
+    # Dynamically fit Python card + Diff card + Terminal card to fill full height
+    # Card overhead = 3 lines each (top border, title bar, bottom border)
+    include_term = height >= 26
+    include_diff = height >= 16
+
+    reserved = 0
+    if include_diff:
+        reserved += len(diff_lines) + 3 + 1
+    if include_term:
+        reserved += len(term_lines) + 3 + 1
+
+    py_budget = max(5, height - reserved - 3)
+    py_shown = py_lines[: min(len(py_lines), py_budget)]
+
+    py_card = _box_card(
+        f"{_fg(u['fg'])}{_BOLD}train.py{_RESET}  {_fg(u['fg_muted'])}Python",
+        f"{_fg(u['accent'])}● {_fg(u['fg_muted'])}{pal.name}",
+        py_shown,
+        width=card_w,
+        palette=pal,
+        bg_outer=bg,
+    )
+    for ln in py_card:
+        rows.append(_fill(f" {ln}", width, bg))
+
+    if include_diff and len(rows) + 5 <= height:
+        rows.append(_fill("", width, bg))
+        diff_budget = max(3, height - len(rows) - (len(term_lines) + 4 if include_term else 0) - 3)
+        diff_card = _box_card(
+            f"{_fg(u['fg'])}{_BOLD}lib/theme/io_safety.py{_RESET}  {_fg(u['fg_muted'])}git diff (delta)",
+            f"{_fg(s['added'])}+3 {_fg(s['deleted'])}-2",
+            diff_lines[: min(len(diff_lines), diff_budget)],
+            width=card_w,
+            palette=pal,
+            bg_outer=bg,
+        )
+        for ln in diff_card:
+            rows.append(_fill(f" {ln}", width, bg))
+
+    if include_term and len(rows) + 5 <= height:
+        rows.append(_fill("", width, bg))
+        term_budget = max(2, height - len(rows) - 3)
+        term_card = _box_card(
+            f"{_fg(u['fg'])}{_BOLD}terminal & config{_RESET}  {_fg(u['fg_muted'])}bash · theme.toml",
+            f"{_fg(u['fg_subtle'])}ANSI + JSON",
+            term_lines[: min(len(term_lines), term_budget)],
+            width=card_w,
+            palette=pal,
+            bg_outer=bg,
+        )
+        for ln in term_card:
+            rows.append(_fill(f" {ln}", width, bg))
+
+    while len(rows) < height:
+        rows.append(_fill("", width, bg))
+    return rows[:height]
 
 
 def render_picker_frame(
@@ -264,109 +693,105 @@ def render_picker_frame(
     masked_apps: Mapping[str, str],
     status_msg: Optional[str] = None,
     error_msg: Optional[str] = None,
+    size: Optional[Tuple[int, int]] = None,
 ) -> str:
     pal = catalog.palettes[ordered_ids[cursor]]
-    reset = "\x1b[0m"
-    bold = "\x1b[1m"
-    dim = "\x1b[2m"
+    u = pal.ui
+    s = pal.syntax
+    if size is not None:
+        cols, rows_total = size
+    else:
+        ts = shutil.get_terminal_size((120, 36))
+        cols, rows_total = ts.columns, ts.lines
+    cols = max(56, cols)
+    rows_total = max(16, rows_total)
 
     scope_label = f"--app {app_filter}" if app_filter else "all apps"
     live_label = f"live: {', '.join(live_apps)}" if (live_enabled and live_apps) else "live: off"
+    prov = "private (shadows repo)" if pal.id in catalog.shadowed_ids else pal.source
 
-    lines: List[str] = [
-        "\x1b[H\x1b[J",
-        f"{bold}bin/theme picker{reset}  {dim}({scope_label}  •  {live_label}){reset}",
-        f"{dim}{'─' * 76}{reset}",
-    ]
+    # Row 1: Full-width Header Bar
+    badge = f"{_bg(u['accent'])}{_fg(u['accent_fg'])}{_BOLD} ◆ THEME {_RESET}"
+    hdr_left = (
+        f" {badge}  {_fg(u['fg'])}{_BOLD}{pal.name}{_RESET}"
+        f" {_fg(u['fg_muted'])}· {pal.id} [{prov}]"
+    )
+    hdr_right = f"{_fg(u['fg_muted'])}{scope_label}  •  {live_label}  {_fg(u['accent'])}{cursor + 1}/{len(ordered_ids)} "
+    hdr_gap = max(1, cols - _vis_len(hdr_left) - _vis_len(hdr_right))
+    row_header = _fill(f"{hdr_left}{' ' * hdr_gap}{hdr_right}", cols, u["bg_chrome"])
+    row_divider = _fill(f"{_fg(u['border'])}{'─' * cols}", cols, u["bg_chrome"])
 
-    # Palette list
-    for idx, pid in enumerate(ordered_ids):
-        p = catalog.palettes[pid]
-        is_sel = idx == cursor
-        mark = "*" if pid == active_id else " "
-        arrow = "▸" if is_sel else " "
-        prov = "private*" if pid in catalog.shadowed_ids else p.source
-        swatches = "".join(
-            f"{_bg(c)}  {reset}"
-            for c in (
-                p.ui["bg"],
-                p.ui["accent"],
-                p.syntax["keyword"],
-                p.syntax["string"],
-                p.syntax["function"],
-                p.syntax["type"],
+    body_h = max(10, rows_total - 4)
+    body_rows: List[str] = []
+
+    if cols >= 92:
+        left_w = min(42, max(34, cols // 3))
+        right_w = cols - left_w - 1
+        left_rows = _build_left_sidebar(
+            ordered_ids=ordered_ids,
+            catalog=catalog,
+            cursor=cursor,
+            active_id=active_id,
+            app_filter=app_filter,
+            live_apps=live_apps,
+            masked_apps=masked_apps,
+            width=left_w,
+            height=body_h,
+            pal=pal,
+        )
+        right_rows = _build_right_preview(pal=pal, width=right_w, height=body_h)
+        sep = f"{_bg(u['bg_chrome'])}{_fg(u['border'])}│{_RESET}"
+        for lr, rr in zip(left_rows, right_rows):
+            body_rows.append(f"{lr}{sep}{rr}")
+    else:
+        # Narrow terminal fallback: stacked list + full-width preview
+        top_h = min(len(ordered_ids) + 2, max(6, body_h // 2))
+        bot_h = max(4, body_h - top_h)
+        body_rows.extend(
+            _build_left_sidebar(
+                ordered_ids=ordered_ids,
+                catalog=catalog,
+                cursor=cursor,
+                active_id=active_id,
+                app_filter=app_filter,
+                live_apps=live_apps,
+                masked_apps=masked_apps,
+                width=cols,
+                height=top_h,
+                pal=pal,
             )
         )
-        name_style = f"{bold}{_fg(p.ui['accent'])}" if is_sel else ""
-        lines.append(
-            f" {arrow} {mark} {name_style}{pid:<30}{reset} {swatches}  {dim}[{prov}]{reset}"
-        )
+        body_rows.extend(_build_right_preview(pal=pal, width=cols, height=bot_h))
 
-    # Preview card for currently highlighted palette
-    u = pal.ui
-    s = pal.syntax
-    card_bg = _bg(u["bg"])
-    lines.append("")
-    lines.append(
-        f"{bold}{pal.name}{reset}  {dim}{pal.description}{reset}"
-    )
-
-    def _code_line(text: str) -> str:
-        return f"{card_bg}  {text}{card_bg}  {reset}"
-
-    lines.append(
-        _code_line(
-            f"{_fg(s['comment'])}# {pal.id} — {u['bg']} / accent {u['accent']}{reset}"
-        )
-    )
-    lines.append(
-        _code_line(
-            f"{_fg(s['keyword'])}def {reset}{card_bg}"
-            f"{_fg(s['function'])}apply_theme{reset}{card_bg}"
-            f"{_fg(s['punctuation'])}({reset}{card_bg}"
-            f"{_fg(s['parameter'])}name{reset}{card_bg}"
-            f"{_fg(s['punctuation'])}: {reset}{card_bg}"
-            f"{_fg(s['type'])}str{reset}{card_bg}"
-            f"{_fg(s['punctuation'])}) -> {reset}{card_bg}"
-            f"{_fg(s['type'])}int{reset}{card_bg}"
-            f"{_fg(s['punctuation'])}:{reset}"
-        )
-    )
-    lines.append(
-        _code_line(
-            f"    {_fg(s['variable'])}palette{reset}{card_bg}"
-            f"{_fg(s['operator'])} = {reset}{card_bg}"
-            f"{_fg(s['string'])}\"{pal.id}\"{reset}{card_bg}"
-            f"{_fg(s['punctuation'])}  # {reset}{card_bg}"
-            f"{_fg(s['number'])}16{reset}{card_bg}"
-            f"{_fg(u['fg'])} ANSI slots{reset}"
-        )
-    )
-    lines.append(
-        _code_line(
-            f"    {_fg(s['added'])}+ added  {reset}{card_bg}"
-            f"{_fg(s['deleted'])}- deleted  {reset}{card_bg}"
-            f"{_fg(s['modified'])}~ modified{reset}"
-        )
-    )
-
-    ansi_row = "".join(f"{_bg(pal.ansi[f'c{i}'])}   {reset}" for i in range(16))
-    lines.append(f"  ANSI 0..15: {ansi_row}")
-
-    if masked_apps and app_filter is None:
-        mtxt = ", ".join(f"{a}={v}" for a, v in sorted(masked_apps.items()))
-        lines.append(f"  {dim}masked by local.apps: {mtxt}{reset}")
-
+    # Row N-1: Description / mask note / inline error
     if error_msg:
-        lines.append(f"\n  \x1b[31merror: {error_msg}{reset}")
+        info_txt = f" {_fg(s['error'])}{_BOLD}✗ {error_msg}"
     elif status_msg:
-        lines.append(f"\n  {dim}{status_msg}{reset}")
+        info_txt = f" {_fg(u['fg_muted'])}{status_msg}"
+    else:
+        mask_note = ""
+        if masked_apps and app_filter is None:
+            mtxt = ", ".join(f"{a}={v}" for a, v in sorted(masked_apps.items()))
+            mask_note = f"  {_fg(s['warning'])}│ masked: {mtxt}"
+        info_txt = f" {_fg(u['fg_muted'])}{pal.description}{mask_note}"
+    row_info = _fill(info_txt, cols, u["bg_chrome"])
 
-    lines.append("")
-    lines.append(
-        f"{dim}↑/↓ or j/k navigate  •  Enter save local  •  s save shared  •  Esc/q cancel{reset}"
+    # Row N: Full-width Keybinding Footer
+    def _cap(k: str, label: str) -> str:
+        return f"{_bg(u['bg_hover'])}{_fg(u['accent'])}{_BOLD} {k} {_RESET}{_bg(u['bg_surface'])}{_fg(u['fg_muted'])} {label}"
+
+    ft_left = (
+        f" {_cap('↑/↓ j/k', 'Move')}  "
+        f"{_cap('Enter', 'Save local')}  "
+        f"{_cap('s', 'Save shared')}  "
+        f"{_cap('Esc/q', 'Cancel')}"
     )
-    return "\n".join(lines)
+    ft_right = f"{_fg(u['fg_subtle'])}bg {u['bg']} · accent {u['accent']} "
+    ft_gap = max(1, cols - _vis_len(ft_left) - _vis_len(ft_right))
+    row_footer = _fill(f"{ft_left}{' ' * ft_gap}{ft_right}", cols, u["bg_surface"])
+
+    all_rows = [row_header, row_divider, *body_rows[:body_h], row_info, row_footer]
+    return "\x1b[H" + "\n".join(all_rows)
 
 
 # ─── Main Interactive Picker Runner ──────────────────────────────────────────
@@ -434,9 +859,13 @@ def run_picker(
             tx.capture_initial()
 
         cancelled_by_signal = {"flag": False}
+        resized_by_signal = {"flag": False}
 
         def _on_signal(_signum: int, _frame: object) -> None:
             cancelled_by_signal["flag"] = True
+
+        def _on_winch(_signum: int, _frame: object) -> None:
+            resized_by_signal["flag"] = True
 
         prev_handlers: Dict[int, object] = {}
         is_real_tty = read_key_fn is None
@@ -470,6 +899,12 @@ def run_picker(
                 try:
                     prev_handlers[sig] = signal.getsignal(sig)
                     signal.signal(sig, _on_signal)
+                except (ValueError, OSError):
+                    pass
+            if hasattr(signal, "SIGWINCH"):
+                try:
+                    prev_handlers[signal.SIGWINCH] = signal.getsignal(signal.SIGWINCH)
+                    signal.signal(signal.SIGWINCH, _on_winch)
                 except (ValueError, OSError):
                     pass
 
@@ -511,6 +946,8 @@ def run_picker(
                     break
 
                 if key is None:
+                    if resized_by_signal["flag"]:
+                        resized_by_signal["flag"] = False
                     if pending_preview_at is not None and time.monotonic() >= pending_preview_at:
                         pending_preview_at = None
                         _flush_live_preview(cursor)

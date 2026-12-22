@@ -55,10 +55,12 @@ from theme.palettes import (  # noqa: E402
 )
 from theme.picker import (  # noqa: E402
     PreviewTransaction,
+    _vis_len,
     build_osc_palette_seq,
     build_osc_reset_seq,
     detect_osc_mode,
     parse_key_bytes,
+    render_picker_frame,
     run_picker,
 )
 from theme.renderers import (  # noqa: E402
@@ -811,6 +813,38 @@ class InteractivePickerTests(unittest.TestCase):
             self.assertIn("zed=dracula", err.getvalue())
             zed_doc = json.loads(ctx.zed_theme_path.read_text(encoding="utf-8"))
             self.assertEqual(zed_doc["themes"][0]["style"]["editor.background"], "#282A36")
+
+    def test_picker_frame_fills_terminal_dimensions_without_overflow(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            ordered = cat.ordered_ids()
+            for cols, rows in ((140, 40), (100, 30), (70, 20)):
+                frame = render_picker_frame(
+                    ordered_ids=ordered,
+                    catalog=cat,
+                    cursor=0,
+                    active_id="monokai-pro",
+                    app_filter=None,
+                    live_enabled=True,
+                    live_apps=("zed", "sublime", "t3"),
+                    masked_apps={"zed": "dracula"},
+                    size=(cols, rows),
+                )
+                self.assertTrue(frame.startswith("\x1b[H"))
+                lines = frame[len("\x1b[H") :].split("\n")
+                self.assertEqual(len(lines), rows, f"row count mismatch at {cols}x{rows}")
+                for idx, line in enumerate(lines):
+                    self.assertEqual(
+                        _vis_len(line),
+                        cols,
+                        f"visible width mismatch on row {idx} at {cols}x{rows}",
+                    )
+                if cols >= 92:
+                    self.assertIn("train.py", frame)
+                    self.assertIn("git diff (delta)", frame)
+                if rows >= 34:
+                    self.assertIn("terminal & config", frame)
 
 
 if __name__ == "__main__":
