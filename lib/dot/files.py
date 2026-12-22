@@ -330,7 +330,7 @@ class LinksHandler(ModuleHandler):
                         spec.name,
                         link.dst,
                         CONFLICT,
-                        detail=f"existing {kind_str} will be backed up -> {desired}",
+                        detail=f"existing {kind_str} (will back up) -> link to {desired}",
                         patch=patch_text,
                         payload=_LinkAction(link=link, desired=desired, dst=dst, conflict_id=conflict_id),
                     )

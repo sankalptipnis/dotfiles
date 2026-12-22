@@ -312,7 +312,7 @@ class LinuxAptHandler(ModuleHandler):
                         spec.name,
                         label,
                         CONFLICT,
-                        detail=f"existing entry will be backed up -> {target}",
+                        detail=f"existing entry (will back up) -> link to {target}",
                         payload=_BinSymlinkAction(dst, Path(target), conflict_id=conflict_id),
                     )
                 )

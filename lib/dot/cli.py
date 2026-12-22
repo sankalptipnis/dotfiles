@@ -206,7 +206,12 @@ def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handler
             print(_c("\nApply results:", "1"))
             had_failure = False
             for r in results:
-                tag = _c("✓", "32") if r.ok else _c("✗", "31")
+                if not r.ok:
+                    tag = _c("✗", "31")
+                elif r.warnings:
+                    tag = _c("!", "33")
+                else:
+                    tag = _c("✓", "32")
                 note = " (skipped)" if r.skipped else f" ({r.applied} applied)"
                 print(f"  {tag} {r.module}{note}")
                 for w in r.warnings:
