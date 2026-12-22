@@ -56,3 +56,20 @@ Create these only on machines that need them:
    ```
 3. **GNOME Extensions:** Verify `tilingshell@ferrarodomenico.com`, `clipboard-indicator@tudmotu.com`, and `focused-window-dbus@flexagoon.com` are enabled, and `tiling-assistant@ubuntu.com` is disabled.
 4. **Updates:** Run `topgrade` to update `apt`, Flatpak, `uv`, and standalone `~/.local/bin` binaries (`yq`, `yazi`/`ya`, `lazydocker`, `vicinae`) via `bin/update-linux-binaries`.
+
+## 6. Post-OS-Upgrade Checklist (macOS & Ubuntu)
+
+Run this after any major macOS or Ubuntu upgrade:
+
+1. **Re-install / re-accept Xcode CLT (macOS only, if reset):** `xcode-select --install` (and `sudo xcodebuild -license accept` if full Xcode is installed).
+2. **Audit & preview what the upgrade changed:**
+   ```bash
+   cd ~/dotfiles
+   ./dot doctor      # Checks CLT/license, FileVault, op, stale ~/.gitconfig, leftover sudoers
+   ./dot diff        # Flags any symlinks, /etc/shells, Firewall, or defaults the upgrade reset
+   ```
+3. **Re-converge:** `./dot apply` — restores reset settings and flags any broken/rejected keys or packages.
+4. **Update packages & runtimes:** `topgrade`
+5. **Prune stale/renamed `defaults` (macOS only, if a preference stopped working):** Snapshot `defaults read > /tmp/before`, toggle the setting in System Settings, snapshot `defaults read > /tmp/after`, `diff /tmp/before /tmp/after`, and update `macos/defaults.toml`.
+6. **Optional spring clean:** `./dot cleanup` to review and remove untracked Brew/VS Code items and old backups/logs.
+7. **Sync:** Commit & push `~/dotfiles`, then run `git pull && ./dot apply` on your other machines.
