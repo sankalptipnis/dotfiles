@@ -1315,6 +1315,34 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
                     self.assertEqual(act.run(), 1)
             self.assertIn("cannot uninstall", err_buf.getvalue())
 
+    def test_print_plan_indents_conflict_paths_under_arrow(self) -> None:
+        from dot.cli import _print_plan
+
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            repo = home / "dotfiles"
+            repo.mkdir()
+            (repo / ".bashrc").write_text("desired\n", encoding="utf-8")
+            (home / ".bashrc").write_text("local\n", encoding="utf-8")
+            ctx = Context(repo_root=repo, current_os="macos", arch="arm64", home=home)
+            spec = ModuleSpec(
+                name="shell",
+                os="both",
+                kind="links",
+                description="shell",
+                links=(LinkSpec(src=".bashrc", dst="~/.bashrc"),),
+            )
+            changes = LinksHandler().probe(ctx, spec)
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                _print_plan({"shell": changes})
+            lines = [ln for ln in buf.getvalue().splitlines() if ln.strip()]
+            first, second = lines[1], lines[2]
+            self.assertIn("existing file -> will be backed up", first)
+            self.assertIn("new link      -> ~/dotfiles/.bashrc", second)
+            self.assertEqual(first.index("existing file"), second.index("new link"))
+            self.assertEqual(first.index("->"), second.index("->"))
+
 
 if __name__ == "__main__":
     unittest.main()

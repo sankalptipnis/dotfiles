@@ -294,6 +294,16 @@ class Context:
     def expand(self, raw: str) -> Path:
         return expand_path(raw, home=self.home)
 
+    def short_path(self, path: Path) -> str:
+        """Render paths under `self.home` with a leading `~` for readable CLI output."""
+        for base in (self.home, self.home.resolve()):
+            try:
+                rel = path.relative_to(base)
+                return "~" if str(rel) == "." else f"~/{rel}"
+            except ValueError:
+                continue
+        return str(path)
+
     def repo_file(self, spec: ModuleSpec) -> Path:
         rel = spec.test_file if (self.test_mode and spec.test_file) else spec.file
         if not rel:

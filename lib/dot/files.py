@@ -56,6 +56,12 @@ class UnlinkEntry:
     identity: SymlinkIdentity
 
 
+def conflict_detail(kind: str, target_display: str) -> str:
+    """Format a two-line conflict detail with aligned arrows."""
+    existing = f"existing {kind}"
+    return f"{existing} -> will be backed up\n{'new link':<{len(existing)}} -> {target_display}"
+
+
 def _resolve_target(ctx: Context, link: LinkSpec) -> Path:
     if link.mode == "external":
         return ctx.expand(link.src)
@@ -270,7 +276,7 @@ class LinksHandler(ModuleHandler):
                         spec.name,
                         link.dst,
                         MISSING,
-                        detail=f"-> {desired}",
+                        detail=f"-> {ctx.short_path(desired)}",
                         payload=_LinkAction(link=link, desired=desired, dst=dst),
                     )
                 )
@@ -310,7 +316,7 @@ class LinksHandler(ModuleHandler):
                             spec.name,
                             link.dst,
                             SYNCED,
-                            detail=f"-> {desired}",
+                            detail=f"-> {ctx.short_path(desired)}",
                             payload=_LinkAction(link=link, desired=desired, dst=dst),
                         )
                     )
@@ -320,7 +326,7 @@ class LinksHandler(ModuleHandler):
                             spec.name,
                             link.dst,
                             DRIFTED,
-                            detail=f"symlink {raw_current} -> {desired}",
+                            detail=f"symlink {raw_current} -> {ctx.short_path(desired)}",
                             payload=_LinkAction(link=link, desired=desired, dst=dst, symlink_id=ident),
                         )
                     )
@@ -329,13 +335,12 @@ class LinksHandler(ModuleHandler):
                 kind_str = "directory" if is_dir else "file"
                 patch_text = _unified_diff(desired, dst) if (ctx.patch and link.mode == "file" and not is_dir) else ""
                 conflict_id = FileIdentity(st.st_dev, st.st_ino, is_dir)
-                backup_dst = planned_backup_path(ctx, dst)
                 changes.append(
                     Change(
                         spec.name,
                         link.dst,
                         CONFLICT,
-                        detail=f"existing {kind_str} -> will be backed up to {backup_dst}\n-> link to {desired}",
+                        detail=conflict_detail(kind_str, ctx.short_path(desired)),
                         patch=patch_text,
                         payload=_LinkAction(link=link, desired=desired, dst=dst, conflict_id=conflict_id),
                     )
