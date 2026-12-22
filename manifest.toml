@@ -126,13 +126,12 @@ links = [
 
 [modules.t3]
 os = "both"
-description = "T3 Code custom theme & shared council skill across harnesses"
+description = "T3 Code shared council skill across harnesses"
 links = [
   { src = "t3/skills/council", dst = "~/.t3/skills/council", mode = "dir" },
   { src = "t3/skills/council", dst = "~/.claude/skills/council", mode = "dir" },
   { src = "t3/skills/council", dst = "~/.codex/skills/council", mode = "dir" },
   { src = "t3/skills/council", dst = "~/.gemini/config/skills/council", mode = "dir" },
-  { src = "t3/themes/t3-clawd-custom.json", dst = "~/.t3/userdata/themes/t3-clawd-custom.json" },
 ]
 
 [modules.hammerspoon]

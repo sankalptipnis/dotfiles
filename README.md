@@ -8,7 +8,7 @@ Portable cross-OS workstation configuration for **macOS (Apple Silicon)** and **
 
 - **Unified Bash + Starship** shell across macOS and Ubuntu (`eza`, `fzf`, `zoxide`, `ripgrep`, `fd`, `bat`, `yazi`, `direnv`, `lazygit`, `lazydocker`, `topgrade`).
 - **Ghostty** terminal with custom softened ANSI palette and Natural Text Editing keybindings.
-- **Zed**, **VS Code**, **Sublime Text**, and **T3 Code** (custom theme `t3-clawd-custom` + portable skills).
+- **Zed**, **VS Code**, **Sublime Text**, and **T3 Code** (Clawd UI base + portable skills) with unified palette switching via `bin/theme`.
 - **1Password SSH agent** (`~/.1password/agent.sock`) across both OSes.
 - **Declarative macOS setup:** `homebrew/Brewfile`, `homebrew/Masfile`, `macos/defaults.toml`, `macos/system.toml`, `macos/dock.toml`, `duti/Dutifile`, `hammerspoon/init.lua`, `linearmouse/linearmouse.json`, and `aerospace/aerospace.toml`.
 - **Ubuntu / GNOME stack:** `linux/packages.toml` (stock `apt`, signed DEB822 repos, standalone `~/.local/bin` binaries + `bin/update-linux-binaries`, Flathub apps, GNOME extensions, Nerd Fonts, and Toshy).

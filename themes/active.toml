@@ -1,3 +1,9 @@
-# Default active palette shared across machines (`athena`, `atlas`, `vulcan`).
-# Override on a single machine without dirtying Git via `~/.config/dot/active-theme`.
-theme = "t3-clawd-custom"
+# Shared default theme configuration across machines (`athena`, `atlas`, `vulcan`).
+# Machine-local overrides live in `${XDG_CONFIG_HOME:-~/.config}/dot/theme.toml`
+# (managed via `theme`, `theme set`, `theme unset`, and `theme reset-local`).
+default = "monokai-pro"
+t3_base = "t3-clawd-custom"
+
+# Optional shared per-app overrides:
+# [apps]
+# ghostty = "monokai-pro"

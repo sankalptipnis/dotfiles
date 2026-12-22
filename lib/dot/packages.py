@@ -249,6 +249,9 @@ class MasHandler(ModuleHandler):
         return apply_each(spec, changes, _install_one, reprobe_on_apply=True)
 
 
+MANAGED_LOCAL_EXTENSIONS = frozenset({"dot.dot-theme"})
+
+
 def find_vscode_bin(ctx: Context) -> Optional[str]:
     extra: Tuple[Path, ...] = (
         Path("/Applications/Visual Studio Code.app/Contents/Resources/app/bin"),
@@ -285,7 +288,7 @@ class VscodeExtHandler(ModuleHandler):
             st = SYNCED if ext.lower() in installed_lower else MISSING
             changes.append(Change(spec.name, ext, st, payload=_VscodeExtAction(ext)))
         for lower_id, orig_id in sorted(installed_lower.items()):
-            if lower_id not in decl_lower:
+            if lower_id not in decl_lower and lower_id not in MANAGED_LOCAL_EXTENSIONS:
                 changes.append(Change(spec.name, orig_id, UNTRACKED))
         return changes
 

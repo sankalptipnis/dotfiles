@@ -123,7 +123,8 @@ class ManifestAndDAGTests(_IsolatedEnvTestCase):
         self.assertIn("linux-apt", m_lin.modules)
         self.assertEqual(len(m_mac.modules["shell"].links), 4)
         self.assertEqual(len(m_lin.modules["shell"].links), 3)
-        self.assertEqual(len(m_mac.modules["t3"].links), 5)
+        self.assertEqual(len(m_mac.modules["t3"].links), 4)
+        self.assertEqual(len(m_lin.modules["t3"].links), 4)
 
     def test_dag_ordering_macos(self) -> None:
         m = load_manifest(REPO_ROOT, "macos")
@@ -1342,6 +1343,42 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
             self.assertIn("new link      -> ~/dotfiles/.bashrc", second)
             self.assertEqual(first.index("existing file"), second.index("new link"))
             self.assertEqual(first.index("->"), second.index("->"))
+
+    def test_vscode_ext_exempts_managed_local_dot_theme_case_insensitively(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            repo = home / "dotfiles"
+            (repo / "vscode").mkdir(parents=True)
+            (repo / "vscode" / "Codefile").write_text("ms-python.python\n", encoding="utf-8")
+            spec = ModuleSpec(
+                name="vscode-ext",
+                os="both",
+                kind="vscode-ext",
+                description="vscode extensions",
+                file="vscode/Codefile",
+            )
+            ctx = Context(repo_root=repo, current_os="macos", arch="arm64", home=home)
+            installed_out = "ms-python.python\nDot.Dot-Theme\nevil.ext\n"
+            with mock.patch("dot.packages.find_vscode_bin", return_value="/usr/bin/code"):
+                with mock.patch(
+                    "dot.packages.run_cmd",
+                    return_value=subprocess.CompletedProcess([], 0, stdout=installed_out, stderr=""),
+                ):
+                    changes = VscodeExtHandler().probe(ctx, spec)
+            by_item = {c.item: c.status for c in changes}
+            self.assertEqual(by_item.get("ms-python.python"), SYNCED)
+            self.assertNotIn("Dot.Dot-Theme", by_item)
+            self.assertNotIn("dot.dot-theme", by_item)
+            self.assertEqual(by_item.get("evil.ext"), UNTRACKED)
+
+            # Verify cleanup inherits the exclusion while still flagging evil.ext
+            m = load_manifest(REPO_ROOT, "macos")
+            with mock.patch("dot.cleanup.find_vscode_bin", return_value="/usr/bin/code"):
+                with mock.patch.object(VscodeExtHandler, "probe", return_value=changes):
+                    act = plan_vscode_cleanup(ctx, m)
+            self.assertIsNotNone(act)
+            assert act is not None
+            self.assertEqual(act.items, ("evil.ext",))
 
 
 if __name__ == "__main__":

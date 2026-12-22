@@ -1,8 +1,9 @@
-/* T3 Code — Clawd Layout Stylesheet (palette-agnostic)
+/* T3 Code — Clawd Layout Stylesheet (UI base reference)
  *
- * All accent/surface/syntax colors come from CSS custom properties injected by
- * `./dot theme` (or the `:root` block in `t3-clawd-custom.json`) and T3 Code's
- * native `colors` + `syntax` JSON tables. Zero hardcoded theme hexes here.
+ * Mirrors the layout CSS embedded in `t3/themes/t3-clawd-custom.json`.
+ * `bin/theme` composes `~/.t3/userdata/themes/dot-active.json` by combining a
+ * T3 UI base theme JSON (default: `t3-clawd-custom`) with the active palette's
+ * code-block syntax, diff, and built-in terminal colors.
  */
 
 /* ─── 1. Typography, Icons & Global Radii ─────────────────────────────────── */
