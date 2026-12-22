@@ -53,6 +53,14 @@ from theme.palettes import (  # noqa: E402
     load_catalog,
     parse_palette_file,
 )
+from theme.picker import (  # noqa: E402
+    PreviewTransaction,
+    build_osc_palette_seq,
+    build_osc_reset_seq,
+    detect_osc_mode,
+    parse_key_bytes,
+    run_picker,
+)
 from theme.renderers import (  # noqa: E402
     SHIKI_DIFF_RULES,
     SHIKI_GENERAL_RULES,
@@ -656,6 +664,153 @@ class TargetsAndSafetyTests(unittest.TestCase):
                     rc = theme_main(["t3-base", "default"], repo_root=str(repo))
                 self.assertEqual(rc, 0)
                 self.assertTrue(ctx.t3_active_path.is_file())
+
+
+class InteractivePickerTests(unittest.TestCase):
+    def test_key_parser_csi_ss3_and_bare_esc(self) -> None:
+        self.assertEqual(parse_key_bytes(b"\x1b"), "cancel")
+        self.assertEqual(parse_key_bytes(b"\x1b[A"), "up")
+        self.assertEqual(parse_key_bytes(b"\x1bOA"), "up")
+        self.assertEqual(parse_key_bytes(b"k"), "up")
+        self.assertEqual(parse_key_bytes(b"\x1b[B"), "down")
+        self.assertEqual(parse_key_bytes(b"\x1bOB"), "down")
+        self.assertEqual(parse_key_bytes(b"j"), "down")
+        self.assertEqual(parse_key_bytes(b"\r"), "enter")
+        self.assertEqual(parse_key_bytes(b"s"), "save_shared")
+        self.assertEqual(parse_key_bytes(b"\x03"), "cancel")
+
+    def test_osc_mode_gating_across_terminals(self) -> None:
+        # Ghostty only emits OSC when ghostty is targeted
+        self.assertEqual(detect_osc_mode({"TERM": "xterm-ghostty", "TERM_PROGRAM": "ghostty"}, ["ghostty"]), "ghostty")
+        self.assertEqual(detect_osc_mode({"TERM": "xterm-ghostty", "TERM_PROGRAM": "ghostty"}, ["shell"]), "none")
+        # Non-Ghostty terminal only emits OSC when shell is targeted
+        self.assertEqual(detect_osc_mode({"TERM": "xterm-256color"}, ["shell"]), "shell")
+        self.assertEqual(detect_osc_mode({"TERM": "xterm-256color"}, ["ghostty"]), "none")
+        self.assertEqual(detect_osc_mode({"TERM": "xterm-256color"}, ["zed", "t3"]), "none")
+        # Multiplexers & SSH always disable OSC
+        self.assertEqual(detect_osc_mode({"TERM": "xterm-256color", "SSH_CONNECTION": "1 2 3 4"}, ["shell"]), "none")
+        self.assertEqual(detect_osc_mode({"TERM": "xterm-256color", "TMUX": "/tmp/tmux"}, ["shell"]), "none")
+        self.assertEqual(detect_osc_mode({"TERM": "screen-256color"}, ["shell"]), "none")
+
+    def test_picker_requires_tty_fails_fast(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err):
+                rc = run_picker(ctx, stdin=io.StringIO(""), stdout=io.StringIO())
+            self.assertEqual(rc, 1)
+            self.assertIn("requires a TTY", err.getvalue())
+
+    def test_preview_transaction_rollback_unlinks_new_and_protects_external_edits(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            ctx.t3_userdata_dir.mkdir(parents=True)
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            shared = load_shared_config(shared_config_path(repo))
+            local = SelectionDoc()
+
+            # Pre-seed Zed with original bytes; Sublime & T3 do NOT exist yet
+            ctx.zed_theme_path.parent.mkdir(parents=True)
+            ctx.zed_theme_path.write_bytes(b"original-zed\n")
+
+            tx = PreviewTransaction(ctx=ctx, scope_apps=("zed", "sublime", "t3"), live_apps=("zed", "sublime", "t3"))
+            tx.capture_initial()
+            tx.preview_candidate("dracula", shared=shared, local=local, catalog=cat, app_filter=None)
+
+            self.assertTrue(ctx.sublime_scheme_path.is_file())
+            self.assertTrue(ctx.sublime_prefs_path.is_file())
+            self.assertTrue(ctx.t3_active_path.is_file())
+            self.assertNotEqual(ctx.zed_theme_path.read_bytes(), b"original-zed\n")
+
+            # Simulate an external edit to T3 mid-session -> rollback must preserve it and warn
+            ctx.t3_active_path.write_bytes(b'{"external":"edit"}\n')
+            warns = tx.rollback()
+            self.assertEqual(ctx.zed_theme_path.read_bytes(), b"original-zed\n")
+            self.assertFalse(ctx.sublime_scheme_path.exists())
+            self.assertFalse(ctx.sublime_prefs_path.exists())
+            self.assertEqual(ctx.t3_active_path.read_bytes(), b'{"external":"edit"}\n')
+            self.assertTrue(any("external edit" in w for w in warns))
+
+    def test_picker_esc_restores_shell_osc_and_files(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            # Trigger debounce (None) after moving down, then cancel (Esc)
+            keys = iter(["down", None, "cancel"])
+            out = io.StringIO()
+            with mock.patch("theme.picker.time.monotonic", side_effect=[0.0, 0.0, 1.0, 1.0, 2.0]):
+                rc = run_picker(
+                    ctx,
+                    stdout=out,
+                    env={"TERM": "xterm-256color"},
+                    read_key_fn=lambda _fd, _to: next(keys, "cancel"),
+                )
+            self.assertEqual(rc, 0)
+            # Live-previewed Zed/Sublime files removed on cancel
+            self.assertFalse(ctx.zed_theme_path.exists())
+            self.assertFalse(ctx.sublime_scheme_path.exists())
+            # Outside Ghostty, shell OSC was restored to pre-pick monokai-pro (NOT OSC 104)
+            output = out.getvalue()
+            self.assertNotIn("\x1b]104\x07", output)
+            self.assertIn(build_osc_palette_seq(cat.palettes["monokai-pro"], "shell"), output)
+
+    def test_picker_private_shared_blocked_inline_and_rapid_enter_commits_cursor(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            _write_fake_palette(ctx.xdg_config_home / "dot" / "palettes", "zz-private")
+            # Ordered IDs: blume(0), catppuccin(1), dracula(2), monokai-pro(3), monokai-pro-spectrum(4), zz-private(5)
+            # Start at monokai-pro(3), press 'end' -> zz-private(5), press 'save_shared' (inline error!), then 'enter' (local commit!)
+            keys = iter(["end", "save_shared", "enter"])
+            out = io.StringIO()
+            with mock.patch("sys.stdout", io.StringIO()):
+                rc = run_picker(
+                    ctx,
+                    stdout=out,
+                    env={"TERM": "xterm-256color"},
+                    read_key_fn=lambda _fd, _to: next(keys, "cancel"),
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("private palette and cannot be saved to shared", out.getvalue())
+            # Shared config untouched; local theme.toml saved zz-private; commit-only ghostty & shell written!
+            self.assertEqual(load_shared_config(shared_config_path(repo)).default, "monokai-pro")
+            local_doc, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(local_doc.default, "zz-private")
+            self.assertTrue(ctx.ghostty_theme_path.is_file())
+            self.assertTrue(ctx.shell_palette_path.is_file())
+
+    def test_picker_ghostty_esc_resets_osc_and_masked_save_warns(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            # Pre-seed local.apps.zed = dracula
+            save_local_config(ctx.xdg_config_home, repo, SelectionDoc(apps=(("zed", "dracula"),)))
+
+            # Inside Ghostty: preview triggers OSC 4+10+11+12; Esc sends 104+110+111+112
+            keys_cancel = iter(["down", None, "cancel"])
+            out_cancel = io.StringIO()
+            with mock.patch("theme.picker.time.monotonic", side_effect=[0.0, 0.0, 1.0, 1.0, 2.0]):
+                rc = run_picker(
+                    ctx,
+                    stdout=out_cancel,
+                    env={"TERM": "xterm-ghostty", "TERM_PROGRAM": "ghostty"},
+                    read_key_fn=lambda _fd, _to: next(keys_cancel, "cancel"),
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("\x1b]104\x07\x1b]110\x07\x1b]111\x07\x1b]112\x07", out_cancel.getvalue())
+
+            # Saving local default to blume warns that local.apps.zed still masks default, and Zed renders dracula
+            keys_save = iter(["home", "enter"])
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err), mock.patch("sys.stdout", io.StringIO()):
+                rc2 = run_picker(
+                    ctx,
+                    stdout=io.StringIO(),
+                    env={"TERM": "xterm-256color"},
+                    read_key_fn=lambda _fd, _to: next(keys_save, "cancel"),
+                )
+            self.assertEqual(rc2, 0)
+            self.assertIn("zed=dracula", err.getvalue())
+            zed_doc = json.loads(ctx.zed_theme_path.read_text(encoding="utf-8"))
+            self.assertEqual(zed_doc["themes"][0]["style"]["editor.background"], "#282A36")
 
 
 if __name__ == "__main__":
