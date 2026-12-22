@@ -311,7 +311,7 @@ def _cmd_doctor(ctx: Context) -> int:
         print(f"  {_c('✓', '32')} {msg}")
 
     def info(msg: str) -> None:
-        print(f"  {_c('i', '33')} {_c('INFO:', '33')} {msg}")
+        print(f"  {_c('!', '33')} {msg}")
 
     def warn(msg: str) -> None:
         nonlocal warnings
@@ -347,15 +347,6 @@ def _cmd_doctor(ctx: Context) -> int:
             f"FileVault status: {(r_fv.stdout or r_fv.stderr or 'unknown').strip()}",
         )
 
-    op_bin = ctx.which("op", extra_dirs=(*ctx.homebrew_bin_dirs(), Path("/usr/bin")))
-    if op_bin:
-        if run_cmd([op_bin, "whoami"], ctx).returncode == 0:
-            ok("1Password CLI (`op`) signed in")
-        else:
-            info("1Password CLI (`op`) installed but not signed in (optional — used for diskless secrets)")
-    else:
-        info("1Password CLI (`op`) not installed (optional — used for diskless secrets)")
-
     legacy_gitconfig = ctx.home / ".gitconfig"
     check(
         not (legacy_gitconfig.exists() or legacy_gitconfig.is_symlink()),
@@ -388,6 +379,15 @@ def _cmd_doctor(ctx: Context) -> int:
         f"Repo path clean: {ctx.repo_root}",
         f"Repo appears to be inside cloud storage ({ctx.repo_root}); clone directly to ~/dotfiles",
     )
+
+    op_bin = ctx.which("op", extra_dirs=(*ctx.homebrew_bin_dirs(), Path("/usr/bin")))
+    if op_bin:
+        if run_cmd([op_bin, "whoami"], ctx).returncode == 0:
+            ok("1Password CLI (`op`) signed in")
+        else:
+            info("1Password CLI (`op`) installed but not signed in (optional — used for diskless secrets)")
+    else:
+        info("1Password CLI (`op`) not installed (optional — used for diskless secrets)")
 
     return 1 if warnings else 0
 
