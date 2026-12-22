@@ -80,6 +80,7 @@ brew 'yt-dlp'
 # macOS management (omits `mas` — requires interactive Apple ID sign-in)
 brew 'dockutil'
 brew 'duti'
+brew 'macmon'
 brew 'mole'
 
 # LaTeX / PDF helpers

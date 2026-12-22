@@ -76,6 +76,7 @@ brew 'yt-dlp'
 # macOS management
 brew 'dockutil'
 brew 'duti'
+brew 'macmon'
 brew 'mas'
 brew 'mole'
 
