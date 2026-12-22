@@ -1,23 +1,156 @@
-# Fast subset of Brewfile for Tart VM / CI smoke tests (`./dot apply --test`)
-# Intentionally omits `mas`, `visual-studio-code`, and `1password-cli`;
-# `./dot apply --test` skips downstream modules whose CLI tools are absent.
+# Near-production subset of Brewfile for Tart macOS VM rehearsals (`./dot apply --test`)
+# Includes all CLI formulae (except `mas`, which requires interactive Apple ID sign-in)
+# and all configured/lightweight casks (including VS Code to test `vscode-ext`).
+# Omits the 10 largest/unconfigured casks (~9.1 GB): mactex-no-gui, chatgpt, orbstack,
+# claude, whatsapp, zoom, spotify, google-drive, adguard, adguard-vpn.
 
-# Core shell & CLI
+# ─── Taps ────────────────────────────────────────────────────────────────────
+tap 'nikitabobko/tap'
+
+# ─── Cross-OS CLI Utilities & Runtimes ───────────────────────────────────────
+
+# Shell & prompt
 brew 'bash'
 brew 'bash-completion@2'
 brew 'starship'
+
+# File listing, search & view
 brew 'eza'
+brew 'tree'
 brew 'ripgrep'
 brew 'fd'
 brew 'bat'
+
+# Fuzzy finder, directory jump & TUI file manager
 brew 'fzf'
 brew 'zoxide'
+brew 'yazi'
+brew 'resvg'
+brew 'chafa'
+
+# Multiplexer, environment & notifications
+brew 'tmux'
+brew 'direnv'
+brew 'fastfetch'
+brew 'terminal-notifier'
+
+# Editor, Git, GitHub & linting
+brew 'neovim'
+brew 'git'
 brew 'git-delta'
+brew 'gh'
+brew 'lazygit'
+brew 'shellcheck'
+
+# Structured data, docs & dev utilities
 brew 'jq'
+brew 'yq'
+brew 'tealdeer'
+brew 'hyperfine'
+brew 'tokei'
+brew 'moreutils'
+brew 'watch'
+brew 'rsync'
+brew 'openssh'
+
+# Runtimes
+brew 'uv'
+brew 'node'
+
+# System, disk, containers, archives, backups & updates
+brew 'btop'
+brew 'gdu'
+brew 'duf'
+brew 'lazydocker'
+brew 'sevenzip'
+brew 'xz'
+brew 'restic'
+brew 'topgrade'
+
+# Media & document conversion
+brew 'ffmpeg'
+brew 'imagemagick'
+brew 'pandoc'
+brew 'poppler'
+brew 'yt-dlp'
+
+# ─── macOS-Only CLI Utilities ────────────────────────────────────────────────
+
+# macOS management (omits `mas` — requires interactive Apple ID sign-in)
 brew 'dockutil'
 brew 'duti'
+brew 'mole'
 
-# Lightweight casks & fonts
+# LaTeX / PDF helpers
+brew 'ghostscript'
+brew 'pygments'
+
+# GNU utilities (invoked as g* when needed; no gnubin PATH shadowing)
+brew 'coreutils'
+brew 'findutils'
+brew 'gnu-getopt'
+brew 'gnu-sed'
+brew 'gnu-tar'
+brew 'gnu-which'
+brew 'grep'
+brew 'diffutils'
+brew 'gawk'
+brew 'gpatch'
+brew 'gzip'
+brew 'make'
+brew 'wget'
+
+# ─── Casks (Near-Production Set) ─────────────────────────────────────────────
+
+# CLI casks
+cask '1password-cli'
+
+# Terminal, editors & AI IDE
 cask 'ghostty'
+cask 'visual-studio-code'
+cask 'zed'
+cask 'sublime-text'
+cask 't3-code@nightly'
+
+# Browsers, security & mesh VPN
+cask 'google-chrome'
+cask 'firefox'
+cask '1password'
+cask 'tailscale-app'
+
+# Notes, launcher, screenshots & media
+cask 'obsidian'
+cask 'raycast'
+cask 'cleanshot'
+cask 'iina'
+
+# Communications
+cask 'mimestream'
+cask 'notion-calendar'
+
+# Desktop, window, input & display
+cask 'nikitabobko/tap/aerospace', trusted: true
+cask 'alt-tab'
+cask 'betterdisplay'
+cask 'bettertouchtool'
+cask 'dockdoor'
 cask 'hammerspoon'
+cask 'linearmouse'
+cask 'thaw'
+
+# Utilities & PDF
+cask 'airflow'
+cask 'latest'
+cask 'macpacker'
+cask 'skim'
+cask 'soundsource'
+cask 'suspicious-package'
+
+# QuickLook plugins
+cask 'syntax-highlight'
+cask 'qlmarkdown'
+cask 'quicklook-video'
+
+# Nerd Fonts
 cask 'font-fira-code-nerd-font'
+cask 'font-jetbrains-mono-nerd-font'
