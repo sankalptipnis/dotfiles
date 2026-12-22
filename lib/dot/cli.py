@@ -26,7 +26,7 @@ from dot.engine import (
     SudoSession,
     execute_apply,
     has_actionable_drift,
-    plan_needs_sudo,
+    plan_sudo_need,
     probe_modules,
     resolve_targets,
     run_cmd,
@@ -175,8 +175,19 @@ def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handler
             ctx.logger = logger
 
             sudo_session: Optional[SudoSession] = None
-            if plan_needs_sudo(plan):
+            req_sudo, opt_only_sudo = plan_sudo_need(plan, manifest, handlers)
+            if req_sudo:
                 sudo_session = stack.enter_context(SudoSession())
+            elif opt_only_sudo:
+                cand = SudoSession()
+                if cand.prime():
+                    sudo_session = cand
+                    stack.callback(cand.close)
+                else:
+                    print(
+                        _c("Warning: sudo unavailable; best-effort privileged items may fail.", "33"),
+                        file=sys.stderr,
+                    )
 
             results, post_drift = execute_apply(
                 ctx,
@@ -261,6 +272,7 @@ def _cmd_cleanup(ctx: Context, manifest: Manifest, targets: Sequence[str]) -> in
                 )
                 return 2
             chosen.append(t)
+        chosen = list(dict.fromkeys(chosen))
 
     with FileLock(ctx.state_dir / "lock"):
         actions = plan_cleanup(ctx, manifest, chosen)
@@ -429,7 +441,8 @@ def main(argv: Optional[Sequence[str]] = None, repo_root: Optional[str] = None) 
 
     try:
         if args.command == "update-linux-binaries":
-            return update_all_linux_binaries(ctx, root / "linux" / "packages.toml")
+            manifest = load_manifest(root, ctx.current_os)
+            return update_all_linux_binaries(ctx, ctx.repo_file(manifest.modules["linux-bins"]))
         if args.command == "doctor":
             return _cmd_doctor(ctx)
 

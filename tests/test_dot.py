@@ -49,6 +49,7 @@ from dot.engine import (
     ModuleHandler,
     ModuleResult,
     execute_apply,
+    plan_sudo_need,
     resolve_targets,
     sudo_write_bytes,
 )
@@ -79,13 +80,13 @@ from dot.packages import (
 )
 from dot.releases import (
     LinuxBinsHandler,
+    _extract_binaries_from_bytes,
     _HttpsOnlyRedirectHandler,
     _swap_staged_directory,
     http_get_bytes,
     install_github_binary_entry,
     install_nerd_font,
     safe_extract_tar,
-    safe_extract_zip,
     update_all_linux_binaries,
     verify_sha256_bytes,
 )
@@ -308,9 +309,10 @@ class SymlinkAndBackupTests(_IsolatedEnvTestCase):
         self.assertIn("-old = false", plan[0].patch)
         self.assertIn("+desired = true", plan[0].patch)
 
-        # Inode change after planning CONFLICT -> refuse backup
-        os.unlink(str(dst))
-        dst.write_text("replaced-with-new-inode\n", encoding="utf-8")
+        # Guaranteed distinct inode via sibling creation + os.replace while dst still exists
+        other = dst.with_name("foo.conf.new")
+        other.write_text("replaced-with-new-inode\n", encoding="utf-8")
+        os.replace(str(other), str(dst))
         res_inode = h.apply(ctx, spec, plan)
         self.assertFalse(res_inode.ok)
         self.assertEqual(dst.read_text(encoding="utf-8"), "replaced-with-new-inode\n")
@@ -647,8 +649,16 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
             home = Path(td)
             ctx = Context(repo_root=REPO_ROOT, current_os="linux", arch="x86_64", home=home)
             m = load_manifest(REPO_ROOT, "linux")
+            orig_is_file = Path.is_file
+
+            def fake_is_file(path_self: Path) -> bool:
+                if str(path_self).startswith("/etc/apt/sources.list.d/"):
+                    return False
+                return orig_is_file(path_self)
+
             with mock.patch("dot.linux._installed_dpkg_set", return_value=set()):
-                changes = LinuxAptHandler().probe(ctx, m.modules["linux-apt"])
+                with mock.patch.object(Path, "is_file", fake_is_file):
+                    changes = LinuxAptHandler().probe(ctx, m.modules["linux-apt"])
             by_item = {c.item: c for c in changes}
             self.assertEqual(by_item["apt:ripgrep"].status, MISSING)
             self.assertEqual(by_item["apt:code"].status, DEFERRED)
@@ -677,15 +687,46 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
         with self.assertRaises(ValueError):
             dearmor_pgp_key(truncated)
 
-    def test_http_get_bytes_enforces_https_and_blocks_downgrade_redirects(self) -> None:
+    def test_http_get_bytes_enforces_https_blocks_downgrade_and_strips_auth_on_redirect(self) -> None:
         for bad_url in ("http://example.com/a", "file:///etc/passwd", "ftp://example.com/a"):
             with self.assertRaises(RuntimeError):
                 http_get_bytes(bad_url)
 
         handler = _HttpsOnlyRedirectHandler()
-        req = urllib.request.Request("https://example.com/start")
+        req = urllib.request.Request("https://api.github.com/repos/a/b/releases/latest")
         with self.assertRaises(RuntimeError):
             handler.redirect_request(req, None, 302, "Found", {}, "http://example.com/downgrade")
+
+        # Verify Authorization is attached as an unredirected header so cross-origin HTTPS redirects drop it
+        captured_req: list = []
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return None
+            def read(self):
+                return b"{}"
+
+        def fake_open(request, timeout=30):
+            captured_req.append(request)
+            return _FakeResp()
+
+        with mock.patch("dot.releases._HTTPS_OPENER.open", side_effect=fake_open):
+            http_get_bytes(
+                "https://api.github.com/repos/a/b/releases/latest",
+                headers={"Authorization": "Bearer secret-token", "Accept": "application/vnd.github+json"},
+            )
+        sent_req = captured_req[0]
+        self.assertEqual(sent_req.unredirected_hdrs.get("Authorization"), "Bearer secret-token")
+        self.assertNotIn("Authorization", sent_req.headers)
+        redirected = handler.redirect_request(
+            sent_req, None, 302, "Found", {}, "https://other-host.example.com/download"
+        )
+        self.assertIsNotNone(redirected)
+        assert redirected is not None
+        self.assertNotIn("Authorization", redirected.headers)
+        self.assertNotIn("Authorization", redirected.unredirected_hdrs)
 
     def test_sha256_tamper_fails_closed(self) -> None:
         good = b"binary-bytes"
@@ -720,28 +761,32 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
                     with self.assertRaises(RuntimeError):
                         safe_extract_tar(tf, dest)
 
-    def test_safe_extract_zip_rejects_symlink_and_traversal(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            dest = Path(td) / "out"
-            dest.mkdir()
+    def test_in_memory_zip_and_tar_extract_rejects_symlinks_and_traversal(self) -> None:
+        # Zip symlink
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zi = zipfile.ZipInfo("evil_link")
+            zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+            zf.writestr(zi, "/etc/passwd")
+        with self.assertRaises(RuntimeError):
+            _extract_binaries_from_bytes(buf.getvalue(), "zip", ["demo"], "test/repo")
 
-            buf = io.BytesIO()
-            with zipfile.ZipFile(buf, "w") as zf:
-                zi = zipfile.ZipInfo("evil_link")
-                zi.external_attr = (stat.S_IFLNK | 0o777) << 16
-                zf.writestr(zi, "/etc/passwd")
-            buf.seek(0)
-            with zipfile.ZipFile(buf, "r") as zf:
-                with self.assertRaises(RuntimeError):
-                    safe_extract_zip(zf, dest)
+        # Zip traversal
+        buf2 = io.BytesIO()
+        with zipfile.ZipFile(buf2, "w") as zf:
+            zf.writestr("../escape.txt", b"pwn")
+        with self.assertRaises(RuntimeError):
+            _extract_binaries_from_bytes(buf2.getvalue(), "zip", ["escape.txt"], "test/repo")
 
-            buf2 = io.BytesIO()
-            with zipfile.ZipFile(buf2, "w") as zf:
-                zf.writestr("../escape.txt", b"pwn")
-            buf2.seek(0)
-            with zipfile.ZipFile(buf2, "r") as zf:
-                with self.assertRaises(RuntimeError):
-                    safe_extract_zip(zf, dest)
+        # Tar.gz symlink & traversal via live in-memory extractor
+        tbuf = io.BytesIO()
+        with tarfile.open(fileobj=tbuf, mode="w:gz") as tf:
+            ti = tarfile.TarInfo("evil_link")
+            ti.type = tarfile.SYMTYPE
+            ti.linkname = "/etc/passwd"
+            tf.addfile(ti)
+        with self.assertRaises(RuntimeError):
+            _extract_binaries_from_bytes(tbuf.getvalue(), "tar.gz", ["demo"], "test/repo")
 
     def test_swap_staged_directory_rollback_and_double_failure_preserves_backup(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -1102,6 +1147,108 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
             with mock.patch("dot.cli._confirm", side_effect=AssertionError("must not prompt")):
                 self.assertEqual(_cmd_apply(ctx, m, ["duti"], {"duti": RequiredDeferred()}), 1)
                 self.assertEqual(_cmd_apply(ctx, m, ["mas"], {"mas": BestEffortDeferred()}), 0)
+
+    def test_mid_run_reprobe_preserves_approved_symlink_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "packages.toml").write_text(
+                'apt = []\n[local_bin_symlinks]\nfd = "/usr/bin/fdfind"\n',
+                encoding="utf-8",
+            )
+            ctx = Context(repo_root=root, current_os="linux", arch="x86_64", home=root)
+            m = Manifest(
+                modules={
+                    "repos": ModuleSpec(name="repos", os="linux", kind="repos", description=""),
+                    "linux-apt": ModuleSpec(
+                        name="linux-apt",
+                        os="linux",
+                        kind="linux-apt",
+                        description="",
+                        file="packages.toml",
+                        after=("repos",),
+                    ),
+                },
+                groups={},
+                module_order=("repos", "linux-apt"),
+            )
+            fd_dst = root / ".local" / "bin" / "fd"
+
+            class TriggerRepos(ModuleHandler):
+                def probe(self, _ctx, spec):
+                    return [Change(spec.name, "repo:x", MISSING)]
+                def apply(self, _ctx, spec, changes):
+                    # Simulate a file appearing at ~/.local/bin/fd AFTER confirmation!
+                    fd_dst.parent.mkdir(parents=True, exist_ok=True)
+                    fd_dst.write_text("user-file-appeared-mid-run\n", encoding="utf-8")
+                    return ModuleResult(module=spec.name, ok=True, applied=1, reprobe_downstream=True)
+
+            handlers: dict = {"repos": TriggerRepos(), "linux-apt": LinuxAptHandler()}
+            with mock.patch("dot.linux._installed_dpkg_set", return_value=set()):
+                initial = {
+                    "repos": handlers["repos"].probe(ctx, m.modules["repos"]),
+                    "linux-apt": handlers["linux-apt"].probe(ctx, m.modules["linux-apt"]),
+                }
+                self.assertEqual(initial["linux-apt"][0].status, MISSING)
+                results, _ = execute_apply(ctx, m, ["repos", "linux-apt"], initial, handlers)
+
+            apt_res = next(r for r in results if r.module == "linux-apt")
+            self.assertFalse(apt_res.ok)
+            self.assertEqual(fd_dst.read_text(encoding="utf-8"), "user-file-appeared-mid-run\n")
+            self.assertFalse((ctx.state_dir / "backups").exists())
+
+    def test_optional_mas_sudo_never_blocks_unprivileged_work(self) -> None:
+        m = load_manifest(REPO_ROOT, "macos")
+        handlers = build_handlers()
+
+        # 1. Missing shell link + deferred MAS (without brew in plan) -> NO sudo needed at all
+        plan_deferred = {
+            "shell": [Change("shell", "~/.bashrc", MISSING)],
+            "mas": [Change("mas", "mas", DEFERRED, requires_sudo=True)],
+        }
+        self.assertEqual(plan_sudo_need(plan_deferred, m, handlers), (False, False))
+
+        # 2. Missing shell link + actionable MAS -> optional-only sudo; failed sudo warns and still applies shell!
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=home, assume_yes=True)
+            applied_shell: list = []
+
+            class FakeShell(ModuleHandler):
+                def __init__(self) -> None:
+                    self.done = False
+                def probe(self, _ctx, spec):
+                    return [Change(spec.name, "~/.bashrc", SYNCED if self.done else MISSING)]
+                def apply(self, _ctx, spec, changes):
+                    self.done = True
+                    applied_shell.append(True)
+                    return ModuleResult(module=spec.name, ok=True, applied=1)
+
+            class FakeMas(ModuleHandler):
+                best_effort = True
+                def probe(self, _ctx, spec):
+                    return [Change(spec.name, "Amphetamine", MISSING, requires_sudo=True)]
+                def apply(self, _ctx, spec, changes):
+                    return ModuleResult(module=spec.name, ok=False, errors=["sudo unavailable"])
+
+            fake_handlers = {**handlers, "links": FakeShell(), "mas": FakeMas()}
+            with mock.patch("dot.cli.SudoSession.prime", return_value=False):
+                rc = _cmd_apply(ctx, m, ["shell", "mas"], fake_handlers)
+            self.assertEqual(rc, 0)
+            self.assertEqual(applied_shell, [True])
+
+    def test_cleanup_deduplicates_repeated_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=home, assume_yes=True)
+            m = load_manifest(REPO_ROOT, "macos")
+            logs = ctx.state_dir / "logs"
+            logs.mkdir(parents=True)
+            for idx in range(7):
+                p = logs / f"2026122{idx}-120000-100.log"
+                p.write_text("log\n", encoding="utf-8")
+                os.utime(str(p), (1_700_000_000 + idx, 1_700_000_000 + idx))
+            self.assertEqual(_cmd_cleanup(ctx, m, ["state", "state"]), 0)
+            self.assertEqual(len(list(logs.iterdir())), 5)
 
     def test_cleanup_refuses_apt_mas_cross_os_brew_and_symlinked_state_dir(self) -> None:
         with tempfile.TemporaryDirectory() as td:

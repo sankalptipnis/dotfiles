@@ -279,13 +279,15 @@ def sudo_write_bytes(ctx: Context, dst: Path, content: bytes, mode: str = "0644"
     tmp = run_cmd(sudo_cmd("mktemp", tmp_template), ctx, check=True).stdout.strip()
     if not tmp:
         raise RuntimeError(f"mktemp returned empty path for {dst}")
+    done = False
     try:
         run_cmd(sudo_cmd("tee", tmp), ctx, input_data=content, check=True)
         run_cmd(sudo_cmd("chmod", mode, tmp), ctx, check=True)
         run_cmd(sudo_cmd("mv", "-f", tmp, str(dst)), ctx, check=True)
-    except Exception:
-        run_cmd(sudo_cmd("rm", "-f", tmp), ctx)
-        raise
+        done = True
+    finally:
+        if not done:
+            run_cmd(sudo_cmd("rm", "-f", tmp), ctx)
 
 
 def stdout_lines(res: subprocess.CompletedProcess) -> List[str]:
@@ -374,13 +376,37 @@ def has_actionable_drift(plan: Dict[str, List[Change]]) -> bool:
     return any(c.actionable for changes in plan.values() for c in changes)
 
 
-def plan_needs_sudo(plan: Dict[str, List[Change]]) -> bool:
-    return any(
-        c.requires_sudo
-        for changes in plan.values()
-        for c in changes
-        if c.actionable or c.status == DEFERRED
-    )
+def plan_sudo_need(
+    plan: Dict[str, List[Change]],
+    manifest: Manifest,
+    handlers: Dict[str, ModuleHandler],
+) -> Tuple[bool, bool]:
+    """Return (required_sudo, optional_only_sudo) so best-effort items never block unprivileged work."""
+    req = False
+    opt = False
+    for mod, chs in plan.items():
+        spec = manifest.modules[mod]
+        is_opt = handlers[spec.kind].best_effort
+        has_predecessor_in_plan = any(p in plan for p in (spec.depends + spec.after))
+        for c in chs:
+            if not c.requires_sudo:
+                continue
+            if is_opt:
+                if c.actionable or (c.status == DEFERRED and has_predecessor_in_plan):
+                    opt = True
+            elif c.actionable or c.status == DEFERRED:
+                req = True
+    return req, (opt and not req)
+
+
+def _preserve_approved_identities(initial: Sequence[Change], reprobed: Sequence[Change]) -> List[Change]:
+    """Keep originally approved symlink/file identities across mid-run re-probes (prevents TOCTOU drift)."""
+    approved = {
+        c.item: c
+        for c in initial
+        if hasattr(c.payload, "symlink_id") or hasattr(c.payload, "conflict_id")
+    }
+    return [approved.get(ch.item, ch) for ch in reprobed]
 
 
 def execute_apply(
@@ -417,7 +443,7 @@ def execute_apply(
 
         if dirty_downstream:
             try:
-                changes = handler.probe(ctx, spec)
+                changes = _preserve_approved_identities(initial_plan.get(name, []), handler.probe(ctx, spec))
             except Exception as exc:
                 res = _settle_result(
                     ModuleResult(module=name, ok=False, errors=[f"mid-run re-probe failed: {exc}"]),
@@ -435,7 +461,8 @@ def execute_apply(
 
         if not actionable:
             if deferred:
-                msg = deferred[0].detail or f"Prerequisite missing for module {name!r}"
+                details = "; ".join(dict.fromkeys(c.detail for c in deferred if c.detail))
+                msg = details or f"Prerequisite missing for module {name!r}"
                 res = _settle_result(
                     ModuleResult(module=name, ok=False, skipped=handler.best_effort, errors=[msg]),
                     handler.best_effort,

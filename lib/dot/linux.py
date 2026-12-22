@@ -293,7 +293,7 @@ class LinuxAptHandler(ModuleHandler):
             if stat.S_ISLNK(st.st_mode):
                 raw_cur = os.readlink(str(dst))
                 if raw_cur == target:
-                    changes.append(Change(spec.name, label, SYNCED))
+                    changes.append(Change(spec.name, label, SYNCED, payload=_BinSymlinkAction(dst, Path(target))))
                 else:
                     ident = SymlinkIdentity(st.st_dev, st.st_ino, raw_cur)
                     changes.append(

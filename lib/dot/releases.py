@@ -69,10 +69,13 @@ def http_get_bytes(url: str, *, timeout: int = 30, headers: Optional[Dict[str, s
     """Download bytes strictly over HTTPS (blocking non-HTTPS URLs and downgrade redirects)."""
     if not url.lower().startswith("https://"):
         raise RuntimeError(f"Refusing non-HTTPS URL: {url!r}")
-    hdrs = {"User-Agent": "dot/2.0"}
+    req = urllib.request.Request(url, headers={"User-Agent": "dot/2.0"})
     if headers:
-        hdrs.update(headers)
-    req = urllib.request.Request(url, headers=hdrs)
+        for k, v in headers.items():
+            if k.lower() == "authorization":
+                req.add_unredirected_header(k, v)
+            else:
+                req.add_header(k, v)
     with _HTTPS_OPENER.open(req, timeout=timeout) as resp:
         return resp.read()
 
@@ -110,19 +113,18 @@ def _validate_archive_path(name: str, kind: str) -> None:
         raise RuntimeError(f"Refusing {kind} path traversal entry: {name!r}")
 
 
-def safe_extract_zip(zf: zipfile.ZipFile, dest: Path) -> None:
-    """Strictly validate zip entries (rejecting symlinks, absolute paths, and traversal)."""
-    root = dest.resolve()
-    for info in zf.infolist():
-        if stat.S_ISLNK(info.external_attr >> 16):
-            raise RuntimeError(f"Refusing symlink entry in zip archive: {info.filename!r}")
-        _validate_archive_path(info.filename, "zip")
-        target = (root / info.filename).resolve()
-        try:
-            target.relative_to(root)
-        except ValueError as exc:
-            raise RuntimeError(f"Refusing zip path traversal entry: {info.filename!r}") from exc
-    zf.extractall(dest)
+def _validate_zip_info(info: zipfile.ZipInfo) -> None:
+    if stat.S_ISLNK(info.external_attr >> 16):
+        raise RuntimeError(f"Refusing symlink entry in zip archive: {info.filename!r}")
+    _validate_archive_path(info.filename, "zip")
+
+
+def _validate_tar_member(member: tarfile.TarInfo) -> None:
+    if member.issym() or member.islnk():
+        raise RuntimeError(f"Refusing symlink/hardlink entry in tar archive: {member.name!r}")
+    if member.isdev() or member.isfifo() or not (member.isfile() or member.isdir()):
+        raise RuntimeError(f"Refusing non-regular/non-dir entry in tar archive: {member.name!r}")
+    _validate_archive_path(member.name, "tar")
 
 
 def safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
@@ -130,11 +132,7 @@ def safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
     root = dest.resolve()
     safe_members: List[tarfile.TarInfo] = []
     for member in tf.getmembers():
-        if member.issym() or member.islnk():
-            raise RuntimeError(f"Refusing symlink/hardlink entry in tar archive: {member.name!r}")
-        if member.isdev() or member.isfifo() or not (member.isfile() or member.isdir()):
-            raise RuntimeError(f"Refusing non-regular/non-dir entry in tar archive: {member.name!r}")
-        _validate_archive_path(member.name, "tar")
+        _validate_tar_member(member)
         target = (root / member.name).resolve()
         try:
             target.relative_to(root)
@@ -162,9 +160,7 @@ def _extract_binaries_from_bytes(payload: bytes, fmt: str, binaries: Sequence[st
     if fmt == "zip":
         with zipfile.ZipFile(io.BytesIO(payload)) as zf:
             for info in zf.infolist():
-                if stat.S_ISLNK(info.external_attr >> 16):
-                    raise RuntimeError(f"Refusing symlink entry in zip archive: {info.filename!r}")
-                _validate_archive_path(info.filename, "zip")
+                _validate_zip_info(info)
                 if info.is_dir():
                     continue
                 bname = Path(info.filename).name
@@ -173,11 +169,7 @@ def _extract_binaries_from_bytes(payload: bytes, fmt: str, binaries: Sequence[st
     elif fmt == "tar.gz":
         with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tf:
             for member in tf.getmembers():
-                if member.issym() or member.islnk():
-                    raise RuntimeError(f"Refusing symlink/hardlink entry in tar archive: {member.name!r}")
-                if member.isdev() or member.isfifo() or not (member.isfile() or member.isdir()):
-                    raise RuntimeError(f"Refusing non-regular/non-dir entry in tar archive: {member.name!r}")
-                _validate_archive_path(member.name, "tar")
+                _validate_tar_member(member)
                 if not member.isfile():
                     continue
                 bname = Path(member.name).name
@@ -278,15 +270,14 @@ def install_github_binary_entry(entry: Dict[str, Any], local_bin: Path, ctx: Con
     return tag
 
 
-def _remove_path(path: Path, *, ignore_errors: bool = False) -> None:
+def _remove_path(path: Path) -> None:
     if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(str(path), ignore_errors=ignore_errors)
+        shutil.rmtree(str(path), ignore_errors=True)
     elif path.exists() or path.is_symlink():
         try:
             path.unlink()
         except OSError:
-            if not ignore_errors:
-                raise
+            pass
 
 
 def _swap_staged_directory(stage_dir: Path, target_dir: Path) -> None:
@@ -299,7 +290,7 @@ def _swap_staged_directory(stage_dir: Path, target_dir: Path) -> None:
         try:
             os.rename(str(target_dir), str(backup_item))
         except Exception:
-            _remove_path(backup_slot, ignore_errors=True)
+            _remove_path(backup_slot)
             raise
 
     try:
@@ -309,7 +300,7 @@ def _swap_staged_directory(stage_dir: Path, target_dir: Path) -> None:
             try:
                 os.rename(str(backup_item), str(target_dir))
                 if backup_slot is not None:
-                    _remove_path(backup_slot, ignore_errors=True)
+                    _remove_path(backup_slot)
             except OSError as rb_exc:
                 raise RuntimeError(
                     f"Swap into {target_dir} failed ({swap_exc}) AND rollback failed ({rb_exc}); "
@@ -318,7 +309,7 @@ def _swap_staged_directory(stage_dir: Path, target_dir: Path) -> None:
         raise
 
     if backup_slot is not None:
-        _remove_path(backup_slot, ignore_errors=True)
+        _remove_path(backup_slot)
 
 
 def install_nerd_font(family: str, version: str, fonts_root: Path) -> None:
@@ -345,7 +336,7 @@ def install_nerd_font(family: str, version: str, fonts_root: Path) -> None:
         os.chmod(str(stage_dir), 0o755)
         _swap_staged_directory(stage_dir, target_dir)
     except Exception:
-        _remove_path(stage_dir, ignore_errors=True)
+        _remove_path(stage_dir)
         raise
 
 
@@ -425,8 +416,9 @@ class LinuxBinsHandler(ModuleHandler):
                 raise TypeError(f"Unexpected payload in linux-bins: {type(p).__name__}")
 
         result = apply_each(spec, changes, _apply_one)
-        if fonts_changed and ctx.which("fc-cache"):
-            run_cmd(["fc-cache", "-f", str(fonts_root)], ctx)
+        fc_cache = ctx.which("fc-cache")
+        if fonts_changed and fc_cache:
+            run_cmd([fc_cache, "-f", str(fonts_root)], ctx)
         return result
 
 
