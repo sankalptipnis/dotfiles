@@ -57,6 +57,7 @@ from dot.files import LinksHandler, _restore_backup, backup_destination, execute
 from dot.linux import LinuxAptHandler, LinuxDesktopHandler, dearmor_pgp_key, format_deb822_sources
 from dot.macos import (
     DefaultsHandler,
+    DutiHandler,
     SystemHandler,
     _defaults_write_args,
     _export_domain_plist,
@@ -130,10 +131,14 @@ class ManifestAndDAGTests(_IsolatedEnvTestCase):
         self.assertEqual(doms, set())
         self.assertLess(order.index("shell"), order.index("brew"))
         self.assertLess(order.index("brew"), order.index("mas"))
+        self.assertLess(order.index("brew"), order.index("system"))
         self.assertLess(order.index("brew"), order.index("dock"))
         self.assertLess(order.index("defaults"), order.index("dock"))
         self.assertLess(order.index("mas"), order.index("dock"))
-        self.assertLess(order.index("brew"), order.index("duti"))
+        # Opt-in module `duti` is omitted from default `all` / `macos`, but selectable explicitly
+        self.assertNotIn("duti", order)
+        duti_order, _ = resolve_targets(m, ["brew", "duti"], "macos")
+        self.assertLess(duti_order.index("brew"), duti_order.index("duti"))
 
     def test_dag_ordering_linux(self) -> None:
         m = load_manifest(REPO_ROOT, "linux")
@@ -570,6 +575,29 @@ class MacOSHelpersTests(_IsolatedEnvTestCase):
 
         url = "file:///Applications/T3%20Code%20(Nightly).app/"
         self.assertEqual(normalize_dock_path(url), "/Applications/T3 Code (Nightly).app")
+
+    def test_duti_apply_passes_leading_dot_extension(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / "Dutifile").write_text("com.sarensx.MacPacker 7z all\n", encoding="utf-8")
+            ctx = Context(repo_root=repo, current_os="macos", arch="arm64", home=repo)
+            spec = ModuleSpec(name="duti", os="macos", kind="duti", description="", file="Dutifile", opt_in=True)
+            seen = []
+
+            def fake_run(cmd, _ctx, **kwargs):
+                seen.append(list(cmd))
+                if "-x" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="Archive Utility\n/app\ncom.apple.archiveutility\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            h = DutiHandler()
+            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/duti"):
+                with mock.patch("dot.macos.scan_installed_bundle_ids", return_value={"com.sarensx.macpacker"}):
+                    with mock.patch("dot.macos.run_cmd", side_effect=fake_run):
+                        plan = h.probe(ctx, spec)
+                        res = h.apply(ctx, spec, [c for c in plan if c.actionable])
+            self.assertTrue(res.ok)
+            self.assertIn(["/opt/homebrew/bin/duti", "-s", "com.sarensx.MacPacker", ".7z", "all"], seen)
 
 
 # ─── Login Shell ─────────────────────────────────────────────────────────────

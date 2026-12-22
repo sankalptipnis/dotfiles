@@ -128,7 +128,12 @@ def _cmd_list(ctx: Context, manifest: Manifest) -> int:
     print(_c("Modules:", "1"))
     for name in manifest.module_order:
         spec = manifest.modules[name]
-        applies = "yes" if spec.applies_to(ctx.current_os) else f"no ({spec.os})"
+        if not spec.applies_to(ctx.current_os):
+            applies = f"no ({spec.os})"
+        elif spec.opt_in:
+            applies = "opt-in"
+        else:
+            applies = "yes"
         print(f"  {name:<16} [{spec.os:<5}]  applies={applies:<10}  {spec.description}")
     print(_c("\nGroups:", "1"))
     print(f"  {'all':<16} all modules applicable to {ctx.current_os}")

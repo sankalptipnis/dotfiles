@@ -578,7 +578,7 @@ class DutiHandler(ModuleHandler):
 
         def _set_one(ch: Change) -> None:
             act = ch.require_payload(_DutiAction)
-            run_cmd([duti_bin, "-s", act.bundle_id, act.ext, act.role], ctx, check=True)
+            run_cmd([duti_bin, "-s", act.bundle_id, f".{act.ext}", act.role], ctx, check=True)
 
         return apply_each(spec, changes, _set_one)
 

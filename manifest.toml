@@ -40,7 +40,6 @@ macos = [
   "defaults",
   "system",
   "dock",
-  "duti",
 ]
 vscode = [
   "vscode-links",
@@ -228,6 +227,7 @@ os = "macos"
 kind = "system"
 description = "macOS Firewall, Touch ID sudo_local & Finder visibility"
 file = "macos/system.toml"
+after = ["brew"]
 
 [modules.dock]
 os = "macos"
@@ -239,6 +239,7 @@ after = ["brew", "mas", "defaults"]
 [modules.duti]
 os = "macos"
 kind = "duti"
-description = "macOS default file handlers via duti"
+description = "macOS default file handlers via duti (opt-in; macOS prompts per file type)"
 file = "duti/Dutifile"
 after = ["brew", "mas"]
+opt_in = true

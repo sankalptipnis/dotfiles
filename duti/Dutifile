@@ -1,11 +1,12 @@
 # `duti` default application bindings for macOS (UTI / extension -> Bundle ID)
+# Opt-in module (`./dot apply duti`): macOS 27 prompts interactively per file type.
+# Extensions with no registered macOS UTI (dyn.* -> error -50: env, hjson, cls, sty, toc, bak, list) are omitted.
 # Bundle ID                       Extension     Role
 
 # Shell
 dev.zed.Zed                       sh            editor
 dev.zed.Zed                       bash          editor
 dev.zed.Zed                       zsh           editor
-dev.zed.Zed                       env           editor
 
 # Build & Text
 dev.zed.Zed                       make          editor
@@ -22,7 +23,6 @@ dev.zed.Zed                       yml           editor
 dev.zed.Zed                       yaml          editor
 dev.zed.Zed                       toml          editor
 dev.zed.Zed                       ini           editor
-dev.zed.Zed                       hjson         editor
 dev.zed.Zed                       sql           editor
 
 # Code
@@ -42,16 +42,11 @@ dev.zed.Zed                       rb            editor
 # TeX / LaTeX
 dev.zed.Zed                       tex           editor
 dev.zed.Zed                       bib           editor
-dev.zed.Zed                       cls           editor
-dev.zed.Zed                       sty           editor
-dev.zed.Zed                       toc           editor
 
 # Logs & Configuration
 dev.zed.Zed                       log           editor
 dev.zed.Zed                       conf          editor
-dev.zed.Zed                       bak           editor
 dev.zed.Zed                       cfg           editor
-dev.zed.Zed                       list          editor
 dev.zed.Zed                       plist         editor
 
 # Images & Documents

@@ -43,7 +43,7 @@ _LINK_KEYS: FrozenSet[str] = frozenset(
     {"src", "src_macos", "src_linux", "dst", "dst_macos", "dst_linux", "mode", "dir_mode", "os"}
 )
 _MODULE_KEYS: FrozenSet[str] = frozenset(
-    {"os", "kind", "description", "links", "file", "test_file", "depends", "after"}
+    {"os", "kind", "description", "links", "file", "test_file", "depends", "after", "opt_in"}
 )
 
 
@@ -117,6 +117,7 @@ class ModuleSpec:
     test_file: Optional[str] = None
     depends: Tuple[str, ...] = ()
     after: Tuple[str, ...] = ()
+    opt_in: bool = False
 
     def applies_to(self, current_os: str) -> bool:
         return self.os == "both" or self.os == current_os
@@ -208,6 +209,10 @@ def _parse_module_spec(mod_name: str, entry: Any, current_os: str, manifest_path
         if spec is not None:
             parsed_links.append(spec)
 
+    opt_in = entry.get("opt_in", False)
+    if not isinstance(opt_in, bool):
+        raise ConfigError(f"{prefix}.opt_in must be a boolean")
+
     return ModuleSpec(
         name=mod_name,
         os=mod_os,
@@ -218,6 +223,7 @@ def _parse_module_spec(mod_name: str, entry: Any, current_os: str, manifest_path
         test_file=test_file_rel,
         depends=depends,
         after=after,
+        opt_in=opt_in,
     )
 
 

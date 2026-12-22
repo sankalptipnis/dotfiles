@@ -309,7 +309,8 @@ def resolve_targets(
     for tok in tokens:
         if tok == "all":
             for name in manifest.module_order:
-                if manifest.modules[name].applies_to(current_os):
+                spec = manifest.modules[name]
+                if spec.applies_to(current_os) and not spec.opt_in:
                     selected[name] = None
         elif tok.startswith("defaults."):
             if "defaults" not in manifest.modules:
