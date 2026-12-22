@@ -85,8 +85,14 @@ def _print_plan(plan: Dict[str, List[Change]], verbose: bool = False, show_patch
         print(_c(f"\n[{mod_name}]", "1"))
         for ch in visible:
             glyph, color = _GLYPHS.get(ch.status, ("?", "37"))
-            detail = f"  {_c(ch.detail, '90')}" if ch.detail else ""
-            print(f"  {_c(glyph, color)} {ch.item}{detail}")
+            if ch.detail:
+                lines = ch.detail.splitlines()
+                print(f"  {_c(glyph, color)} {ch.item}  {_c(lines[0], '90')}")
+                pad = " " * (len(ch.item) + 6)
+                for extra in lines[1:]:
+                    print(f"{pad}{_c(extra, '90')}")
+            else:
+                print(f"  {_c(glyph, color)} {ch.item}")
             if show_patch and ch.patch:
                 for line in ch.patch.splitlines():
                     print(f"      {line}")

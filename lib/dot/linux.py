@@ -26,7 +26,7 @@ from dot.engine import (
     sudo_cmd,
     sudo_write_bytes,
 )
-from dot.files import FileIdentity, SymlinkIdentity, install_symlink
+from dot.files import FileIdentity, SymlinkIdentity, install_symlink, planned_backup_path
 from dot.releases import http_get_bytes
 
 _APT_ENV_CMD = ("env", "DEBIAN_FRONTEND=noninteractive", "apt-get")
@@ -307,12 +307,13 @@ class LinuxAptHandler(ModuleHandler):
                     )
             else:
                 conflict_id = FileIdentity(st.st_dev, st.st_ino, stat.S_ISDIR(st.st_mode))
+                backup_dst = planned_backup_path(ctx, dst)
                 changes.append(
                     Change(
                         spec.name,
                         label,
                         CONFLICT,
-                        detail=f"existing entry (will back up) -> link to {target}",
+                        detail=f"existing entry -> will be backed up to {backup_dst}\n-> link to {target}",
                         payload=_BinSymlinkAction(dst, Path(target), conflict_id=conflict_id),
                     )
                 )

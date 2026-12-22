@@ -137,13 +137,17 @@ def _unified_diff(src: Path, dst: Path) -> str:
     )
 
 
-def backup_destination(ctx: Context, dst: Path) -> Path:
-    """Move a conflicting real file/dir into a unique 0700 backup directory."""
+def planned_backup_path(ctx: Context, dst: Path) -> Path:
+    """Return the exact backup path `backup_destination()` will target for `dst`."""
     try:
         rel = dst.relative_to(ctx.home)
     except ValueError:
         rel = Path(str(dst).lstrip("/"))
+    return ctx.state_dir / "backups" / ctx.run_id / rel
 
+
+def backup_destination(ctx: Context, dst: Path) -> Path:
+    """Move a conflicting real file/dir into a unique 0700 backup directory."""
     backups_root = ctx.state_dir / "backups"
     backups_root.parent.mkdir(parents=True, exist_ok=True)
     if backups_root.exists() or backups_root.is_symlink():
@@ -158,7 +162,7 @@ def backup_destination(ctx: Context, dst: Path) -> Path:
     run_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(str(run_dir), 0o700)
 
-    backup_path = run_dir / rel
+    backup_path = planned_backup_path(ctx, dst)
     if backup_path.exists() or backup_path.is_symlink():
         idx = 1
         while True:
@@ -325,12 +329,13 @@ class LinksHandler(ModuleHandler):
                 kind_str = "directory" if is_dir else "file"
                 patch_text = _unified_diff(desired, dst) if (ctx.patch and link.mode == "file" and not is_dir) else ""
                 conflict_id = FileIdentity(st.st_dev, st.st_ino, is_dir)
+                backup_dst = planned_backup_path(ctx, dst)
                 changes.append(
                     Change(
                         spec.name,
                         link.dst,
                         CONFLICT,
-                        detail=f"existing {kind_str} (will back up) -> link to {desired}",
+                        detail=f"existing {kind_str} -> will be backed up to {backup_dst}\n-> link to {desired}",
                         patch=patch_text,
                         payload=_LinkAction(link=link, desired=desired, dst=dst, conflict_id=conflict_id),
                     )
