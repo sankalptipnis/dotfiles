@@ -87,4 +87,7 @@
 	hunk-header-style = file line-number
 
 [include]
+	path = ~/.config/dot/delta.gitconfig
+
+[include]
 	path = ~/.config/git/config.local

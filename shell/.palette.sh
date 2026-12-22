@@ -5,32 +5,51 @@
 # The prompt (.colors.sh), LS_COLORS (.dircolors.sh) and most CLI tools only
 # pick a slot by number, and the terminal decides the actual colour. Sending
 # the palette from here (with the OSC 4 escape code) keeps terminals like
-# VS Code and T3 Code aligned with ghostty/config automatically.
-#
-# Keep in sync with `ghostty/config` (palette 0..15).
+# VS Code and T3 Code aligned with the active `bin/theme` palette automatically.
 
-PALETTE=(
-	"#14191e" # 0  black
-	"#cc6b64" # 1  red (softened)
-	"#5cc97a" # 2  green (softened)
-	"#e0d88a" # 3  yellow (pastel)
-	"#9f9de7" # 4  blue (softened)
-	"#c96fbd" # 5  magenta (pastel)
-	"#5ccfd2" # 6  cyan (pastel)
-	"#c7c7c7" # 7  white
-	"#686868" # 8  bright black
-	"#e8918d" # 9  bright red (lighter salmon)
-	"#58e790" # 10 bright green
-	"#f7f297" # 11 bright yellow (pastel)
-	"#a7abf2" # 12 bright blue
-	"#e591e5" # 13 bright magenta (pastel)
-	"#85f3f5" # 14 bright cyan (pastel)
-	"#ffffff" # 15 bright white
-)
+_load_palette_colors() {
+	PALETTE=(
+		"#14191e" # 0  black
+		"#cc6b64" # 1  red (softened)
+		"#5cc97a" # 2  green (softened)
+		"#e0d88a" # 3  yellow (pastel)
+		"#9f9de7" # 4  blue (softened)
+		"#c96fbd" # 5  magenta (pastel)
+		"#5ccfd2" # 6  cyan (pastel)
+		"#c7c7c7" # 7  white
+		"#686868" # 8  bright black
+		"#e8918d" # 9  bright red (lighter salmon)
+		"#58e790" # 10 bright green
+		"#f7f297" # 11 bright yellow (pastel)
+		"#a7abf2" # 12 bright blue
+		"#e591e5" # 13 bright magenta (pastel)
+		"#85f3f5" # 14 bright cyan (pastel)
+		"#ffffff" # 15 bright white
+	)
+
+	local f="${XDG_CONFIG_HOME:-$HOME/.config}/dot/palette.sh"
+	if [[ -f "$f" && ! -L "$f" && -O "$f" ]]; then
+		local mode=''
+		if [[ "${OSTYPE:-}" == darwin* ]]; then
+			mode="$(stat -f '%Lp' "$f" 2> /dev/null)" || mode=''
+		else
+			mode="$(stat -c '%a' "$f" 2> /dev/null)" || mode=''
+		fi
+		if [[ "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 8#002) == 0 )); then
+			local -a _fallback=("${PALETTE[@]}")
+			# shellcheck source=/dev/null
+			source "$f" 2> /dev/null || PALETTE=("${_fallback[@]}")
+			if (( ${#PALETTE[@]} != 16 )); then
+				PALETTE=("${_fallback[@]}")
+			fi
+		fi
+	fi
+}
 
 # Send the palette to the terminal. Run it by hand if an app resets its
 # colours (T3 Code does when you switch themes).
 apply_palette() {
+	_load_palette_colors
 	local seq='' i=0 hex
 	for hex in "${PALETTE[@]}"; do
 		seq+=$'\e]4;'"${i};${hex}"$'\a'
@@ -40,10 +59,11 @@ apply_palette() {
 	{ printf '%s' "$seq" > /dev/tty; } 2> /dev/null
 }
 
-# Only in interactive shells with a terminal. Skip Ghostty (already sets this
-# exact palette natively), multiplexers, and the Linux console.
-if [[ $- == *i* && "${TERM_PROGRAM:-}" != "ghostty" ]] && { : > /dev/tty; } 2> /dev/null; then
-	case "$TERM" in
+# Only in local interactive shells with a terminal. Skip Ghostty (sets its own
+# palette natively), SSH sessions (avoid repainting the client's terminal),
+# multiplexers, and the Linux console.
+if [[ $- == *i* && "${TERM_PROGRAM:-}" != "ghostty" && -z "${SSH_CONNECTION:-}" && -z "${TMUX:-}" && -z "${STY:-}" ]] && { : > /dev/tty; } 2> /dev/null; then
+	case "${TERM:-}" in
 		dumb|linux|screen*|tmux*) ;;
 		*) apply_palette ;;
 	esac

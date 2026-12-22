@@ -8,7 +8,7 @@
   "theme": {
     "mode": "system",
     "light": "One Light",
-    "dark": "One Dark"
+    "dark": "Dot Active"
   },
   "autosave": "on_focus_change",
   "ensure_final_newline_on_save": true,

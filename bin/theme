@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""bin/theme — Standalone cross-OS theme & palette engine."""
+
+from __future__ import annotations
+
+import os
+import sys
+
+# Strict read-only hygiene: never write __pycache__ into the repo
+sys.dont_write_bytecode = True
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if not os.path.isfile(os.path.join(_REPO_ROOT, "manifest.toml")):
+    sys.stderr.write(f"error: could not locate dotfiles repo root from {__file__}\n")
+    raise SystemExit(2)
+
+_LIB_DIR = os.path.join(_REPO_ROOT, "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
+from theme.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    raise SystemExit(main(repo_root=_REPO_ROOT))

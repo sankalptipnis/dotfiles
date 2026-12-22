@@ -4,7 +4,6 @@
 		"Vintage",
 	],
 	"theme": "Adaptive.sublime-theme",
-	"color_scheme": "Packages/Monokai Extended/Monokai Extended.tmTheme",
 	"font_face": "FiraCode Nerd Font",
 	"font_size": 16,
 	"hardware_acceleration": "opengl",

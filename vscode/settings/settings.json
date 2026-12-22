@@ -12,6 +12,7 @@
     "files.insertFinalNewline": true,
     "files.autoSave": "onFocusChange",
     "explorer.confirmDragAndDrop": false,
+    "workbench.colorTheme": "Dot Active",
     "workbench.iconTheme": "vscode-icons",
     "workbench.list.smoothScrolling": true,
     "workbench.editor.enablePreview": false,
