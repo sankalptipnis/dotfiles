@@ -255,10 +255,13 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) + div:has(> :is([data-slot=b
     color: var(--mu);
   }
 }
+:has(> [data-testid*=working-h])::before {
+  padding-top: 14px !important;
+}
 [data-testid*=working-h] {
   order: -2;
   margin-top: 2px !important;
-  margin-bottom: 4px !important;
+  margin-bottom: 0 !important;
 }
 [data-testid*=working-h] ~ :not([data-testid*=snoozed-h], [data-testid*=settled-h], [data-testid*=snoozed-h] ~ *, [data-testid*=settled-h] ~ *) {
   order: -1;
