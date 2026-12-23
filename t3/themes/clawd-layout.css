@@ -174,7 +174,7 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) {
     content: "Add project";
   }
   & > div.shrink-0 > button:not([aria-label="New thread"], [aria-label="Add project"]) {
-    order: 2;
+    order: 1;
     &::after {
       content: "Projects";
     }
@@ -186,51 +186,38 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) {
     }
   }
 }
-div:has(> div.shrink-0 > [aria-label="New thread"]):has(+ div > :is([data-slot=button], button)) {
-  & > div.shrink-0 > button:not([aria-label="New thread"], [aria-label="Add project"]) {
-    flex: 0 0 34px !important;
-    width: 34px !important;
-    padding: 0 !important;
-    gap: 0 !important;
-    &::after {
-      content: none !important;
-    }
-  }
-}
 div:has(> div.shrink-0 > [aria-label="New thread"]) + div:has(> :is([data-slot=button], button)) {
   display: contents !important;
   & > :is([data-slot=button], button) {
-    order: 1;
+    order: 2;
     box-sizing: border-box !important;
-    flex: 1 1 0 !important;
-    min-width: 0 !important;
-    width: auto !important;
+    flex: 0 0 34px !important;
+    width: 34px !important;
+    min-width: 34px !important;
     height: 34px !important;
     min-height: 34px !important;
     max-height: 34px !important;
     margin: 0 !important;
-    padding: 0 9px !important;
-    gap: 6px !important;
-    justify-content: space-between !important;
+    padding: 0 !important;
+    gap: 0 !important;
+    justify-content: center !important;
     align-items: center !important;
     border-radius: 8px !important;
-    font-size: 13.5px !important;
-    font-weight: 400 !important;
-    line-height: 1 !important;
-    color: var(--hi) !important;
+    color: var(--mu) !important;
     background: rgba(127, 127, 127, 0.08) !important;
     border: none !important;
     &:hover {
+      color: var(--hi) !important;
       background: rgba(127, 127, 127, 0.16) !important;
     }
+    & > span,
     & > svg:first-of-type {
       display: none !important;
     }
     & > svg:last-of-type {
-      width: 13px !important;
-      height: 13px !important;
-      flex: 0 0 13px;
-      color: var(--mu) !important;
+      width: 15px !important;
+      height: 15px !important;
+      flex: 0 0 15px;
     }
   }
 }
