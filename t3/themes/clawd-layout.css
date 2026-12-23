@@ -110,6 +110,7 @@ a[aria-label="T3 Code home"] ~ div:has([aria-label="Go back"]),
   align-items: center !important;
   column-gap: 6px !important;
   row-gap: 8px !important;
+  padding-bottom: 12px !important;
 }
 div:has(> div.shrink-0 > [aria-label="New thread"]) {
   display: contents !important;
