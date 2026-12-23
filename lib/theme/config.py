@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
@@ -257,36 +258,38 @@ def detect_masked_warnings(
     target_app: Optional[str],
     saved_palette: str,
 ) -> List[str]:
-    """Return human-readable warnings if overrides mask what was just saved."""
+    """Return plain-English notes when pinned apps or local overrides take precedence."""
     msgs: List[str] = []
     if target_app is not None:
         eff_val = effective.per_app[target_app]
         eff_src = effective.per_app_source[target_app]
         if scope == "shared" and eff_src.startswith("local."):
+            label = "local pin" if eff_src == "local.apps" else "machine-local default"
             msgs.append(
-                f"note: saved shared [apps].{target_app} = '{saved_palette}', "
-                f"but machine-local {eff_src} ('{eff_val}') takes precedence here"
+                f"saved shared pin {target_app}={saved_palette}, "
+                f"but your {label} ('{eff_val}') takes precedence on this machine"
             )
         return msgs
 
     # Saved `default`
     if scope == "shared" and effective.local.default is not None:
         msgs.append(
-            f"note: saved shared default = '{saved_palette}', "
-            f"but machine-local default ('{effective.local.default}') takes precedence here "
+            f"saved shared default '{saved_palette}', "
+            f"but your machine-local default ('{effective.local.default}') takes precedence on this machine "
             "(run 'theme reset-local' or 'theme unset' to follow shared)"
         )
-    local_app_masks = sorted(effective.local.apps_dict().keys())
-    if local_app_masks:
-        details = ", ".join(f"{a}={effective.local.apps_dict()[a]}" for a in local_app_masks)
+    local_app_pins = sorted(effective.local.apps_dict().keys())
+    if local_app_pins:
+        details = ", ".join(f"{a}={effective.local.apps_dict()[a]}" for a in local_app_pins)
         msgs.append(
-            f"note: machine-local [apps] overrides still mask default for: {details}"
+            f"pinned apps stayed on their own theme: {details} "
+            "(run 'theme unset --app <app>' to follow default)"
         )
     if scope == "shared" and effective.local.default is None:
-        shared_app_masks = sorted(effective.shared.apps_dict().keys())
-        if shared_app_masks:
-            details = ", ".join(f"{a}={effective.shared.apps_dict()[a]}" for a in shared_app_masks)
-            msgs.append(f"note: shared [apps] overrides still apply for: {details}")
+        shared_app_pins = sorted(effective.shared.apps_dict().keys())
+        if shared_app_pins:
+            details = ", ".join(f"{a}={effective.shared.apps_dict()[a]}" for a in shared_app_pins)
+            msgs.append(f"shared pinned apps still apply: {details}")
     return msgs
 
 
@@ -415,8 +418,16 @@ def validate_palette_for_save(
     validate_slug(palette_id, "palette")
     pal = catalog.get(palette_id)
     if pal is None:
-        known = ", ".join(catalog.ordered_ids())
-        raise ConfigError(f"unknown palette '{palette_id}' (available: {known})")
+        ordered = catalog.ordered_ids()
+        close = difflib.get_close_matches(palette_id, ordered, n=3, cutoff=0.45)
+        if close:
+            raise ConfigError(
+                f"unknown palette '{palette_id}' — did you mean: {', '.join(close)}? "
+                "(run 'theme list' to see all palettes)"
+            )
+        raise ConfigError(
+            f"unknown palette '{palette_id}' (available: {', '.join(ordered)})"
+        )
     if shared and not catalog.is_repo_shared_eligible(palette_id):
         raise ConfigError(
             f"cannot save private-only palette '{palette_id}' to shared themes/active.toml "

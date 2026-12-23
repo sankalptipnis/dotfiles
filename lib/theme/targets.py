@@ -407,6 +407,7 @@ def _apply_t3(
     rendered, render_warns = render_t3(palette, base_data, resolved_base_id)
     warnings.extend(render_warns)
 
+    existed_before = ctx.t3_active_path.exists()
     changed = safe_atomic_write(
         ctx.t3_active_path,
         rendered.encode("utf-8"),
@@ -414,13 +415,13 @@ def _apply_t3(
     )
 
     hints: List[str] = []
-    if include_hints and ctx.t3_settings_path.is_file():
+    if include_hints and not existed_before and ctx.t3_settings_path.is_file():
         try:
             settings = json.loads(ctx.t3_settings_path.read_text(encoding="utf-8"))
             if isinstance(settings, dict) and settings.get("defaultTheme") != "dot-active":
                 hints.append(
                     "T3 Code: select 'Dot Active' once in T3 Settings -> Theme "
-                    f"(current defaultTheme={settings.get('defaultTheme')!r})"
+                    f"(server defaultTheme={settings.get('defaultTheme')!r})"
                 )
         except Exception:
             pass
@@ -840,8 +841,8 @@ def collect_status_diagnostics(
                 settings = json.loads(ctx.t3_settings_path.read_text(encoding="utf-8"))
                 if isinstance(settings, dict) and settings.get("defaultTheme") != "dot-active":
                     warnings.append(
-                        f"T3 Code: active defaultTheme is {settings.get('defaultTheme')!r} "
-                        "(select 'Dot Active' once in T3 Settings -> Theme)"
+                        f"T3 Code: server defaultTheme is {settings.get('defaultTheme')!r} "
+                        "(per-device UI choice may differ; select 'Dot Active' in Settings -> Theme)"
                     )
             except Exception:
                 pass

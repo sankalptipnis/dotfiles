@@ -240,6 +240,8 @@ def parse_key_bytes(raw: bytes) -> str:
         return "save_shared"
     if raw == b"a":
         return "toggle_all"
+    if raw == b"?":
+        return "help"
     if len(raw) == 1 and b"1" <= raw <= b"7":
         return f"toggle:{raw[0] - ord('1')}"
     if raw == b"q":
@@ -517,13 +519,13 @@ def _build_left_sidebar(
         )
     )
 
-    # Prioritize interactive TARGETS (6 rows), then ANSI (4 rows), then TOKENS (5 rows)
-    show_targets = height >= 12
-    show_ansi = height >= len(ordered_ids) + 12
-    show_tokens = height >= len(ordered_ids) + 17
+    # Prioritize interactive TARGETS (7 rows incl. legend), then ANSI (4 rows), then TOKENS (5 rows)
+    show_targets = height >= 13
+    show_ansi = height >= len(ordered_ids) + 13
+    show_tokens = height >= len(ordered_ids) + 18
     reserved_bottom = 0
     if show_targets:
-        reserved_bottom += 6
+        reserved_bottom += 7
     if show_ansi:
         reserved_bottom += 4
     if show_tokens:
@@ -578,7 +580,7 @@ def _build_left_sidebar(
         rows.append(
             _fill(
                 f" {_fg(u['fg_muted'])}{_BOLD}TARGETS{_RESET} "
-                f"{_fg(u['fg_subtle'])}(1-7 toggle · a all · {_fg(s['added'])}●{_fg(u['fg_subtle'])}live)",
+                f"{_fg(u['fg_subtle'])}(1-7 toggle · a all)",
                 width,
                 bg,
             )
@@ -592,7 +594,7 @@ def _build_left_sidebar(
             num = idx + 1
             if app_name in sel_set:
                 if all_selected and app_name in masked_apps:
-                    box = f"{_fg(s['warning'])}[⊘]"
+                    box = f"{_fg(s['warning'])}[◆]"
                     name_c = _fg(s["warning"])
                 else:
                     box = f"{_fg(u['accent'])}[x]"
@@ -611,6 +613,16 @@ def _build_left_sidebar(
             left_cell = _fmt_target(i_left, VALID_APPS[i_left])
             right_cell = _fmt_target(i_right, VALID_APPS[i_right]) if i_right is not None else ""
             rows.append(_fill(f" {left_cell}{right_cell}", width, bg))
+
+        rows.append(
+            _fill(
+                f" {_fg(u['accent'])}[x]{_fg(u['fg_subtle'])} apply  "
+                f"{_fg(s['added'])}●{_fg(u['fg_subtle'])} live  "
+                f"{_fg(s['warning'])}◆{_fg(u['fg_subtle'])} pinned",
+                width,
+                bg,
+            )
+        )
 
     if show_tokens:
         rows.append(_fill(f" {_fg(u['border'])}{'─' * max(1, width - 2)}", width, bg))
@@ -739,6 +751,60 @@ def _build_right_preview(
     return rows[:height]
 
 
+def _render_help_body(pal: Palette, cols: int, body_h: int) -> List[str]:
+    u = pal.ui
+    s = pal.syntax
+    bg = u["bg_chrome"]
+    card_w = min(cols - 4, 78)
+    acc = _fg(u["accent"])
+    fg = _fg(u["fg"])
+    mu = _fg(u["fg_muted"])
+    sub = _fg(u["fg_subtle"])
+
+    help_lines = [
+        f" {_BOLD}{fg}Navigation",
+        f"   {acc}↑ / ↓{_RESET}  or  {acc}j / k{_RESET}     {mu}Move through palettes (live-previews automatically)",
+        f"   {acc}g / G{_RESET}  or  {acc}PgUp/Dn{_RESET}   {mu}Jump to first, last, or page by 5",
+        "",
+        f" {_BOLD}{fg}Target Selection",
+        f"   {acc}1 – 7{_RESET}                {mu}Toggle individual apps (1 ghostty · 2 shell · 3 bat · 4 zed · 5 subl · 6 code · 7 t3)",
+        f"   {acc}a{_RESET}                    {mu}Toggle all 7 apps off/on (tip: press 'a' then '7' for T3 only)",
+        "",
+        f" {_BOLD}{fg}Saving & Canceling",
+        f"   {acc}Enter{_RESET}                {mu}Save for THIS machine (~/.config/dot/theme.toml)",
+        f"                        {sub}All 7 checked → sets default; subset checked → pins those apps",
+        f"   {acc}s{_RESET}                    {mu}Save to SHARED Git config (themes/active.toml, repo palettes only)",
+        f"   {acc}Esc / q / Ctrl-C{_RESET}     {mu}Cancel and restore every live-previewed file & terminal color",
+        "",
+        f" {_BOLD}{fg}Legend",
+        f"   {acc}*{_RESET}        {mu}Currently active default palette",
+        f"   {acc}[x]{_RESET}      {mu}Selected — will be updated when you press Enter or s",
+        f"   {sub}[ ]{_RESET}      {mu}Unchecked — skipped (restored immediately if previously previewed)",
+        f"   {_fg(s['added'])}●{_RESET}        {mu}Live preview — updates in real time as you browse (zed, sublime, t3)",
+        f"   {_fg(s['warning'])}◆ pinned{_RESET} {mu}Pinned to its own theme via [apps]; changing default won't overwrite it",
+        f"            {sub}Unpin anytime with: theme unset --app <app>  (or theme reset-local)",
+    ]
+
+    card = _box_card(
+        f"{_BOLD}{fg}Quick Guide & Legend",
+        f"{acc}press any key to close",
+        help_lines[: max(6, body_h - 4)],
+        width=card_w,
+        palette=pal,
+        bg_outer=bg,
+    )
+    pad_left = max(0, (cols - card_w) // 2)
+    pad_top = max(0, (body_h - len(card)) // 2)
+    rows: List[str] = []
+    for _ in range(pad_top):
+        rows.append(_fill("", cols, bg))
+    for ln in card:
+        rows.append(_fill(f"{' ' * pad_left}{ln}", cols, bg))
+    while len(rows) < body_h:
+        rows.append(_fill("", cols, bg))
+    return rows[:body_h]
+
+
 def render_picker_frame(
     *,
     ordered_ids: Sequence[str],
@@ -752,6 +818,7 @@ def render_picker_frame(
     masked_apps: Mapping[str, str],
     status_msg: Optional[str] = None,
     error_msg: Optional[str] = None,
+    show_help: bool = False,
     size: Optional[Tuple[int, int]] = None,
 ) -> str:
     pal = catalog.palettes[ordered_ids[cursor]]
@@ -799,7 +866,9 @@ def render_picker_frame(
     body_h = max(10, rows_total - 4)
     body_rows: List[str] = []
 
-    if cols >= 92:
+    if show_help:
+        body_rows = _render_help_body(pal, cols, body_h)
+    elif cols >= 92:
         left_w = min(42, max(36, cols // 3))
         right_w = cols - left_w - 1
         left_rows = _build_left_sidebar(
@@ -838,17 +907,17 @@ def render_picker_frame(
         )
         body_rows.extend(_build_right_preview(pal=pal, width=cols, height=bot_h))
 
-    # Row N-1: Description / mask note / inline error
+    # Row N-1: Description / pinned note / inline error
     if error_msg:
         info_txt = f" {_fg(s['error'])}{_BOLD}✗ {error_msg}"
     elif status_msg:
         info_txt = f" {_fg(u['fg_muted'])}{status_msg}"
     else:
-        mask_note = ""
+        pin_note = ""
         if masked_apps and all_selected:
-            mtxt = ", ".join(f"{a}={v}" for a, v in sorted(masked_apps.items()))
-            mask_note = f"  {_fg(s['warning'])}│ masked: {mtxt}"
-        info_txt = f" {_fg(u['fg_muted'])}{pal.description}{mask_note}"
+            ptxt = ", ".join(f"{a}={v}" for a, v in sorted(masked_apps.items()))
+            pin_note = f"  {_fg(s['warning'])}│ pinned: {ptxt} (stays pinned when changing default)"
+        info_txt = f" {_fg(u['fg_muted'])}{pal.description}{pin_note}"
     row_info = _fill(info_txt, cols, u["bg_chrome"])
 
     # Row N: Full-width Keybinding Footer
@@ -857,10 +926,11 @@ def render_picker_frame(
 
     ft_left = (
         f" {_cap('↑/↓', 'Move')} "
-        f"{_cap('1-7', 'Targets')} "
+        f"{_cap('1-7', 'Apps')} "
         f"{_cap('a', 'All')} "
         f"{_cap('Enter', 'Local')} "
         f"{_cap('s', 'Shared')} "
+        f"{_cap('?', 'Help')} "
         f"{_cap('Esc', 'Cancel')}"
     )
     ft_right = f"{_fg(u['fg_subtle'])}bg {u['bg']} · accent {u['accent']} "
@@ -888,6 +958,7 @@ def run_picker(
     ctx: TargetContext,
     *,
     app: Optional[str] = None,
+    apps: Optional[Sequence[str]] = None,
     no_live: bool = False,
     stdin=None,
     stdout=None,
@@ -911,15 +982,16 @@ def run_picker(
         local, local_warns = load_local_config(local_config_path(ctx.xdg_config_home))
         initial_eff = resolve_effective(shared, local, catalog, extra_warnings=tuple(local_warns))
 
+        initial_apps = tuple(apps) if apps else ((app,) if app is not None else VALID_APPS)
         ordered_ids = catalog.ordered_ids()
         active_id = (
-            initial_eff.per_app[app]
-            if app is not None
+            initial_eff.per_app[initial_apps[0]]
+            if len(initial_apps) == 1
             else (local.default or shared.default)
         )
         cursor = ordered_ids.index(active_id) if active_id in ordered_ids else 0
 
-        selected_set = {app} if app is not None else set(VALID_APPS)
+        selected_set = set(initial_apps)
         all_live_apps: Tuple[str, ...] = () if no_live else tuple(a for a in VALID_APPS if a in LIVE_PREVIEW_APPS)
 
         def _current_live_apps() -> Tuple[str, ...]:
@@ -960,6 +1032,7 @@ def run_picker(
         last_osc_mode = "none"
         rollback_warnings: List[str] = []
         error_msg: Optional[str] = None
+        show_help = False
         pending_preview_at: Optional[float] = None
 
         def _flush_live_preview(idx: int) -> None:
@@ -1030,6 +1103,7 @@ def run_picker(
                     live_apps=_current_live_apps(),
                     masked_apps=local.apps_dict(),
                     error_msg=error_msg,
+                    show_help=show_help,
                 )
                 _safe_write_tty(out_stream, frame)
 
@@ -1055,7 +1129,14 @@ def run_picker(
                         _flush_live_preview(cursor)
                     continue
 
+                if show_help:
+                    show_help = False
+                    continue
+
                 error_msg = None
+                if key == "help":
+                    show_help = True
+                    continue
                 if key == "up":
                     cursor = (cursor - 1) % len(ordered_ids)
                     if not no_live:
@@ -1199,12 +1280,9 @@ def run_picker(
                         saved_palette=chosen_id,
                     )
                 )
-        for w in list(final_eff.warnings) + masks:
-            sys.stderr.write(f"warning: {w}\n")
-
         results = apply_effective(ctx, final_eff, catalog, apps=ordered_selected)
 
-        # Reconcile terminal OSC to the effective committed terminal palette (accounting for masks)
+        # Reconcile terminal OSC to the effective committed terminal palette (accounting for pins)
         final_osc_mode = _current_osc_mode()
         if final_osc_mode == "ghostty":
             eff_ghostty = catalog.palettes[final_eff.per_app["ghostty"]]
@@ -1217,8 +1295,12 @@ def run_picker(
             eff_shell = catalog.palettes[final_eff.per_app["shell"]]
             _safe_write_tty(out_stream, build_osc_palette_seq(eff_shell, "shell"))
 
-        from theme.cli import _print_results
+        from theme.cli import _BOLD, _format_palette_swatches, _print_results, _print_warnings, _style, _use_color
 
-        scope_suffix = "" if save_all_as_default else f" (targets: {', '.join(ordered_selected)})"
-        print(f"Saved {commit_scope} selection: {chosen_id}{scope_suffix}")
-        return _print_results(results)
+        sw = (_format_palette_swatches(catalog.palettes[chosen_id], compact=True) + " ") if _use_color() else ""
+        if save_all_as_default:
+            print(f"{_style(f'Saved {commit_scope} default', _BOLD)} → {sw}{_style(chosen_id, _BOLD)}")
+        else:
+            print(f"{_style(f'Pinned {commit_scope}', _BOLD)} ({', '.join(ordered_selected)}) → {sw}{_style(chosen_id, _BOLD)}")
+        _print_warnings(list(final_eff.warnings) + masks, indent="  ")
+        return _print_results(results, home=ctx.home, catalog=catalog)

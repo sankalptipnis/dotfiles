@@ -890,6 +890,62 @@ class InteractivePickerTests(unittest.TestCase):
             self.assertEqual(local_doc.apps_dict(), {"zed": "blume"})
             self.assertTrue(ctx.zed_theme_path.is_file())
 
+    def test_help_overlay_typo_suggestions_and_multi_app_cli(self) -> None:
+        self.assertEqual(parse_key_bytes(b"?"), "help")
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            ordered = cat.ordered_ids()
+
+            # Help overlay renders cleanly inside exact terminal dimensions
+            help_frame = render_picker_frame(
+                ordered_ids=ordered,
+                catalog=cat,
+                cursor=0,
+                active_id="monokai-pro",
+                live_enabled=True,
+                live_apps=("zed", "sublime", "t3"),
+                masked_apps={},
+                show_help=True,
+                size=(120, 36),
+            )
+            lines = help_frame[len("\x1b[H") :].split("\n")
+            self.assertEqual(len(lines), 36)
+            for idx, ln in enumerate(lines):
+                self.assertEqual(_vis_len(ln), 120, f"help row {idx} width mismatch")
+            self.assertIn("Quick Guide & Legend", help_frame)
+            self.assertIn("pinned", help_frame)
+
+            # Pressing ? opens help, next key closes it without exiting
+            keys = iter(["help", "noop", "cancel"])
+            out = io.StringIO()
+            rc = run_picker(ctx, stdout=out, env={"TERM": "xterm-256color"}, read_key_fn=lambda _fd, _to: next(keys, "cancel"))
+            self.assertEqual(rc, 0)
+            self.assertIn("Quick Guide & Legend", out.getvalue())
+
+            # CLI typo suggestion & comma-separated --app
+            env = {
+                **os.environ,
+                "HOME": str(ctx.home),
+                "XDG_CONFIG_HOME": str(ctx.xdg_config_home),
+                "XDG_STATE_HOME": str(ctx.xdg_state_home),
+                "T3CODE_HOME": str(ctx.t3code_home),
+                "NO_COLOR": "1",
+            }
+            with mock.patch.dict(os.environ, env, clear=True):
+                err = io.StringIO()
+                with mock.patch("sys.stderr", err):
+                    rc_bad = theme_main(["set", "dracual"], repo_root=str(repo))
+                self.assertEqual(rc_bad, 1)
+                self.assertIn("did you mean: dracula", err.getvalue())
+
+                buf = io.StringIO()
+                with mock.patch("sys.stdout", buf):
+                    rc_multi = theme_main(["set", "classic", "--app", "ghostty,shell"], repo_root=str(repo))
+                self.assertEqual(rc_multi, 0)
+                local_doc, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+                self.assertEqual(local_doc.apps_dict(), {"ghostty": "classic", "shell": "classic"})
+
 
 if __name__ == "__main__":
     unittest.main()
