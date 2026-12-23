@@ -100,7 +100,7 @@ class PreviewTransaction:
 
     def capture_initial(self) -> None:
         for path in live_preview_paths_for_apps(self.ctx, self.live_apps):
-            if path.is_symlink():
+            if path in self.snapshots or path.is_symlink():
                 # Never touch symlinked targets; apply will reject them cleanly if attempted
                 continue
             if path.is_file():
@@ -113,53 +113,23 @@ class PreviewTransaction:
             else:
                 self.snapshots[path] = FileSnapshot(existed=False, data=None, mode=0o644)
 
-    def preview_candidate(
-        self,
-        candidate_id: str,
-        *,
-        shared: SelectionDoc,
-        local: SelectionDoc,
-        catalog: PaletteCatalog,
-        app_filter: Optional[str],
-    ) -> EffectiveSelection:
-        """Apply live-preview targets for an in-memory candidate selection."""
-        cand_local = with_updated_selection(local, palette_id=candidate_id, app=app_filter)
-        eff = resolve_effective(shared, cand_local, catalog)
-        if not self.live_apps:
-            return eff
-        if not self.snapshots:
-            self.capture_initial()
-
-        apply_effective(
-            self.ctx,
-            eff,
-            catalog,
-            apps=self.live_apps,
-            reload_apps=False,
-            include_hints=False,
-        )
-        self.mutated = True
-        for path in self.snapshots:
-            if path.is_file() and not path.is_symlink():
-                self.last_written[path] = path.read_bytes()
-        return eff
-
-    def rollback(self) -> List[str]:
-        """Restore all live-preview files to their pre-pick bytes/absence; skip external edits."""
+    def _rollback_paths(self, paths: Iterable[Path]) -> List[str]:
         warnings: List[str] = []
-        if not self.mutated:
-            return warnings
-        for path, snap in self.snapshots.items():
+        for path in paths:
+            snap = self.snapshots.get(path)
+            if snap is None or path not in self.last_written:
+                continue
             try:
                 if path.is_symlink():
                     warnings.append(f"rollback skipped symlink at {path}")
                     continue
-                if path in self.last_written and path.is_file():
+                if path.is_file():
                     cur = path.read_bytes()
                     if cur != self.last_written[path]:
                         warnings.append(
                             f"rollback preserved external edit made to {path} during preview"
                         )
+                        self.last_written.pop(path, None)
                         continue
                 if snap.existed and snap.data is not None:
                     safe_atomic_write(
@@ -170,8 +140,73 @@ class PreviewTransaction:
                     )
                 else:
                     safe_unlink(path, repo_root=self.ctx.repo_root)
+                self.last_written.pop(path, None)
             except Exception as exc:
                 warnings.append(f"rollback failed for {path}: {exc}")
+        return warnings
+
+    def rollback_apps(self, apps: Iterable[str]) -> List[str]:
+        """Restore live-preview files for a specific subset of apps (e.g. when unchecked)."""
+        if not self.mutated:
+            return []
+        paths = live_preview_paths_for_apps(self.ctx, apps)
+        warnings = self._rollback_paths(paths)
+        if not self.last_written:
+            self.mutated = False
+        return warnings
+
+    def preview_candidate(
+        self,
+        candidate_id: str,
+        *,
+        shared: SelectionDoc,
+        local: SelectionDoc,
+        catalog: PaletteCatalog,
+        app_filter: Optional[str] = None,
+        selected_apps: Optional[Iterable[str]] = None,
+    ) -> EffectiveSelection:
+        """Apply live-preview targets for an in-memory candidate selection."""
+        if selected_apps is not None:
+            sel_set = set(selected_apps)
+        elif app_filter is not None:
+            sel_set = {app_filter}
+        else:
+            sel_set = set(VALID_APPS)
+
+        if sel_set == set(VALID_APPS):
+            cand_local = with_updated_selection(local, palette_id=candidate_id, app=None)
+        else:
+            cand_local = local
+            for a in VALID_APPS:
+                if a in sel_set:
+                    cand_local = with_updated_selection(cand_local, palette_id=candidate_id, app=a)
+
+        eff = resolve_effective(shared, cand_local, catalog)
+        active_live = [a for a in self.live_apps if a in sel_set]
+        if not active_live:
+            return eff
+        if not self.snapshots:
+            self.capture_initial()
+
+        apply_effective(
+            self.ctx,
+            eff,
+            catalog,
+            apps=active_live,
+            reload_apps=False,
+            include_hints=False,
+        )
+        self.mutated = True
+        for path in live_preview_paths_for_apps(self.ctx, active_live):
+            if path in self.snapshots and path.is_file() and not path.is_symlink():
+                self.last_written[path] = path.read_bytes()
+        return eff
+
+    def rollback(self) -> List[str]:
+        """Restore all live-preview files to their pre-pick bytes/absence; skip external edits."""
+        if not self.mutated:
+            return []
+        warnings = self._rollback_paths(list(self.snapshots.keys()))
         self.mutated = False
         return warnings
 
@@ -203,6 +238,10 @@ def parse_key_bytes(raw: bytes) -> str:
         return "end"
     if raw == b"s":
         return "save_shared"
+    if raw == b"a":
+        return "toggle_all"
+    if len(raw) == 1 and b"1" <= raw <= b"7":
+        return f"toggle:{raw[0] - ord('1')}"
     if raw == b"q":
         return "cancel"
     return "noop"
@@ -457,7 +496,7 @@ def _build_left_sidebar(
     catalog: PaletteCatalog,
     cursor: int,
     active_id: Optional[str],
-    app_filter: Optional[str],
+    selected_apps: Sequence[str],
     live_apps: Sequence[str],
     masked_apps: Mapping[str, str],
     width: int,
@@ -478,17 +517,17 @@ def _build_left_sidebar(
         )
     )
 
-    # Reserve bottom rows for token swatches, ANSI grid, and target scope when tall enough
+    # Prioritize interactive TARGETS (6 rows), then ANSI (4 rows), then TOKENS (5 rows)
+    show_targets = height >= 12
+    show_ansi = height >= len(ordered_ids) + 12
+    show_tokens = height >= len(ordered_ids) + 17
     reserved_bottom = 0
-    show_tokens = height >= len(ordered_ids) + 12
-    show_ansi = height >= len(ordered_ids) + 7
-    show_targets = height >= len(ordered_ids) + 17
+    if show_targets:
+        reserved_bottom += 6
     if show_ansi:
         reserved_bottom += 4
     if show_tokens:
         reserved_bottom += 5
-    if show_targets:
-        reserved_bottom += 4
 
     list_slots = max(3, min(len(ordered_ids), height - 2 - reserved_bottom))
     start = 0
@@ -533,6 +572,45 @@ def _build_left_sidebar(
                 bg,
             )
         )
+
+    if show_targets:
+        rows.append(_fill(f" {_fg(u['border'])}{'─' * max(1, width - 2)}", width, bg))
+        rows.append(
+            _fill(
+                f" {_fg(u['fg_muted'])}{_BOLD}TARGETS{_RESET} "
+                f"{_fg(u['fg_subtle'])}(1-7 toggle · a all · {_fg(s['added'])}●{_fg(u['fg_subtle'])}live)",
+                width,
+                bg,
+            )
+        )
+        sel_set = set(selected_apps)
+        all_selected = sel_set == set(VALID_APPS)
+        live_set = set(live_apps)
+        col_w = max(15, (width - 2) // 2)
+
+        def _fmt_target(idx: int, app_name: str) -> str:
+            num = idx + 1
+            if app_name in sel_set:
+                if all_selected and app_name in masked_apps:
+                    box = f"{_fg(s['warning'])}[⊘]"
+                    name_c = _fg(s["warning"])
+                else:
+                    box = f"{_fg(u['accent'])}[x]"
+                    name_c = _fg(u["fg"])
+                dot = f" {_fg(s['added'])}●" if app_name in live_set else ""
+            else:
+                box = f"{_fg(u['fg_subtle'])}[ ]"
+                name_c = _fg(u["fg_subtle"])
+                dot = ""
+            raw_cell = f"{box} {_fg(u['fg_subtle'])}{num} {name_c}{app_name}{dot}"
+            pad = max(0, col_w - _vis_len(raw_cell))
+            return f"{raw_cell}{' ' * pad}"
+
+        pairs = ((0, 1), (2, 3), (4, 5), (6, None))
+        for i_left, i_right in pairs:
+            left_cell = _fmt_target(i_left, VALID_APPS[i_left])
+            right_cell = _fmt_target(i_right, VALID_APPS[i_right]) if i_right is not None else ""
+            rows.append(_fill(f" {left_cell}{right_cell}", width, bg))
 
     if show_tokens:
         rows.append(_fill(f" {_fg(u['border'])}{'─' * max(1, width - 2)}", width, bg))
@@ -580,26 +658,6 @@ def _build_left_sidebar(
         )
         rows.append(_fill(f" {row_lo}", width, bg))
         rows.append(_fill(f" {row_hi}", width, bg))
-
-    if show_targets:
-        rows.append(_fill(f" {_fg(u['border'])}{'─' * max(1, width - 2)}", width, bg))
-        rows.append(_fill(f" {_fg(u['fg_muted'])}{_BOLD}TARGETS", width, bg))
-        live_set = set(live_apps)
-        scope_set = {app_filter} if app_filter else set(VALID_APPS)
-        chips1: List[str] = []
-        chips2: List[str] = []
-        for idx, app_name in enumerate(VALID_APPS):
-            if app_name not in scope_set:
-                chip = f"{_fg(u['fg_subtle'])}·{app_name}"
-            elif app_filter is None and app_name in masked_apps:
-                chip = f"{_fg(s['warning'])}⊘{app_name}"
-            elif app_name in live_set:
-                chip = f"{_fg(s['added'])}●{app_name}"
-            else:
-                chip = f"{_fg(u['fg_muted'])}○{app_name}"
-            (chips1 if idx < 4 else chips2).append(chip)
-        rows.append(_fill(" " + "  ".join(chips1), width, bg))
-        rows.append(_fill(" " + "  ".join(chips2), width, bg))
 
     while len(rows) < height:
         rows.append(_fill("", width, bg))
@@ -687,7 +745,8 @@ def render_picker_frame(
     catalog: PaletteCatalog,
     cursor: int,
     active_id: Optional[str],
-    app_filter: Optional[str],
+    app_filter: Optional[str] = None,
+    selected_apps: Optional[Sequence[str]] = None,
     live_enabled: bool,
     live_apps: Sequence[str],
     masked_apps: Mapping[str, str],
@@ -706,7 +765,23 @@ def render_picker_frame(
     cols = max(56, cols)
     rows_total = max(16, rows_total)
 
-    scope_label = f"--app {app_filter}" if app_filter else "all apps"
+    if selected_apps is not None:
+        sel_ordered = tuple(a for a in VALID_APPS if a in set(selected_apps))
+    elif app_filter is not None:
+        sel_ordered = (app_filter,)
+    else:
+        sel_ordered = VALID_APPS
+
+    all_selected = len(sel_ordered) == len(VALID_APPS)
+    if all_selected:
+        scope_label = "all 7 apps"
+    elif not sel_ordered:
+        scope_label = "no apps selected"
+    elif len(sel_ordered) <= 3:
+        scope_label = ", ".join(sel_ordered)
+    else:
+        scope_label = f"{len(sel_ordered)}/{len(VALID_APPS)} apps"
+
     live_label = f"live: {', '.join(live_apps)}" if (live_enabled and live_apps) else "live: off"
     prov = "private (shadows repo)" if pal.id in catalog.shadowed_ids else pal.source
 
@@ -725,14 +800,14 @@ def render_picker_frame(
     body_rows: List[str] = []
 
     if cols >= 92:
-        left_w = min(42, max(34, cols // 3))
+        left_w = min(42, max(36, cols // 3))
         right_w = cols - left_w - 1
         left_rows = _build_left_sidebar(
             ordered_ids=ordered_ids,
             catalog=catalog,
             cursor=cursor,
             active_id=active_id,
-            app_filter=app_filter,
+            selected_apps=sel_ordered,
             live_apps=live_apps,
             masked_apps=masked_apps,
             width=left_w,
@@ -753,7 +828,7 @@ def render_picker_frame(
                 catalog=catalog,
                 cursor=cursor,
                 active_id=active_id,
-                app_filter=app_filter,
+                selected_apps=sel_ordered,
                 live_apps=live_apps,
                 masked_apps=masked_apps,
                 width=cols,
@@ -770,7 +845,7 @@ def render_picker_frame(
         info_txt = f" {_fg(u['fg_muted'])}{status_msg}"
     else:
         mask_note = ""
-        if masked_apps and app_filter is None:
+        if masked_apps and all_selected:
             mtxt = ", ".join(f"{a}={v}" for a, v in sorted(masked_apps.items()))
             mask_note = f"  {_fg(s['warning'])}│ masked: {mtxt}"
         info_txt = f" {_fg(u['fg_muted'])}{pal.description}{mask_note}"
@@ -781,10 +856,12 @@ def render_picker_frame(
         return f"{_bg(u['bg_hover'])}{_fg(u['accent'])}{_BOLD} {k} {_RESET}{_bg(u['bg_surface'])}{_fg(u['fg_muted'])} {label}"
 
     ft_left = (
-        f" {_cap('↑/↓ j/k', 'Move')}  "
-        f"{_cap('Enter', 'Save local')}  "
-        f"{_cap('s', 'Save shared')}  "
-        f"{_cap('Esc/q', 'Cancel')}"
+        f" {_cap('↑/↓', 'Move')} "
+        f"{_cap('1-7', 'Targets')} "
+        f"{_cap('a', 'All')} "
+        f"{_cap('Enter', 'Local')} "
+        f"{_cap('s', 'Shared')} "
+        f"{_cap('Esc', 'Cancel')}"
     )
     ft_right = f"{_fg(u['fg_subtle'])}bg {u['bg']} · accent {u['accent']} "
     ft_gap = max(1, cols - _vis_len(ft_left) - _vis_len(ft_right))
@@ -842,20 +919,25 @@ def run_picker(
         )
         cursor = ordered_ids.index(active_id) if active_id in ordered_ids else 0
 
-        scope_apps: Tuple[str, ...] = (app,) if app is not None else VALID_APPS
-        live_apps: Tuple[str, ...] = (
-            ()
-            if no_live
-            else tuple(a for a in scope_apps if a in LIVE_PREVIEW_APPS)
-        )
-        osc_mode = "none" if no_live else detect_osc_mode(env_map, scope_apps)
-        # If local.apps[osc_target] masks default while picking globally, skip OSC
-        if app is None and osc_mode in ("ghostty", "shell") and osc_mode in local.apps_dict():
-            osc_mode = "none"
+        selected_set = {app} if app is not None else set(VALID_APPS)
+        all_live_apps: Tuple[str, ...] = () if no_live else tuple(a for a in VALID_APPS if a in LIVE_PREVIEW_APPS)
+
+        def _current_live_apps() -> Tuple[str, ...]:
+            if no_live:
+                return ()
+            return tuple(a for a in VALID_APPS if a in selected_set and a in LIVE_PREVIEW_APPS)
+
+        def _current_osc_mode() -> str:
+            if no_live:
+                return "none"
+            mode = detect_osc_mode(env_map, selected_set)
+            if selected_set == set(VALID_APPS) and mode in ("ghostty", "shell") and mode in local.apps_dict():
+                return "none"
+            return mode
 
         pre_pick_shell_palette = catalog.palettes[initial_eff.per_app["shell"]]
-        tx = PreviewTransaction(ctx=ctx, scope_apps=scope_apps, live_apps=live_apps)
-        if not no_live and live_apps:
+        tx = PreviewTransaction(ctx=ctx, scope_apps=VALID_APPS, live_apps=all_live_apps)
+        if not no_live and all_live_apps:
             tx.capture_initial()
 
         cancelled_by_signal = {"flag": False}
@@ -875,24 +957,44 @@ def run_picker(
         action = "cancel"
         commit_scope = "local"
         osc_touched = False
+        last_osc_mode = "none"
         rollback_warnings: List[str] = []
         error_msg: Optional[str] = None
         pending_preview_at: Optional[float] = None
 
         def _flush_live_preview(idx: int) -> None:
-            nonlocal osc_touched
+            nonlocal osc_touched, last_osc_mode
             cand_id = ordered_ids[idx]
-            if live_apps:
+            cur_live = _current_live_apps()
+            if cur_live:
                 tx.preview_candidate(
                     cand_id,
                     shared=shared,
                     local=local,
                     catalog=catalog,
-                    app_filter=app,
+                    selected_apps=selected_set,
                 )
-            if osc_mode != "none":
-                _safe_write_tty(out_stream, build_osc_palette_seq(catalog.palettes[cand_id], osc_mode))
+            cur_osc = _current_osc_mode()
+            if cur_osc != "none":
+                _safe_write_tty(out_stream, build_osc_palette_seq(catalog.palettes[cand_id], cur_osc))
                 osc_touched = True
+                last_osc_mode = cur_osc
+
+        def _reconcile_after_toggle(removed_apps: Iterable[str]) -> None:
+            nonlocal osc_touched, last_osc_mode, pending_preview_at
+            rem_live = [a for a in removed_apps if a in LIVE_PREVIEW_APPS]
+            if rem_live:
+                tx.rollback_apps(rem_live)
+            cur_osc = _current_osc_mode()
+            if osc_touched and cur_osc == "none" and last_osc_mode != "none":
+                _safe_write_tty(
+                    out_stream,
+                    build_osc_reset_seq(last_osc_mode, restore_shell_palette=pre_pick_shell_palette),
+                )
+                osc_touched = False
+                last_osc_mode = "none"
+            if not no_live and selected_set:
+                pending_preview_at = time.monotonic() + DEBOUNCE_SECONDS
 
         try:
             for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -923,9 +1025,9 @@ def run_picker(
                     catalog=catalog,
                     cursor=cursor,
                     active_id=active_id,
-                    app_filter=app,
+                    selected_apps=tuple(a for a in VALID_APPS if a in selected_set),
                     live_enabled=not no_live,
-                    live_apps=live_apps,
+                    live_apps=_current_live_apps(),
                     masked_apps=local.apps_dict(),
                     error_msg=error_msg,
                 )
@@ -978,12 +1080,35 @@ def run_picker(
                     cursor = min(len(ordered_ids) - 1, cursor + 5)
                     if not no_live:
                         pending_preview_at = time.monotonic() + DEBOUNCE_SECONDS
+                elif key.startswith("toggle:"):
+                    t_idx = int(key.split(":", 1)[1])
+                    target_app = VALID_APPS[t_idx]
+                    if target_app in selected_set:
+                        selected_set.remove(target_app)
+                        _reconcile_after_toggle([target_app])
+                    else:
+                        selected_set.add(target_app)
+                        _reconcile_after_toggle([])
+                elif key == "toggle_all":
+                    if selected_set == set(VALID_APPS):
+                        removed = list(selected_set)
+                        selected_set.clear()
+                        _reconcile_after_toggle(removed)
+                    else:
+                        selected_set.update(VALID_APPS)
+                        _reconcile_after_toggle([])
                 elif key == "enter":
+                    if not selected_set:
+                        error_msg = "select at least one target first (press 1-7 or 'a')"
+                        continue
                     pending_preview_at = None
                     action = "commit"
                     commit_scope = "local"
                     break
                 elif key == "save_shared":
+                    if not selected_set:
+                        error_msg = "select at least one target first (press 1-7 or 'a')"
+                        continue
                     cand_id = ordered_ids[cursor]
                     if not catalog.is_repo_shared_eligible(cand_id):
                         error_msg = (
@@ -1015,10 +1140,10 @@ def run_picker(
                     pass
 
             if action != "commit":
-                if osc_touched:
+                if osc_touched and last_osc_mode != "none":
                     _safe_write_tty(
                         out_stream,
-                        build_osc_reset_seq(osc_mode, restore_shell_palette=pre_pick_shell_palette),
+                        build_osc_reset_seq(last_osc_mode, restore_shell_palette=pre_pick_shell_palette),
                     )
                 rollback_warnings = tx.rollback()
 
@@ -1027,42 +1152,73 @@ def run_picker(
                 sys.stderr.write(f"warning: {w}\n")
             return 0
 
-        # Commit selected palette[cursor] through the canonical save + apply_effective path
+        # Roll back any live-preview target that was unchecked before commit
+        unchecked_live = [a for a in all_live_apps if a not in selected_set]
+        if unchecked_live:
+            for w in tx.rollback_apps(unchecked_live):
+                sys.stderr.write(f"warning: {w}\n")
+
+        # Commit selected palette[cursor] for checked targets through canonical save + apply_effective
         chosen_id = ordered_ids[cursor]
+        ordered_selected = tuple(a for a in VALID_APPS if a in selected_set)
+        save_all_as_default = len(ordered_selected) == len(VALID_APPS)
+
         if commit_scope == "shared":
-            shared = with_updated_selection(shared, palette_id=chosen_id, app=app)
+            if save_all_as_default:
+                shared = with_updated_selection(shared, palette_id=chosen_id, app=None)
+            else:
+                for target_app in ordered_selected:
+                    shared = with_updated_selection(shared, palette_id=chosen_id, app=target_app)
             save_shared_config(ctx.repo_root, shared)
         else:
-            local = with_updated_selection(local, palette_id=chosen_id, app=app)
+            if save_all_as_default:
+                local = with_updated_selection(local, palette_id=chosen_id, app=None)
+            else:
+                for target_app in ordered_selected:
+                    local = with_updated_selection(local, palette_id=chosen_id, app=target_app)
             save_local_config(ctx.xdg_config_home, ctx.repo_root, local)
 
         final_eff = resolve_effective(shared, local, catalog)
-        masks = detect_masked_warnings(
-            final_eff,
-            scope=commit_scope,
-            target_app=app,
-            saved_palette=chosen_id,
-        )
+        masks: List[str] = []
+        if save_all_as_default:
+            masks.extend(
+                detect_masked_warnings(
+                    final_eff,
+                    scope=commit_scope,
+                    target_app=None,
+                    saved_palette=chosen_id,
+                )
+            )
+        else:
+            for target_app in ordered_selected:
+                masks.extend(
+                    detect_masked_warnings(
+                        final_eff,
+                        scope=commit_scope,
+                        target_app=target_app,
+                        saved_palette=chosen_id,
+                    )
+                )
         for w in list(final_eff.warnings) + masks:
             sys.stderr.write(f"warning: {w}\n")
 
-        results = apply_effective(ctx, final_eff, catalog, apps=scope_apps)
+        results = apply_effective(ctx, final_eff, catalog, apps=ordered_selected)
 
         # Reconcile terminal OSC to the effective committed terminal palette (accounting for masks)
-        if osc_mode == "ghostty":
+        final_osc_mode = _current_osc_mode()
+        if final_osc_mode == "ghostty":
             eff_ghostty = catalog.palettes[final_eff.per_app["ghostty"]]
             ghostty_res = next((r for r in results if r.app == "ghostty"), None)
             if ghostty_res is not None and not ghostty_res.hints:
-                # Ghostty reloaded config via SIGUSR2 -> reset OSC overrides so config owns colors
                 _safe_write_tty(out_stream, build_osc_reset_seq("ghostty"))
             elif osc_touched:
-                # Ghostty didn't auto-reload -> leave current window showing effective committed palette
                 _safe_write_tty(out_stream, build_osc_palette_seq(eff_ghostty, "ghostty"))
-        elif osc_mode == "shell":
+        elif final_osc_mode == "shell":
             eff_shell = catalog.palettes[final_eff.per_app["shell"]]
             _safe_write_tty(out_stream, build_osc_palette_seq(eff_shell, "shell"))
 
         from theme.cli import _print_results
 
-        print(f"Saved {commit_scope} selection: {chosen_id}" + (f" (--app {app})" if app else ""))
+        scope_suffix = "" if save_all_as_default else f" (targets: {', '.join(ordered_selected)})"
+        print(f"Saved {commit_scope} selection: {chosen_id}{scope_suffix}")
         return _print_results(results)

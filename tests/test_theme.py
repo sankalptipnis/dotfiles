@@ -856,6 +856,40 @@ class InteractivePickerTests(unittest.TestCase):
                 if rows >= 34:
                     self.assertIn("terminal & config", frame)
 
+    def test_picker_interactive_target_toggling_and_subset_commit(self) -> None:
+        self.assertEqual(parse_key_bytes(b"1"), "toggle:0")
+        self.assertEqual(parse_key_bytes(b"7"), "toggle:6")
+        self.assertEqual(parse_key_bytes(b"a"), "toggle_all")
+
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            ctx.t3_userdata_dir.mkdir(parents=True)
+            # Start with all 7 selected; press 'a' (clears all 7), 'enter' (inline error!),
+            # then 'toggle:3' (zed) + 'toggle:6' (t3), move to 'home' (blume), debounce (None),
+            # uncheck 'toggle:6' (t3 immediately rolls back!), then 'enter' (saves ONLY [apps].zed = blume!)
+            keys = iter(["toggle_all", "enter", "toggle:3", "toggle:6", "home", None, "toggle:6", "enter"])
+            out = io.StringIO()
+            with mock.patch("theme.picker.time.monotonic", side_effect=[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0]):
+                with mock.patch("sys.stdout", io.StringIO()):
+                    rc = run_picker(
+                        ctx,
+                        stdout=out,
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: next(keys, "cancel"),
+                    )
+            self.assertEqual(rc, 0)
+            self.assertIn("select at least one target first", out.getvalue())
+            # T3 was live-previewed then unchecked -> rolled back (did not exist before, so unlinked!)
+            self.assertFalse(ctx.t3_active_path.exists())
+            # Ghostty & shell were never checked -> untouched
+            self.assertFalse(ctx.ghostty_theme_path.exists())
+            self.assertFalse(ctx.shell_palette_path.exists())
+            # Only [apps].zed saved locally; local default stays None!
+            local_doc, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertIsNone(local_doc.default)
+            self.assertEqual(local_doc.apps_dict(), {"zed": "blume"})
+            self.assertTrue(ctx.zed_theme_path.is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
