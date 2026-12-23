@@ -1,28 +1,128 @@
-# Palettes (`themes/`)
+# `bin/theme` — Unified Theme & Palette Switcher
 
-Single-source-of-truth dark TOML color palettes rendered by `bin/theme` across Ghostty, shell ANSI (`palette.sh`), `bat`/`git-delta`, Zed, Sublime Text, VS Code, and T3 Code (two-layer composition: UI base theme + injected code/diff/terminal palette).
+Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one dark TOML palette across **Ghostty**, **shell ANSI**, **`bat`/`git-delta`**, **Zed**, **Sublime Text**, **VS Code**, and **T3 Code** — with interactive live preview and per-app overrides.
 
-## How It Works (Two Rules)
-1. **Every app follows your Main theme**, unless you give that app its own theme.
-2. **This machine's file (`~/.config/dot/theme.toml`) is used if it exists**; otherwise the repo starter (`themes/active.toml`) is used. Interactive `theme` and `theme set` only touch `~/.config/dot/theme.toml`, so switching themes never dirties Git.
+```text
+  Inputs (Git + private)          Machine selection (local)            Generated outputs (installed apps only)
+  ──────────────────────          ─────────────────────────            ───────────────────────────────────────
+  themes/palettes/*.toml (9) ─┐                                    ┌─► T3 Code   ~/.t3/userdata/themes/dot-active.json
+  ~/.config/dot/palettes/    ─┼─► ~/.config/dot/theme.toml ──► bin/theme ─► VS Code   ~/.vscode/extensions/dot.dot-theme-*/themes/dot-active.json
+  t3/themes/t3-clawd-custom  ─┘   (seed: themes/active.toml)       ├─► Sublime   Packages/Dot/dot-active.sublime-color-scheme
+                                                                   ├─► Zed       ~/.config/zed/themes/dot-active.json
+                                                                   ├─► bat/delta ~/.config/bat/themes/dot-active.tmTheme (+ cache & config)
+                                                                   ├─► Ghostty   ~/.config/ghostty/themes/dot-active
+                                                                   └─► Shell     ~/.config/dot/palette.sh
+```
 
-## Layout
-- `active.toml` — Git-tracked starter seed (`default`, `t3_base`) for fresh machines and `theme reset`. Updated deliberately via `theme seed <palette>` (repo palettes only).
-- `palettes/*.toml` — Open / custom dark palettes tracked in Git (`classic`, `dark-modern`, `monokai-night`, `monokai-pro`, `monokai-pro-spectrum`, `monokai-sublime`, `catppuccin-mocha-transparent`, `blume`, `dracula`).
-- `${XDG_CONFIG_HOME:-~/.config}/dot/palettes/*.toml` — Optional **private local overlay** (not in Git) for licensed/personal palettes such as **Dracula Pro**, **Dracula Pro Van Helsing**, and **Nosferatu** variants.
-- `${XDG_CONFIG_HOME:-~/.config}/dot/theme.toml` — Machine-local theme settings (`default`, optional `t3_base`, optional `[apps]` exceptions).
+---
 
-## Quick Commands
-- `theme` — Open the interactive switcher (`↑/↓` palette, `←/→` or `0–7` switch between `Main` and any app, `Space` select & keep browsing, `Enter` apply all, `Esc` cancel, `?` help)
-- `theme list` / `theme status` — Browse palettes with swatches or inspect active themes
-- `theme set <id>` / `theme set <id> --app shell` / `theme set <id> --all`
-- `theme follow shell` / `theme follow --all` — Make app(s) follow the main theme again
-- `theme reset` — Remove `~/.config/dot/theme.toml` and return to the repo seed
-- `theme seed <id>` — Update tracked `themes/active.toml`
+## 1. Mental Model (Two Rules)
 
-## Palette Schema
+1. **Every app follows your `Main` theme**, unless you give that app its own theme under `[apps]`.
+2. **This machine's file (`~/.config/dot/theme.toml`) owns live state once created.** `themes/active.toml` is strictly the starter seed for fresh machines and `theme reset`.
+   - `theme`, `theme set`, `theme follow`, `theme reset`, and `theme t3-base` **never touch Git-tracked files**.
+   - Only the explicit CLI command `theme seed` updates `themes/active.toml`.
+
+---
+
+## 2. Usage & Commands
+
+### Interactive Switcher (`theme` / `theme pick`)
+- **`↑ / ↓` (`j / k`, `PgUp / PgDn`, `g / G`)** — Browse palettes with debounced live preview (`zed`, `sublime`, `t3`, and local terminal OSC where applicable).
+- **`← / →` (`h / l`, `Tab`, `0–7`)** — Switch between **`Main`** (`0`) and any individual app tab (`1–7`). App tabs include Row 0 **`↩ Follow main (<main>)`** to drop an exception.
+- **`Space`** — Stage the active tab's selection and **stay open** to edit more tabs (staged tabs show `+` in green and keep their live preview across tab switches).
+- **`Enter`** — Save all staged choices **plus** the active tab to `~/.config/dot/theme.toml`, apply to installed targets, and exit.
+- **`Esc` / `q` / `Ctrl-C`** — Cancel everything: leaves `~/.config/dot/theme.toml` untouched and rolls back every live-previewed file and terminal OSC color.
+- **`?`** — Quick guide overlay.
+
+### CLI Commands
+| Command | Effect |
+| :--- | :--- |
+| `theme` / `theme pick [--app APP] [--no-live]` | Open the interactive tabbed switcher (optionally focused on one app tab). |
+| `theme list [--swatch \| --no-swatch]` | List built-in and private palettes with color swatches. |
+| `theme status` | Show `Main`, starter `Seed` (if different), `T3 UI` base, every target's mode/sync state, and diagnostics. |
+| `theme set <id>` | Change `Main` theme locally (preserves existing per-app exceptions). |
+| `theme set <id> --all` | Change `Main` theme locally **and** clear all per-app exceptions. |
+| `theme set <id> --app a[,b]` | Give specific app(s) their own theme. |
+| `theme follow <app...> \| --all` | Return app(s) to following `Main`. |
+| `theme apply [--app a[,b]] [-v]` | Re-render generated files without changing config (`-v` prints per-target file paths). |
+| `theme reset` | Delete `~/.config/dot/theme.toml` and fall back to the repo starter seed (`themes/active.toml`). |
+| `theme seed [<id> \| --from-local] [--t3-base <id>]` | Update Git-tracked `themes/active.toml` (CLI-only; rejects private and private-shadowed IDs). |
+| `theme t3-base <id \| default>` | Change this machine's T3 Code UI base theme JSON (or `"default"` synthetic dark base). |
+
+### Output Conventions
+- Green **`✓ Updated`** — apps whose generated files changed (including live-previewed apps changed during `theme pick`).
+- Yellow **`● Unchanged`** — apps left untouched, always grouped with the exact reason:
+  - `(own theme: <id>)` — kept on a per-app exception
+  - `(already on <id>)` — already matched the target palette
+  - `(not installed)` — skipped because the app isn't installed on this machine
+- Cyan **`→ Reload`** — OS-aware reload hints (`Cmd+Shift+,` on macOS, `Ctrl+Shift+,` on Linux) shown only when an installed app changed and couldn't auto-reload.
+
+---
+
+## 3. Target Apps, Install Detection & Reload Behavior
+
+Every app's Git-tracked config points once at **`Dot Active`** / **`dot-active`**, so switching palettes never edits tracked dotfiles. Apps not installed on the current machine are cleanly skipped (no orphan files, no reload hints).
+
+| Target | Generated output(s) | Install detection (macOS / Linux) | Reload behavior |
+| :--- | :--- | :--- | :--- |
+| **`ghostty`** | `~/.config/ghostty/themes/dot-active` (included by `ghostty/config`) | `ghostty` binary or `Ghostty.app` | Auto-reloads via `SIGUSR2` on Ghostty 1.2+; otherwise prints reload shortcut |
+| **`shell`** | `~/.config/dot/palette.sh` (sourced by `shell/.palette.sh`) | Always available | Live OSC 4 in picker & new shells; run `apply_palette` in existing shells |
+| **`bat`** | `~/.config/bat/themes/dot-active.tmTheme`, `~/.cache/bat/themes.bin`, `~/.config/bat/config`, `~/.config/dot/delta.gitconfig` | `bat` / `batcat` binary (`delta` wired independently if present) | Rebuilds `bat cache --build` automatically; takes effect immediately |
+| **`zed`** | `~/.config/zed/themes/dot-active.json` | `zed` / `zeditor` binary, `Zed.app`, `~/.local/zed.app`, or Flatpak `dev.zed.Zed` | Live-reloads immediately |
+| **`sublime`** | `Packages/Dot/dot-active.sublime-color-scheme` + `Packages/Dot/Preferences.sublime-settings` | `subl` / `sublime_text`, `Sublime Text.app`, `/opt/sublime_text`, or Flatpak | Live-reloads immediately *(unless `Packages/User/Preferences.sublime-settings` hardcodes `color_scheme`; `theme status` checks this)* |
+| **`vscode`** | Installs local VSIX `dot.dot-theme` once, then updates `themes/dot-active.json` in place | `code` CLI (reports `code CLI not in PATH` if `.app` exists without CLI) | Best-effort `_watch: true`; run `Developer: Reload Window` if needed |
+| **`t3`** | `~/.t3/userdata/themes/dot-active.json` (regular file, `O_NOFOLLOW`-safe) | `${T3CODE_HOME:-~/.t3}/userdata` directory | Live-reloads immediately via T3 server folder watcher |
+
+### Integrated Terminals (`shell` vs. Host App)
+For terminals embedded inside **T3 Code**, **VS Code**, and **Zed**, colors split cleanly into two halves:
+1. **Background, default text, cursor & selection** → set by the **host app's tab** (`t3`, `vscode`, `zed`).
+2. **16 ANSI colors (`0..15` — prompt, `eza`/`ls`, `git`, CLI tools)** → set by the **`shell` tab** (`~/.config/dot/palette.sh`) via OSC 4 whenever a local interactive Bash shell opens.
+   - **Ghostty** intentionally skips `shell/.palette.sh` so the **`ghostty` tab** stays authoritative for all colors in Ghostty.
+   - SSH sessions, `tmux`, `screen`, and `TERM=dumb|linux` also skip OSC 4.
+   - **T3 Code quirk:** when T3 live-reloads `dot-active.json`, it resets its embedded terminal's ANSI colors to defaults — run `apply_palette` in that shell (or open a new terminal tab) to restore your `shell` palette.
+
+---
+
+## 4. How T3 Code Themes Work (Server, Clients & Composition)
+
+### Server-to-Client Theme Model
+Each machine running T3 Code runs a **server (environment)** that serves one or more **clients** (desktop app, web browsers, mobile apps):
+
+1. **Theme folder (`~/.t3/userdata/themes/*.json`) — one-way catalog:**
+   - The T3 server watches this folder (`~100 ms` debounce, regular files only — symlinks are rejected via `O_NOFOLLOW`) and streams every valid `.json` over WebSocket to connected clients (`t3code:environment-themes:v1`).
+   - Dropping a **new** `.json` file into this folder adds it to **Settings → Theme**, but does **not** switch your active theme by itself.
+   - Editing the `.json` file of a theme your client is **already using** (such as `dot-active.json`) live-reloads that client immediately.
+   - Sync is **one-way only** (server folder → app menu). Custom themes imported or created inside the app's UI live in client `localStorage` (`t3code:themes:v1`) and are **not** written back to `~/.t3/userdata/themes/`.
+2. **Server default (`defaultTheme` + `defaultThemeSetAt` in `~/.t3/userdata/settings.json`) — last-change-wins:**
+   - Updated by `t3 theme set <id>` (or `t3_theme_set`). Each call stamps a fresh `defaultThemeSetAt` timestamp.
+   - Same-machine desktop and web clients apply a given `theme@timestamp` **once** and record it in `localStorage`. Remote desktop/mobile apps on other machines are **not** switched.
+   - If you then pick a different theme in **Settings → Theme**, your client stays on your local choice across restarts (ignoring the already-applied timestamp) until a newer `t3 theme set` push arrives.
+3. **Pruning old themes:**
+   - Nothing auto-prunes `~/.t3/userdata/themes/` (`t3 theme clear` only unsets `defaultTheme`, and `bin/theme` never deletes other files). Delete unwanted `.json` files directly (`rm ~/.t3/userdata/themes/<name>.json`) and the server watcher removes them from Settings → Theme. *(T3 Nightly caps this folder at 32 files.)*
+
+### How `bin/theme` Composes `dot-active.json`
+- **`bin/theme` only writes `~/.t3/userdata/themes/dot-active.json`** — it never edits `settings.json`, never runs `t3 theme set`, and never touches other theme files.
+- **Stay on `Dot Active` in T3 Code** (set once via `t3 theme set dot-active` or Settings → Theme) so every palette switch live-reloads automatically.
+- **Two-layer composition:** `bin/theme` starts from a complete, standalone dark T3 theme — by default [`t3/themes/t3-clawd-custom.json`](../t3/themes/t3-clawd-custom.json) (whose 8 layout CSS sections are mirrored in human-readable [`t3/themes/clawd-layout.css`](../t3/themes/clawd-layout.css)), or another base selected via `theme t3-base <id>` — leaves its entire UI, light variant, and layout CSS intact, and **only** injects:
+  1. The **6 embedded color keys** (`codeBackground`, `codeForeground`, `terminalBackground`, `terminalForeground`, `terminalCursor`, `terminalSelection`).
+  2. The **3 dark diff override variables** (`--diffs-addition/deletion/modified-color-override`).
+  3. A regenerated **`syntax.dark`** token table (forward-compatible for native published-theme syntax support).
+  4. A delimited **`/* >>> bin/theme:dot-active <<< */` CSS block** remapping Shiki chat code-block & diff token colors (plus a subtle code-block border when `ui.bg` vs. base canvas contrast `< 1.06`).
+- **Editing T3 Clawd UI/layout:** Always edit [`t3/themes/t3-clawd-custom.json`](../t3/themes/t3-clawd-custom.json) (and keep [`t3/themes/clawd-layout.css`](../t3/themes/clawd-layout.css) in sync — verified by `tests/test_theme.py`), then run **`bin/theme apply --app t3`**. **Never** hand-edit `~/.t3/userdata/themes/dot-active.json`, because `bin/theme` overwrites it on every run.
+- **Note on Shadow DOM viewers:** Chat markdown code blocks recolor live via Shiki CSS rules; T3's `@pierre/diffs` files/diff viewer renders inside Shadow DOM where `codeBackground` updates live via CSS custom properties while syntax tokens await native published `syntax` loading in T3 Nightly.
+
+---
+
+## 5. Palettes & Schema
+
+### Built-In vs. Private Overlay
+- **Built-in (`themes/palettes/*.toml`, 9 tracked in Git):** `blume`, `catppuccin-mocha-transparent`, `classic`, `dark-modern`, `dracula`, `monokai-night`, `monokai-pro`, `monokai-pro-spectrum`, `monokai-sublime`.
+- **Private local overlay (`${XDG_CONFIG_HOME:-~/.config}/dot/palettes/*.toml`, never in Git):** Licensed or personal palettes (e.g., Dracula Pro, Van Helsing, Nosferatu variants). Private IDs work everywhere locally and are blocked from `theme seed` so tracked `themes/active.toml` never breaks on another machine.
+
+### Palette TOML Schema
 Every palette defines four tables with uppercase 6-digit `#RRGGBB` hex values:
-- `[meta]` — `id` (must match filename stem), `name`, `appearance` (`"dark"`), `description`
-- `[ui]` — `bg`, `bg_chrome`, `bg_surface`, `bg_hover`, `border`, `selection`, `fg`, `fg_muted`, `fg_subtle`, `accent`, `accent_hover`, `accent_fg`, `cursor`
-- `[syntax]` — `comment`, `string`, `number`, `constant`, `keyword`, `function`, `type`, `variable`, `parameter`, `property`, `operator`, `punctuation`, `error`, `warning`, `added`, `deleted`, `modified`
-- `[ansi]` — `c0`..`c15` (16 standard + bright ANSI terminal slots)
+- **`[meta]`** — `id` (must match filename stem), `name`, `appearance` (`"dark"`), `description`
+- **`[ui]`** — `bg`, `bg_chrome`, `bg_surface`, `bg_hover`, `border`, `selection`, `fg`, `fg_muted`, `fg_subtle`, `accent`, `accent_hover`, `accent_fg`, `cursor`
+- **`[syntax]`** — `comment`, `string`, `number`, `constant`, `keyword`, `function`, `type`, `variable`, `parameter`, `property`, `operator`, `punctuation`, `error`, `warning`, `added`, `deleted`, `modified`
+- **`[ansi]`** — `c0`..`c15` (16 standard + bright ANSI terminal slots)
