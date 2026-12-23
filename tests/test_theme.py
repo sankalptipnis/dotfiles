@@ -196,6 +196,7 @@ class PaletteCatalogTests(unittest.TestCase):
                     "monokai-night",
                     "monokai-pro",
                     "monokai-pro-spectrum",
+                    "monokai-sublime",
                     "catppuccin-mocha-transparent",
                     "blume",
                     "dracula",
@@ -767,7 +768,10 @@ class TabbedPickerTests(unittest.TestCase):
             self.assertEqual(d2.default, "blume")
             self.assertEqual(d2.apps_dict(), {"shell": "classic"})
 
-            # Journey 3: Switch Main to end (monokai-pro-spectrum) -> shell stays on classic!
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            last_pid = cat.ordered_ids()[-1]
+
+            # Journey 3: Switch Main to end (last_pid) -> shell stays on classic!
             with mock.patch("sys.stdout", io.StringIO()):
                 keys3 = iter(["end", "enter"])
                 self.assertEqual(
@@ -775,10 +779,10 @@ class TabbedPickerTests(unittest.TestCase):
                     0,
                 )
             d3, _ = load_local_config(local_config_path(ctx.xdg_config_home))
-            self.assertEqual(d3.default, "monokai-pro-spectrum")
+            self.assertEqual(d3.default, last_pid)
             self.assertEqual(d3.apps_dict(), {"shell": "classic"})
 
-            # Equal-value exception preserved: pick monokai-pro-spectrum explicitly on t3 tab (tab:7)
+            # Equal-value exception preserved: pick last_pid explicitly on t3 tab (tab:7)
             with mock.patch("sys.stdout", io.StringIO()):
                 keys_eq = iter(["tab:7", "end", "enter"])
                 self.assertEqual(
@@ -786,7 +790,7 @@ class TabbedPickerTests(unittest.TestCase):
                     0,
                 )
             d_eq, _ = load_local_config(local_config_path(ctx.xdg_config_home))
-            self.assertEqual(d_eq.apps_dict()["t3"], "monokai-pro-spectrum")
+            self.assertEqual(d_eq.apps_dict()["t3"], last_pid)
 
             # Tab switching discards uncommitted live preview from previous tab
             orig_zed_bytes = ctx.zed_theme_path.read_bytes()
@@ -913,10 +917,11 @@ class TabbedPickerTests(unittest.TestCase):
             self.assertNotEqual(observed_mid["zed"], orig_zed)
             self.assertEqual(observed_mid["t3"], orig_t3)
             d_multi, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            last_pid = cat.ordered_ids()[-1]
             self.assertEqual(d_multi.default, "monokai-pro")
             self.assertEqual(
                 d_multi.apps_dict(),
-                {"shell": "classic", "t3": "monokai-pro-spectrum", "zed": "blume"},
+                {"shell": "classic", "t3": last_pid, "zed": "blume"},
             )
             self.assertNotEqual(ctx.zed_theme_path.read_bytes(), orig_zed)
             self.assertNotEqual(ctx.t3_active_path.read_bytes(), orig_t3)

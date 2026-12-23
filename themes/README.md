@@ -8,7 +8,7 @@ Single-source-of-truth dark TOML color palettes rendered by `bin/theme` across G
 
 ## Layout
 - `active.toml` — Git-tracked starter seed (`default`, `t3_base`) for fresh machines and `theme reset`. Updated deliberately via `theme seed <palette>` (repo palettes only).
-- `palettes/*.toml` — Open / custom dark palettes tracked in Git (`classic`, `dark-modern`, `monokai-night`, `monokai-pro`, `monokai-pro-spectrum`, `catppuccin-mocha-transparent`, `blume`, `dracula`).
+- `palettes/*.toml` — Open / custom dark palettes tracked in Git (`classic`, `dark-modern`, `monokai-night`, `monokai-pro`, `monokai-pro-spectrum`, `monokai-sublime`, `catppuccin-mocha-transparent`, `blume`, `dracula`).
 - `${XDG_CONFIG_HOME:-~/.config}/dot/palettes/*.toml` — Optional **private local overlay** (not in Git) for licensed/personal palettes such as **Dracula Pro**, **Dracula Pro Van Helsing**, and **Nosferatu** variants.
 - `${XDG_CONFIG_HOME:-~/.config}/dot/theme.toml` — Machine-local theme settings (`default`, optional `t3_base`, optional `[apps]` exceptions).
 
