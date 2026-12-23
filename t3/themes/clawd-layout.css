@@ -183,6 +183,38 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) {
     }
   }
 }
+div:has(> div.shrink-0 > [aria-label="New thread"]) + div {
+  margin-top: 8px !important;
+  padding: 0 !important;
+  & > :is([data-slot=button], button) {
+    width: 100% !important;
+    height: 30px !important;
+    min-height: 30px !important;
+    padding: 0 10px !important;
+    gap: 8px !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    border-radius: 8px !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    color: var(--pk, var(--o4)) !important;
+    background: color-mix(in srgb, var(--o) 12%, transparent) !important;
+    border: 1px solid color-mix(in srgb, var(--o) 28%, transparent) !important;
+    &:hover {
+      background: color-mix(in srgb, var(--o) 18%, transparent) !important;
+      border-color: color-mix(in srgb, var(--o) 42%, transparent) !important;
+    }
+    & svg {
+      width: 14px !important;
+      height: 14px !important;
+      flex: 0 0 14px;
+    }
+    & > svg:last-of-type {
+      margin-left: auto !important;
+      opacity: 0.75;
+    }
+  }
+}
 [aria-label="Settle thread"] {
   color: var(--o) !important;
   font-weight: 500 !important;
