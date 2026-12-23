@@ -13,6 +13,7 @@ from theme.config import (
     VALID_APPS,
     VALID_APP_SET,
     ConfigError,
+    EffectiveSelection,
     SelectionDoc,
     load_local_config,
     load_shared_config,
@@ -112,47 +113,66 @@ def _print_warnings(warnings: Sequence[str], *, indent: str = "", home: Optional
         sys.stderr.write(f"{indent}{bang} {clean}\n")
 
 
+def _unchanged_reason(
+    r: TargetResult,
+    *,
+    effective: Optional[EffectiveSelection],
+    multi_target: bool,
+    home: Path,
+) -> Tuple[str, str]:
+    """Return `(category, reason_text)` for an unchanged or skipped target."""
+    if r.status == "skipped":
+        return ("skipped", _short_path(r.detail, home))
+    if (
+        effective is not None
+        and multi_target
+        and effective.per_app_source.get(r.app) == "exception"
+    ):
+        return ("exception", f"own theme: {r.palette_id}")
+    return ("same", f"already on {r.palette_id}")
+
+
 def _print_results(
     results: Sequence[TargetResult],
     *,
     home: Optional[Path] = None,
     catalog: Optional[PaletteCatalog] = None,
+    effective: Optional[EffectiveSelection] = None,
     verbose: bool = False,
 ) -> int:
     had_error = False
     h = home if home is not None else Path.home()
+    multi = len(results) > 1
 
     if verbose:
         applied_n = 0
         unchanged_n = 0
-        skipped_n = 0
         error_n = 0
         for r in results:
             if r.status == "applied":
                 applied_n += 1
                 icon = _style("✓", _GREEN, _BOLD)
-                tag = _style("applied  ", _GREEN)
-            elif r.status == "unchanged":
+                tag = _style("updated  ", _GREEN)
+                detail_txt = _short_path(r.detail, h)
+            elif r.status in ("unchanged", "skipped"):
                 unchanged_n += 1
-                icon = _style("·", _DIM)
-                tag = _style("unchanged", _DIM)
-            elif r.status == "skipped":
-                skipped_n += 1
-                icon = _style("-", _DIM)
-                tag = _style("skipped  ", _DIM)
+                icon = _style("●", _YELLOW, _BOLD)
+                tag = _style("unchanged", _YELLOW)
+                _cat, why = _unchanged_reason(r, effective=effective, multi_target=multi, home=h)
+                detail_txt = f"{why}  ({_short_path(r.detail, h)})" if r.status == "unchanged" else why
             else:
                 had_error = True
                 error_n += 1
                 icon = _style("✗", _RED, _BOLD)
                 tag = _style("error    ", _RED, _BOLD)
+                detail_txt = _short_path(r.detail, h)
 
             swatch = ""
             if catalog is not None and r.palette_id in catalog.palettes and _use_color():
                 swatch = _format_palette_swatches(catalog.palettes[r.palette_id], compact=True) + " "
 
-            detail = _short_path(r.detail, h)
-            app_col = _style(f"{r.app:<8}", _BOLD) if r.status in ("applied", "error") else _style(f"{r.app:<8}", _DIM)
-            detail_col = _style(detail, _RED) if r.status == "error" else _style(detail, _DIM)
+            app_col = _style(f"{r.app:<8}", _BOLD) if r.status in ("applied", "error") else _style(f"{r.app:<8}", _YELLOW)
+            detail_col = _style(detail_txt, _RED) if r.status == "error" else _style(detail_txt, _DIM)
             print(f"  {icon} {app_col} {swatch}{r.palette_id:<28} {tag}  {detail_col}")
             if r.warnings:
                 _print_warnings(r.warnings, indent="      ", home=h)
@@ -161,32 +181,42 @@ def _print_results(
 
         parts: List[str] = []
         if applied_n:
-            parts.append(_style(f"{applied_n} applied", _GREEN))
+            parts.append(_style(f"{applied_n} updated", _GREEN))
         if unchanged_n:
-            parts.append(_style(f"{unchanged_n} unchanged", _DIM))
-        if skipped_n:
-            parts.append(_style(f"{skipped_n} skipped", _DIM))
+            parts.append(_style(f"{unchanged_n} unchanged", _YELLOW))
         if error_n:
             parts.append(_style(f"{error_n} error", _RED, _BOLD))
         if parts:
             print(f"\n  {', '.join(parts)}")
         return 1 if had_error else 0
 
-    # Compact, calm default summary
+    # Compact, calm default summary with yellow ● and explicit reasons for unchanged apps
     applied_apps: List[str] = []
-    unchanged_apps: List[str] = []
-    skipped_rows: List[Tuple[str, str]] = []
+    exc_items: List[Tuple[str, str]] = []
+    same_groups: List[Tuple[str, List[str]]] = []
+    skip_groups: List[Tuple[str, List[str]]] = []
     error_rows: List[Tuple[str, str]] = []
     all_warnings: List[str] = []
     all_hints: List[str] = []
 
+    def _add_group(groups: List[Tuple[str, List[str]]], key: str, app_name: str) -> None:
+        for k, apps_list in groups:
+            if k == key:
+                apps_list.append(app_name)
+                return
+        groups.append((key, [app_name]))
+
     for r in results:
         if r.status == "applied":
             applied_apps.append(r.app)
-        elif r.status == "unchanged":
-            unchanged_apps.append(r.app)
-        elif r.status == "skipped":
-            skipped_rows.append((r.app, _short_path(r.detail, h)))
+        elif r.status in ("unchanged", "skipped"):
+            cat, why = _unchanged_reason(r, effective=effective, multi_target=multi, home=h)
+            if cat == "exception":
+                exc_items.append((r.app, why))
+            elif cat == "same":
+                _add_group(same_groups, why, r.app)
+            else:
+                _add_group(skip_groups, why, r.app)
         else:
             had_error = True
             error_rows.append((r.app, _short_path(r.detail, h)))
@@ -198,17 +228,17 @@ def _print_results(
                 all_hints.append(hint)
 
     if applied_apps:
-        unch_note = (
-            _style(f"  (unchanged: {', '.join(unchanged_apps)})", _DIM)
-            if unchanged_apps
-            else ""
-        )
-        print(f"  {_style('✓', _GREEN, _BOLD)} {_style('Updated', _GREEN)}  {', '.join(applied_apps)}{unch_note}")
-    elif unchanged_apps and not error_rows:
-        print(f"  {_style('✓', _GREEN, _BOLD)} {_style('Already up to date', _DIM)}  {', '.join(unchanged_apps)}")
+        print(f"  {_style('✓', _GREEN, _BOLD)} {_style('Updated', _GREEN)}    {', '.join(applied_apps)}")
 
-    for app_name, reason in skipped_rows:
-        print(f"  {_style('·', _DIM)} {_style('Skipped', _DIM)}  {app_name} {_style(f'({reason})', _DIM)}")
+    unch_dot = _style("●", _YELLOW, _BOLD)
+    unch_lbl = _style("Unchanged", _YELLOW)
+    if exc_items:
+        exc_txt = ", ".join(f"{a} {_style(f'({why})', _DIM)}" for a, why in exc_items)
+        print(f"  {unch_dot} {unch_lbl}  {exc_txt}")
+    for why, apps_list in same_groups:
+        print(f"  {unch_dot} {unch_lbl}  {', '.join(apps_list)} {_style(f'({why})', _DIM)}")
+    for why, apps_list in skip_groups:
+        print(f"  {unch_dot} {unch_lbl}  {', '.join(apps_list)} {_style(f'({why})', _DIM)}")
 
     for app_name, err_detail in error_rows:
         print(f"  {_style('✗', _RED, _BOLD)} {_style(app_name, _RED, _BOLD)}  {_style(err_detail, _RED)}")
@@ -218,7 +248,7 @@ def _print_results(
 
     if all_hints:
         joined = " · ".join(all_hints)
-        print(f"  {_style('→', _CYAN)} {_style('Reload', _DIM)}   {_style(joined, _DIM)}")
+        print(f"  {_style('→', _CYAN)} {_style('Reload', _DIM)}     {_style(joined, _DIM)}")
 
     return 1 if had_error else 0
 
@@ -344,7 +374,10 @@ def _cmd_status(ctx: TargetContext) -> int:
         elif state.startswith("drifted"):
             st_col = _style(f"~ {state}", _YELLOW)
         elif state.startswith("skipped"):
-            st_col = _style(f"· {state}", _DIM)
+            reason = state[len("skipped") :].strip()
+            if reason.startswith("(") and reason.endswith(")"):
+                reason = reason[1:-1]
+            st_col = _style(f"● {reason or 'skipped'}", _YELLOW)
         else:
             st_col = _style(f"✗ {state}", _RED, _BOLD)
         print(f"  {_style(f'{app:<8}', _BOLD)} {sw}{pid:<{pad_w}} {src_col} {st_col}")
@@ -363,7 +396,7 @@ def _cmd_apply(ctx: TargetContext, apps: Optional[Tuple[str, ...]], *, verbose: 
         scope_label = ", ".join(apps) if apps else "all 7 targets"
         print(_style(f"Applying theme ({scope_label})", _BOLD))
         results = apply_effective(ctx, effective, catalog, apps=apps)
-        return _print_results(results, home=ctx.home, catalog=catalog, verbose=verbose)
+        return _print_results(results, home=ctx.home, catalog=catalog, effective=effective, verbose=verbose)
 
 
 def _cmd_set(
@@ -396,15 +429,12 @@ def _cmd_set(
         if apps is None:
             suffix = " (all apps)" if clear_all_exceptions else ""
             print(f"{_style('Main theme', _BOLD)} → {sw}{_style(palette_id, _BOLD)}{suffix}")
-            if effective.exceptions:
-                kept = ", ".join(f"{a}={v}" for a, v in sorted(effective.exceptions.items()))
-                print(_style(f"  kept exceptions: {kept} (run 'theme follow <app>' to undo)", _DIM))
         else:
             print(f"{_style(', '.join(apps), _BOLD)} → {sw}{_style(palette_id, _BOLD)}")
 
         _print_warnings(effective.warnings, indent="  ", home=ctx.home)
         results = apply_effective(ctx, effective, catalog, apps=apps)
-        return _print_results(results, home=ctx.home, catalog=catalog)
+        return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
 
 
 def _cmd_follow(ctx: TargetContext, apps: Optional[Tuple[str, ...]], follow_all: bool) -> int:
@@ -435,7 +465,7 @@ def _cmd_follow(ctx: TargetContext, apps: Optional[Tuple[str, ...]], follow_all:
         print(f"{_style(label, _BOLD)} → follows main ({sw}{_style(effective.main_palette, _BOLD)})")
         _print_warnings(effective.warnings, indent="  ", home=ctx.home)
         results = apply_effective(ctx, effective, catalog, apps=apply_apps)
-        return _print_results(results, home=ctx.home, catalog=catalog)
+        return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
 
 
 def _cmd_reset(ctx: TargetContext) -> int:
@@ -449,7 +479,7 @@ def _cmd_reset(ctx: TargetContext) -> int:
             print(f"{_style('Already following repo seed', _DIM)} {_style(f'({lpath} not present)', _DIM)}")
         _print_warnings(effective.warnings, indent="  ", home=ctx.home)
         results = apply_effective(ctx, effective, catalog)
-        return _print_results(results, home=ctx.home, catalog=catalog)
+        return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
 
 
 def _cmd_seed(
@@ -518,7 +548,7 @@ def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
         print(f"{_style('T3 UI base', _BOLD)} → {_style(base_id, _CYAN, _BOLD)}")
         _print_warnings(effective.warnings, indent="  ", home=ctx.home)
         results = apply_effective(ctx, effective, catalog, apps=["t3"])
-        return _print_results(results, home=ctx.home, catalog=catalog)
+        return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
 
 
 def _cmd_pick(ctx: TargetContext, app: Optional[str], no_live: bool) -> int:

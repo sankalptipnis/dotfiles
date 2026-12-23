@@ -1380,13 +1380,10 @@ def run_picker(
                     print(f"{_style(a, _BOLD)} → {_fmt_pal(final_changes[a])}")
         elif None in final_changes or tab_app is None:
             print(f"{_style('Main theme', _BOLD)} → {_fmt_pal(final_eff.main_palette)}")
-            if final_eff.exceptions:
-                kept = ", ".join(f"{a}={v}" for a, v in sorted(final_eff.exceptions.items()))
-                print(_style(f"  kept exceptions: {kept} (run 'theme follow <app>' to undo)", _DIM))
         elif chosen_item == FOLLOW_MAIN_ROW:
             print(f"{_style(tab_app, _BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
         else:
             print(f"{_style(tab_app, _BOLD)} → {_fmt_pal(chosen_item)}")
 
         _print_warnings(final_eff.warnings, indent="  ", home=ctx.home)
-        return _print_results(results, home=ctx.home, catalog=catalog)
+        return _print_results(results, home=ctx.home, catalog=catalog, effective=final_eff)

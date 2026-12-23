@@ -160,7 +160,7 @@ c15 = "#FFFFFF"
     return path
 
 
-def _make_isolated_env(td: str) -> tuple:
+def _make_isolated_env(td: str, *, installed_apps: bool = True) -> tuple:
     root = Path(td)
     repo = root / "repo"
     shutil.copytree(REPO_ROOT / "themes", repo / "themes")
@@ -171,6 +171,11 @@ def _make_isolated_env(td: str) -> tuple:
     xdg_cfg = home / ".config"
     xdg_state = home / ".local" / "state"
     t3_home = home / ".t3"
+    apps_dir = root / "Applications"
+    apps_dir.mkdir()
+    if installed_apps:
+        for bundle in ("Ghostty.app", "Zed.app", "Sublime Text.app"):
+            (apps_dir / bundle).mkdir()
     ctx = TargetContext(
         repo_root=repo,
         home=home,
@@ -179,6 +184,7 @@ def _make_isolated_env(td: str) -> tuple:
         t3code_home=t3_home,
         os_name="macos",
         which=lambda _n, _e=(): None,
+        app_dirs=(apps_dir,),
     )
     return repo, ctx
 
@@ -614,6 +620,8 @@ class TargetsAndCLITests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             ctx.t3_userdata_dir.mkdir(parents=True)
+            (ctx.home / "Applications" / "Zed.app").mkdir(parents=True)
+            (ctx.home / ".local" / "zed.app").mkdir(parents=True)
             _write_fake_palette(ctx.xdg_config_home / "dot" / "palettes", "nosferatu")
             env = {
                 **os.environ,
@@ -956,6 +964,38 @@ class TabbedPickerTests(unittest.TestCase):
             ctx.t3_settings_path.write_text('{"defaultTheme":"t3-clawd-custom"}\n', encoding="utf-8")
             _, warns_clawd = collect_status_diagnostics(ctx, eff_now, cat)
             self.assertTrue(any("t3-clawd-custom.json" in w for w in warns_clawd))
+
+    def test_uninstalled_apps_skipped_and_unchanged_reasons_displayed(self) -> None:
+        from theme.cli import _print_results
+
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td, installed_apps=False)
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            seed = load_shared_config(shared_config_path(repo))
+            local = SelectionDoc(default="dracula", apps=(("shell", "classic"),))
+            eff = resolve_effective(seed, local, cat, local_exists=True)
+
+            # First apply: shell is applied, every other app is not installed
+            res1 = apply_effective(ctx, eff, cat)
+            by_app = {r.app: r for r in res1}
+            self.assertEqual(by_app["shell"].status, "applied")
+            for missing_app in ("ghostty", "bat", "zed", "sublime", "vscode", "t3"):
+                self.assertEqual(by_app[missing_app].status, "skipped")
+                self.assertEqual(by_app[missing_app].detail, "not installed")
+                self.assertEqual(by_app[missing_app].hints, ())
+            self.assertFalse(ctx.ghostty_theme_path.exists())
+            self.assertFalse(ctx.zed_theme_path.exists())
+            self.assertFalse(ctx.sublime_scheme_path.exists())
+
+            # Second apply: shell stays unchanged with reason (own theme: classic)
+            res2 = apply_effective(ctx, eff, cat)
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                self.assertEqual(_print_results(res2, home=ctx.home, catalog=cat, effective=eff), 0)
+            out = buf.getvalue()
+            self.assertIn("Unchanged", out)
+            self.assertIn("shell (own theme: classic)", out)
+            self.assertIn("(not installed)", out)
 
             # 3) Stage Main=blume with Space, then switch to shell and pick Row 0 (Follow main) + Enter
             out_main = io.StringIO()

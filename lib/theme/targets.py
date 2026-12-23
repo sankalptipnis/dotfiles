@@ -83,6 +83,7 @@ class TargetContext:
     os_name: str  # "macos" or "linux"
     which: WhichFn = _default_which
     run_cmd: RunCmdFn = _default_run_cmd
+    app_dirs: Tuple[Path, ...] = ()
 
     @classmethod
     def from_env(cls, repo_root: Path) -> "TargetContext":
@@ -92,6 +93,7 @@ class TargetContext:
         t3_home = Path(os.environ.get("T3CODE_HOME") or (home / ".t3"))
         sys_name = platform.system().lower()
         os_name = "macos" if sys_name == "darwin" else "linux"
+        app_dirs = (Path("/Applications"), home / "Applications") if os_name == "macos" else ()
         return cls(
             repo_root=repo_root,
             home=home,
@@ -99,6 +101,7 @@ class TargetContext:
             xdg_state_home=xdg_state,
             t3code_home=t3_home,
             os_name=os_name,
+            app_dirs=app_dirs,
         )
 
     @property
@@ -290,15 +293,70 @@ def _find_vscode(ctx: TargetContext) -> Optional[str]:
     return ctx.which("code", extra)
 
 
+def _has_macos_app(ctx: TargetContext, app_bundle: str) -> bool:
+    if ctx.os_name != "macos":
+        return False
+    return any((d / app_bundle).is_dir() for d in ctx.app_dirs)
+
+
+def _has_linux_flatpak(ctx: TargetContext, app_id: str) -> bool:
+    if ctx.os_name == "macos":
+        return False
+    return (
+        (ctx.home / ".local" / "share" / "flatpak" / "app" / app_id).is_dir()
+        or (Path("/var/lib/flatpak/app") / app_id).is_dir()
+    )
+
+
 def _find_ghostty(ctx: TargetContext) -> Optional[str]:
     extra = (
-        Path("/Applications/Ghostty.app/Contents/MacOS"),
-        ctx.home / "Applications" / "Ghostty.app" / "Contents" / "MacOS",
+        *(d / "Ghostty.app" / "Contents" / "MacOS" for d in ctx.app_dirs),
         Path("/opt/homebrew/bin"),
         Path("/usr/local/bin"),
+        ctx.home / ".local" / "bin",
+        Path("/snap/bin"),
         Path("/usr/bin"),
     )
     return ctx.which("ghostty", extra)
+
+
+def _is_ghostty_installed(ctx: TargetContext) -> bool:
+    return bool(_find_ghostty(ctx) or _has_macos_app(ctx, "Ghostty.app"))
+
+
+def _is_zed_installed(ctx: TargetContext) -> bool:
+    extra = (
+        *(d / "Zed.app" / "Contents" / "MacOS" for d in ctx.app_dirs),
+        Path("/opt/homebrew/bin"),
+        Path("/usr/local/bin"),
+        ctx.home / ".local" / "bin",
+        Path("/usr/bin"),
+    )
+    if ctx.which("zed", extra) or ctx.which("zeditor", extra):
+        return True
+    if _has_macos_app(ctx, "Zed.app"):
+        return True
+    if ctx.os_name != "macos" and (ctx.home / ".local" / "zed.app").is_dir():
+        return True
+    return _has_linux_flatpak(ctx, "dev.zed.Zed")
+
+
+def _is_sublime_installed(ctx: TargetContext) -> bool:
+    extra = (
+        *(d / "Sublime Text.app" / "Contents" / "SharedSupport" / "bin" for d in ctx.app_dirs),
+        Path("/opt/homebrew/bin"),
+        Path("/usr/local/bin"),
+        ctx.home / ".local" / "bin",
+        Path("/opt/sublime_text"),
+        Path("/usr/bin"),
+    )
+    if ctx.which("subl", extra) or ctx.which("sublime_text", extra):
+        return True
+    if _has_macos_app(ctx, "Sublime Text.app"):
+        return True
+    if ctx.os_name != "macos" and Path("/opt/sublime_text/sublime_text").is_file():
+        return True
+    return _has_linux_flatpak(ctx, "com.sublimetext.three")
 
 
 def _ghostty_supports_sigusr2(ctx: TargetContext) -> bool:
@@ -319,6 +377,13 @@ def _ghostty_supports_sigusr2(ctx: TargetContext) -> bool:
 
 
 def _apply_ghostty(ctx: TargetContext, palette: Palette, *, reload_app: bool = True) -> TargetResult:
+    if not _is_ghostty_installed(ctx):
+        return TargetResult(
+            app="ghostty",
+            palette_id=palette.id,
+            status="skipped",
+            detail="not installed",
+        )
     content = render_ghostty(palette).encode("utf-8")
     changed = safe_atomic_write(ctx.ghostty_theme_path, content, repo_root=ctx.repo_root)
     hints: List[str] = []
@@ -365,6 +430,13 @@ def _apply_shell(ctx: TargetContext, palette: Palette) -> TargetResult:
 
 
 def _apply_zed(ctx: TargetContext, palette: Palette) -> TargetResult:
+    if not _is_zed_installed(ctx):
+        return TargetResult(
+            app="zed",
+            palette_id=palette.id,
+            status="skipped",
+            detail="not installed",
+        )
     content = render_zed(palette).encode("utf-8")
     changed = safe_atomic_write(ctx.zed_theme_path, content, repo_root=ctx.repo_root)
     return TargetResult(
@@ -376,6 +448,13 @@ def _apply_zed(ctx: TargetContext, palette: Palette) -> TargetResult:
 
 
 def _apply_sublime(ctx: TargetContext, palette: Palette) -> TargetResult:
+    if not _is_sublime_installed(ctx):
+        return TargetResult(
+            app="sublime",
+            palette_id=palette.id,
+            status="skipped",
+            detail="not installed",
+        )
     scheme_bytes = render_sublime_scheme(palette).encode("utf-8")
     prefs_bytes = render_sublime_prefs().encode("utf-8")
     # Write color scheme FIRST, then package Preferences referencing it
@@ -401,7 +480,7 @@ def _apply_t3(
             app="t3",
             palette_id=palette.id,
             status="skipped",
-            detail=f"{ctx.t3_userdata_dir} not found",
+            detail="not installed",
         )
 
     resolved_base_id, base_data, _origin, warnings = resolve_t3_base(ctx, base_id, palette)
@@ -487,11 +566,12 @@ def _vscode_manifest_matches(ext_dir: Path, expected_pkg_json: str) -> bool:
 def _apply_vscode(ctx: TargetContext, palette: Palette) -> TargetResult:
     code_bin = _find_vscode(ctx)
     if not code_bin:
+        reason = "code CLI not in PATH" if _has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
         return TargetResult(
             app="vscode",
             palette_id=palette.id,
             status="skipped",
-            detail="VS Code CLI ('code') not found",
+            detail=reason,
         )
 
     expected_pkg = render_vscode_package_json()
@@ -579,7 +659,7 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
             app="bat",
             palette_id=palette.id,
             status="skipped",
-            detail="bat / batcat not found",
+            detail="not installed",
         )
 
     cfg_dir_res = ctx.run_cmd([bat_bin, "--config-dir"])
@@ -757,9 +837,9 @@ def live_preview_paths_for_apps(ctx: TargetContext, apps: Iterable[str]) -> List
     """Return all file paths mutated during `theme pick` live preview for `apps`."""
     app_set = set(apps)
     paths: List[Path] = []
-    if "zed" in app_set:
+    if "zed" in app_set and _is_zed_installed(ctx):
         paths.append(ctx.zed_theme_path)
-    if "sublime" in app_set:
+    if "sublime" in app_set and _is_sublime_installed(ctx):
         paths.extend([ctx.sublime_scheme_path, ctx.sublime_prefs_path])
     if "t3" in app_set and ctx.t3_userdata_dir.is_dir():
         paths.append(ctx.t3_active_path)
@@ -869,18 +949,24 @@ def _probe_target_state(
     warnings: List[str],
 ) -> str:
     if app == "ghostty":
+        if not _is_ghostty_installed(ctx):
+            return "skipped (not installed)"
         return _bytes_state(ctx.ghostty_theme_path, render_ghostty(palette).encode("utf-8"))
     if app == "shell":
         return _bytes_state(ctx.shell_palette_path, render_shell(palette).encode("utf-8"))
     if app == "zed":
+        if not _is_zed_installed(ctx):
+            return "skipped (not installed)"
         return _bytes_state(ctx.zed_theme_path, render_zed(palette).encode("utf-8"))
     if app == "sublime":
+        if not _is_sublime_installed(ctx):
+            return "skipped (not installed)"
         s1 = _bytes_state(ctx.sublime_scheme_path, render_sublime_scheme(palette).encode("utf-8"))
         s2 = _bytes_state(ctx.sublime_prefs_path, render_sublime_prefs().encode("utf-8"))
         return "synced" if (s1 == "synced" and s2 == "synced") else (s1 if s1 != "synced" else s2)
     if app == "t3":
         if not ctx.t3_userdata_dir.is_dir():
-            return "skipped (no ~/.t3/userdata)"
+            return "skipped (not installed)"
         resolved_id, base_data, _origin, bwarns = resolve_t3_base(ctx, t3_base, palette)
         warnings.extend(bwarns)
         rendered, _rwarns = render_t3(palette, base_data, resolved_id)
@@ -888,7 +974,8 @@ def _probe_target_state(
     if app == "vscode":
         code_bin = _find_vscode(ctx)
         if not code_bin:
-            return "skipped (no code CLI)"
+            reason = "code CLI not in PATH" if _has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
+            return f"skipped ({reason})"
         ext_dir = _locate_vscode_ext_dir(ctx, code_bin)
         if ext_dir is None:
             return "missing (VSIX not installed)"
@@ -898,7 +985,7 @@ def _probe_target_state(
     if app == "bat":
         bat_bin = _find_bat(ctx)
         if not bat_bin:
-            return "skipped (no bat)"
+            return "skipped (not installed)"
         cfg_dir_res = ctx.run_cmd([bat_bin, "--config-dir"])
         if cfg_dir_res.returncode != 0 or not cfg_dir_res.stdout.strip():
             return "error (bat --config-dir)"
