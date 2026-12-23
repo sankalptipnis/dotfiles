@@ -1,9 +1,5 @@
-# Shared default theme configuration across machines (`athena`, `atlas`, `vulcan`).
-# Machine-local overrides live in `${XDG_CONFIG_HOME:-~/.config}/dot/theme.toml`
-# (managed via `theme`, `theme set`, `theme unset`, and `theme reset-local`).
+# Starter theme seed for new machines (`athena`, `atlas`, `vulcan`) and `theme reset`.
+# Machine-local theme choices live in `~/.config/dot/theme.toml` (untracked by Git).
+# Update deliberately with `theme seed <palette>`.
 default = "monokai-pro"
 t3_base = "t3-clawd-custom"
-
-# Optional shared per-app overrides:
-# [apps]
-# ghostty = "monokai-pro"

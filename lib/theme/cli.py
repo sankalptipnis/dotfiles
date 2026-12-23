@@ -13,14 +13,15 @@ from theme.config import (
     VALID_APPS,
     VALID_APP_SET,
     ConfigError,
-    detect_masked_warnings,
+    SelectionDoc,
     load_local_config,
     load_shared_config,
     local_config_path,
+    materialize_local,
     reset_local_config,
     resolve_effective,
     save_local_config,
-    save_shared_config,
+    save_seed_config,
     shared_config_path,
     validate_palette_for_save,
     validate_t3_base_id,
@@ -96,10 +97,8 @@ def _format_palette_swatches(pal: Palette, *, compact: bool = False) -> str:
 
 def _friendly_source(src: str) -> str:
     mapping = {
-        "local.default": "local default",
-        "local.apps": "pinned (local)",
-        "shared.default": "shared default",
-        "shared.apps": "pinned (shared)",
+        "main": "follows main",
+        "exception": "own theme",
         "fallback": "fallback",
     }
     return mapping.get(src, src)
@@ -176,7 +175,7 @@ def _print_results(
 
 
 def _parse_app_args(raw_apps: Optional[Sequence[str]]) -> Optional[Tuple[str, ...]]:
-    """Parse repeatable and/or comma-separated `--app` arguments in canonical order."""
+    """Parse repeatable and/or comma-separated app names in canonical order."""
     if not raw_apps:
         return None
     chosen: List[str] = []
@@ -200,19 +199,25 @@ def _parse_app_args(raw_apps: Optional[Sequence[str]]) -> Optional[Tuple[str, ..
 
 def _load_state(ctx: TargetContext):
     catalog = load_catalog(ctx.repo_root, ctx.xdg_config_home)
-    shared = load_shared_config(shared_config_path(ctx.repo_root))
-    local, local_warns = load_local_config(local_config_path(ctx.xdg_config_home))
-    effective = resolve_effective(shared, local, catalog, extra_warnings=tuple(local_warns))
-    return catalog, shared, local, effective
+    seed = load_shared_config(shared_config_path(ctx.repo_root))
+    lpath = local_config_path(ctx.xdg_config_home)
+    local, local_warns = load_local_config(lpath)
+    effective = resolve_effective(
+        seed,
+        local,
+        catalog,
+        local_exists=lpath.exists(),
+        extra_warnings=tuple(local_warns),
+    )
+    return catalog, seed, local, effective
 
 
 # ─── Commands ────────────────────────────────────────────────────────────────
 
 
 def _cmd_list(ctx: TargetContext, *, show_swatch: bool) -> int:
-    catalog, _shared, _local, effective = _load_state(ctx)
-    _print_warnings(effective.warnings)
-    default_effective = effective.local.default or effective.shared.default
+    catalog, _seed, _local, effective = _load_state(ctx)
+    _print_warnings(effective.warnings, home=ctx.home)
 
     repo_ids = [pid for pid in catalog.ordered_ids() if catalog.palettes[pid].source == "repo"]
     priv_ids = [pid for pid in catalog.ordered_ids() if catalog.palettes[pid].source == "private"]
@@ -223,7 +228,7 @@ def _cmd_list(ctx: TargetContext, *, show_swatch: bool) -> int:
         print(_style(f"{title} ({len(ids)})", _BOLD))
         for pid in ids:
             pal = catalog.palettes[pid]
-            is_active = pid == default_effective
+            is_active = pid == effective.main_palette
             marker = _style("*", _GREEN, _BOLD) if is_active else " "
             id_col = _style(f"{pid:<30}", _BOLD) if is_active else f"{pid:<30}"
             sw = (_format_palette_swatches(pal) + "  ") if show_swatch else ""
@@ -240,12 +245,12 @@ def _cmd_list(ctx: TargetContext, *, show_swatch: bool) -> int:
         _render_group(f"Private palettes ({_short_path(ctx.xdg_config_home / 'dot' / 'palettes', ctx.home)})", priv_ids)
     if _use_color():
         print("")
-        print(_style("  * active default   •   run 'theme' to preview interactively, or 'theme set <id>'", _DIM))
+        print(_style("  * active main theme   •   run 'theme' to preview interactively, or 'theme set <id>'", _DIM))
     return 0
 
 
 def _cmd_status(ctx: TargetContext) -> int:
-    catalog, shared, local, effective = _load_state(ctx)
+    catalog, seed, _local, effective = _load_state(ctx)
     rows, warnings = collect_status_diagnostics(ctx, effective, catalog)
 
     def _pal_badge(pid: Optional[str]) -> str:
@@ -255,20 +260,18 @@ def _cmd_status(ctx: TargetContext) -> int:
         sw = (_format_palette_swatches(pal, compact=True) + " ") if (pal and _use_color()) else ""
         return f"{sw}{_style(pid, _BOLD)}"
 
-    print(_style("Configuration", _BOLD))
-    shared_p = _short_path(shared_config_path(ctx.repo_root), ctx.home)
-    print(f"  Shared  {_style(shared_p, _DIM)}")
-    print(f"          default = {_pal_badge(shared.default)}   t3_base = {_style(shared.t3_base or 't3-clawd-custom', _CYAN)}")
-
-    local_path = local_config_path(ctx.xdg_config_home)
-    local_p = _short_path(local_path, ctx.home)
-    if local_path.exists():
-        pins = local.apps_dict()
-        pins_txt = ", ".join(f"{a}={v}" for a, v in sorted(pins.items())) if pins else "none"
-        print(f"  Local   {_style(local_p, _DIM)}")
-        print(f"          default = {_pal_badge(local.default)}   pinned = {_style(pins_txt, _YELLOW if pins else _DIM)}")
-    else:
-        print(f"  Local   {_style('none (following shared config)', _DIM)}")
+    print(_style("Theme", _BOLD))
+    src_note = (
+        f"this machine ({_short_path(local_config_path(ctx.xdg_config_home), ctx.home)})"
+        if effective.local_exists
+        else f"repo seed ({_short_path(shared_config_path(ctx.repo_root), ctx.home)})"
+    )
+    print(f"  Main    {_pal_badge(effective.main_palette)}  {_style(src_note, _DIM)}")
+    if effective.local_exists and seed.default and seed.default != effective.main_palette:
+        print(
+            f"  Seed    {_pal_badge(seed.default)}  "
+            f"{_style('(repo starter differs — run `theme reset` to match)', _DIM)}"
+        )
 
     t3_pal = catalog.palettes[effective.per_app["t3"]]
     res_base_id, _base_data, origin, _bw = resolve_t3_base(ctx, effective.t3_base, t3_pal)
@@ -276,14 +279,14 @@ def _cmd_status(ctx: TargetContext) -> int:
 
     print("")
     print(_style("Targets", _BOLD))
-    hdr = f"  {'APP':<8} {'PALETTE':<36} {'SOURCE':<16} STATE"
+    hdr = f"  {'APP':<8} {'PALETTE':<36} {'MODE':<16} STATE"
     print(_style(hdr, _DIM))
     for app, pid, src, state in rows:
         pal = catalog.get(pid)
         sw = (_format_palette_swatches(pal, compact=True) + " ") if (pal and _use_color()) else ""
         pad_w = 30 if sw else 36
         src_txt = _friendly_source(src)
-        src_col = _style(f"{src_txt:<16}", _YELLOW if "pinned" in src_txt else _DIM)
+        src_col = _style(f"{src_txt:<16}", _YELLOW if src == "exception" else _DIM)
         if state == "synced":
             st_col = _style("✓ synced", _GREEN)
         elif state.startswith("missing"):
@@ -305,113 +308,151 @@ def _cmd_status(ctx: TargetContext) -> int:
 
 def _cmd_apply(ctx: TargetContext, apps: Optional[Tuple[str, ...]]) -> int:
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-        catalog, _shared, _local, effective = _load_state(ctx)
-        _print_warnings(effective.warnings)
+        catalog, _seed, _local, effective = _load_state(ctx)
+        _print_warnings(effective.warnings, home=ctx.home)
         scope_label = ", ".join(apps) if apps else "all 7 targets"
         print(_style(f"Applying theme ({scope_label})", _BOLD))
         results = apply_effective(ctx, effective, catalog, apps=apps)
         return _print_results(results, home=ctx.home, catalog=catalog)
 
 
-def _cmd_set(ctx: TargetContext, palette_id: str, apps: Optional[Tuple[str, ...]], shared_flag: bool) -> int:
+def _cmd_set(
+    ctx: TargetContext,
+    palette_id: str,
+    apps: Optional[Tuple[str, ...]],
+    clear_all_exceptions: bool,
+) -> int:
+    if clear_all_exceptions and apps is not None:
+        raise ConfigError("cannot combine --all with --app")
+
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-        catalog, shared, local, _effective = _load_state(ctx)
-        pal = validate_palette_for_save(palette_id, catalog, shared=shared_flag)
+        catalog, seed, local, _effective = _load_state(ctx)
+        pal = validate_palette_for_save(palette_id, catalog, shared=False)
 
-        scope_name = "shared" if shared_flag else "local"
+        base_local = materialize_local(seed, local)
         if apps is None:
-            if shared_flag:
-                shared = with_updated_selection(shared, palette_id=palette_id, app=None)
-                save_shared_config(ctx.repo_root, shared)
-            else:
-                local = with_updated_selection(local, palette_id=palette_id, app=None)
-                save_local_config(ctx.xdg_config_home, ctx.repo_root, local)
-        else:
-            for app in apps:
-                if shared_flag:
-                    shared = with_updated_selection(shared, palette_id=palette_id, app=app)
-                else:
-                    local = with_updated_selection(local, palette_id=palette_id, app=app)
-            if shared_flag:
-                save_shared_config(ctx.repo_root, shared)
-            else:
-                save_local_config(ctx.xdg_config_home, ctx.repo_root, local)
-
-        effective = resolve_effective(shared, local, catalog)
-        masks: List[str] = []
-        if apps is None:
-            masks.extend(
-                detect_masked_warnings(effective, scope=scope_name, target_app=None, saved_palette=palette_id)
+            new_local = with_updated_selection(
+                base_local,
+                palette_id=palette_id,
+                clear_apps=clear_all_exceptions,
             )
         else:
-            for app in apps:
-                masks.extend(
-                    detect_masked_warnings(effective, scope=scope_name, target_app=app, saved_palette=palette_id)
-                )
+            new_local = with_updated_selection(base_local, palette_id=palette_id, apps=apps)
+
+        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
+        effective = resolve_effective(seed, new_local, catalog, local_exists=True)
 
         sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
         if apps is None:
-            print(f"{_style(f'Saved {scope_name} default', _BOLD)} → {sw}{_style(palette_id, _BOLD)}")
+            suffix = " (all apps)" if clear_all_exceptions else ""
+            print(f"{_style('Main theme', _BOLD)} → {sw}{_style(palette_id, _BOLD)}{suffix}")
+            if effective.exceptions:
+                kept = ", ".join(f"{a}={v}" for a, v in sorted(effective.exceptions.items()))
+                print(_style(f"  kept exceptions: {kept} (run 'theme follow <app>' to undo)", _DIM))
         else:
-            print(f"{_style(f'Pinned {scope_name}', _BOLD)} ({', '.join(apps)}) → {sw}{_style(palette_id, _BOLD)}")
-        _print_warnings(list(effective.warnings) + masks, indent="  ")
+            print(f"{_style(', '.join(apps), _BOLD)} → {sw}{_style(palette_id, _BOLD)}")
+
+        _print_warnings(effective.warnings, indent="  ", home=ctx.home)
         results = apply_effective(ctx, effective, catalog, apps=apps)
         return _print_results(results, home=ctx.home, catalog=catalog)
 
 
-def _cmd_unset(ctx: TargetContext, apps: Optional[Tuple[str, ...]], shared_flag: bool) -> int:
-    if shared_flag and apps is None:
-        raise ConfigError("cannot unset shared 'default' in themes/active.toml (specify --app)")
+def _cmd_follow(ctx: TargetContext, apps: Optional[Tuple[str, ...]], follow_all: bool) -> int:
+    if not follow_all and not apps:
+        raise ConfigError("specify one or more apps (e.g. 'theme follow shell') or --all")
 
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-        catalog, shared, local, _effective = _load_state(ctx)
-        if apps is None:
-            local = with_updated_selection(local, app=None, unset=True)
-            save_local_config(ctx.xdg_config_home, ctx.repo_root, local)
+        catalog, seed, local, _effective = _load_state(ctx)
+        if follow_all:
+            new_local = with_updated_selection(local, clear_apps=True)
+            apply_apps = None
+            label = "all apps"
         else:
-            for app in apps:
-                if shared_flag:
-                    shared = with_updated_selection(shared, app=app, unset=True)
-                else:
-                    local = with_updated_selection(local, app=app, unset=True)
-            if shared_flag:
-                save_shared_config(ctx.repo_root, shared)
-            else:
-                save_local_config(ctx.xdg_config_home, ctx.repo_root, local)
+            assert apps is not None
+            new_local = with_updated_selection(local, apps=apps, unset=True)
+            apply_apps = apps
+            label = ", ".join(apps)
 
-        effective = resolve_effective(shared, local, catalog)
-        scope_name = "shared" if shared_flag else "local"
-        what = f"pin ({', '.join(apps)})" if apps else "default"
-        print(_style(f"Cleared {scope_name} {what}", _BOLD))
-        _print_warnings(effective.warnings, indent="  ")
-        results = apply_effective(ctx, effective, catalog, apps=apps)
+        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
+        effective = resolve_effective(
+            seed,
+            new_local,
+            catalog,
+            local_exists=local_config_path(ctx.xdg_config_home).exists(),
+        )
+        pal = catalog.palettes[effective.main_palette]
+        sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
+        print(f"{_style(label, _BOLD)} → follows main ({sw}{_style(effective.main_palette, _BOLD)})")
+        _print_warnings(effective.warnings, indent="  ", home=ctx.home)
+        results = apply_effective(ctx, effective, catalog, apps=apply_apps)
         return _print_results(results, home=ctx.home, catalog=catalog)
 
 
-def _cmd_reset_local(ctx: TargetContext) -> int:
+def _cmd_reset(ctx: TargetContext) -> int:
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         removed = reset_local_config(ctx.xdg_config_home, ctx.repo_root)
-        catalog, _shared, _local, effective = _load_state(ctx)
+        catalog, _seed, _local, effective = _load_state(ctx)
         lpath = _short_path(local_config_path(ctx.xdg_config_home), ctx.home)
         if removed:
-            print(f"{_style('Reset local overrides', _BOLD)} {_style(f'(removed {lpath})', _DIM)}")
+            print(f"{_style('Reset to repo seed', _BOLD)} {_style(f'(removed {lpath})', _DIM)}")
         else:
-            print(f"{_style('No local overrides present', _DIM)} {_style(f'({lpath})', _DIM)}")
-        _print_warnings(effective.warnings, indent="  ")
+            print(f"{_style('Already following repo seed', _DIM)} {_style(f'({lpath} not present)', _DIM)}")
+        _print_warnings(effective.warnings, indent="  ", home=ctx.home)
         results = apply_effective(ctx, effective, catalog)
         return _print_results(results, home=ctx.home, catalog=catalog)
 
 
-def _cmd_t3_base(ctx: TargetContext, base_id: str, shared_flag: bool) -> int:
+def _cmd_seed(
+    ctx: TargetContext,
+    palette_id: Optional[str],
+    *,
+    from_local: bool,
+    t3_base: Optional[str],
+) -> int:
+    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
+        catalog, seed, _local, effective = _load_state(ctx)
+        chosen_pal_id = palette_id
+        if chosen_pal_id is None:
+            if from_local:
+                chosen_pal_id = effective.main_palette
+            elif t3_base is not None:
+                chosen_pal_id = seed.default
+            else:
+                raise ConfigError("specify a repo palette ID (e.g. 'theme seed monokai-pro') or --from-local")
+
+        assert chosen_pal_id is not None
+        pal = validate_palette_for_save(chosen_pal_id, catalog, shared=True)
+
+        new_t3_base = t3_base if t3_base is not None else seed.t3_base
+        if new_t3_base is not None:
+            validate_t3_base_id(new_t3_base, "t3_base")
+            if not is_repo_t3_base(ctx, new_t3_base):
+                raise ConfigError(
+                    f"cannot save local-only or missing t3_base '{new_t3_base}' to repo seed themes/active.toml "
+                    "(must exist in t3/themes/ or be 'default')"
+                )
+
+        new_seed = SelectionDoc(default=chosen_pal_id, t3_base=new_t3_base)
+        save_seed_config(ctx.repo_root, new_seed)
+
+        sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
+        seed_p = _short_path(shared_config_path(ctx.repo_root), ctx.home)
+        print(f"{_style('Updated repo seed', _BOLD)} ({seed_p}) → {sw}{_style(chosen_pal_id, _BOLD)}")
+        if effective.local_exists:
+            print(_style("  note: this machine has a local ~/.config/dot/theme.toml (run 'theme reset' to match seed)", _DIM))
+            return 0
+
+        # No local override on this machine -> apply the new seed immediately
+        new_eff = resolve_effective(new_seed, SelectionDoc(), catalog, local_exists=False)
+        results = apply_effective(ctx, new_eff, catalog)
+        return _print_results(results, home=ctx.home, catalog=catalog)
+
+
+def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
     validate_t3_base_id(base_id, "t3_base")
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-        catalog, shared, local, _effective = _load_state(ctx)
-        if shared_flag and not is_repo_t3_base(ctx, base_id):
-            raise ConfigError(
-                f"cannot save local-only or missing t3_base '{base_id}' to shared themes/active.toml "
-                "(must exist in t3/themes/ or be 'default')"
-            )
-        if not shared_flag and base_id != "default":
+        catalog, seed, local, _effective = _load_state(ctx)
+        if base_id != "default":
             in_repo = is_repo_t3_base(ctx, base_id)
             local_file = ctx.t3_themes_dir / f"{base_id}.json"
             if not in_repo and not (local_file.is_file() and not local_file.is_symlink()):
@@ -419,34 +460,21 @@ def _cmd_t3_base(ctx: TargetContext, base_id: str, shared_flag: bool) -> int:
                     f"t3_base '{base_id}' not found in t3/themes/ or {ctx.t3_themes_dir}"
                 )
 
-        if shared_flag:
-            shared = with_updated_selection(shared, t3_base=base_id)
-            save_shared_config(ctx.repo_root, shared)
-        else:
-            local = with_updated_selection(local, t3_base=base_id)
-            save_local_config(ctx.xdg_config_home, ctx.repo_root, local)
+        base_local = materialize_local(seed, local)
+        new_local = with_updated_selection(base_local, t3_base=base_id)
+        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
 
-        effective = resolve_effective(shared, local, catalog)
-        warnings = list(effective.warnings)
-        if shared_flag and local.t3_base is not None:
-            warnings.append(
-                f"saved shared t3_base '{base_id}', "
-                f"but your machine-local t3_base ('{local.t3_base}') takes precedence on this machine"
-            )
-        scope_name = "shared" if shared_flag else "local"
-        print(f"{_style(f'Saved {scope_name} T3 UI base', _BOLD)} → {_style(base_id, _CYAN, _BOLD)}")
-        _print_warnings(warnings, indent="  ")
+        effective = resolve_effective(seed, new_local, catalog, local_exists=True)
+        print(f"{_style('T3 UI base', _BOLD)} → {_style(base_id, _CYAN, _BOLD)}")
+        _print_warnings(effective.warnings, indent="  ", home=ctx.home)
         results = apply_effective(ctx, effective, catalog, apps=["t3"])
         return _print_results(results, home=ctx.home, catalog=catalog)
 
 
-def _cmd_pick(ctx: TargetContext, apps: Optional[Tuple[str, ...]], no_live: bool) -> int:
-    try:
-        from theme.picker import run_picker
-    except ImportError:
-        sys.stderr.write("error: interactive picker is not installed yet\n")
-        return 2
-    return run_picker(ctx, apps=apps, no_live=no_live)
+def _cmd_pick(ctx: TargetContext, app: Optional[str], no_live: bool) -> int:
+    from theme.picker import run_picker
+
+    return run_picker(ctx, app=app, no_live=no_live)
 
 
 # ─── Argument Parser ─────────────────────────────────────────────────────────
@@ -454,18 +482,24 @@ def _cmd_pick(ctx: TargetContext, apps: Optional[Tuple[str, ...]], no_live: bool
 _HELP_EPILOG = f"""\
 targets:
   {', '.join(VALID_APPS)}
-  (--app accepts a comma list or repeated flags, e.g. --app ghostty,shell)
+
+how it works:
+  1. Every app follows your Main theme, unless you give that app its own theme.
+  2. Interactive `theme` and `theme set` only write `~/.config/dot/theme.toml` (never dirty Git).
+  3. `themes/active.toml` is the repo starter seed for fresh machines (`theme seed` updates it).
 
 examples:
-  theme                              Open interactive switcher (1-7 toggle apps, ? for help)
+  theme                              Open interactive switcher (↑/↓ palette, ←/→ app, Enter apply)
+  theme pick --app t3                Open interactive switcher directly on the T3 Code tab
   theme list                         List all built-in and private palettes with color swatches
-  theme status                       Show active palettes, pinned apps, and sync state
-  theme set dark-modern              Set local default palette for all apps on this machine
-  theme set classic --app shell,ghostty
-                                     Pin shell and Ghostty to 'classic' without changing editors
-  theme set monokai-pro --shared     Update tracked themes/active.toml across machines
-  theme unset --app shell            Unpin shell so it follows your default palette again
-  theme reset-local                  Clear all machine-local overrides and follow shared config
+  theme status                       Show main theme, per-app exceptions, and sync state
+  theme set dark-modern              Change the main theme (keeps existing app exceptions)
+  theme set dark-modern --all        Change the main theme AND clear all app exceptions
+  theme set classic --app shell      Keep shell on 'classic' while other apps follow main
+  theme follow shell                 Make shell follow the main theme again
+  theme follow --all                 Make every app follow the main theme
+  theme reset                        Delete ~/.config/dot/theme.toml and follow repo seed
+  theme seed monokai-pro             Update tracked themes/active.toml starter (repo palettes only)
 """
 
 
@@ -476,27 +510,31 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=_HELP_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    sub = p.add_subparsers(dest="cmd")
+    sub = p.add_subparsers(
+        dest="cmd",
+        metavar="{pick,set,follow,reset,seed,apply,list,status,t3-base}",
+    )
 
     p_pick = sub.add_parser("pick", help="Open interactive full-window theme switcher (default)")
-    p_pick.add_argument(
-        "--app",
-        action="append",
-        metavar="APP[,APP...]",
-        help="Pre-select specific target(s) (still toggleable inside with 1-7 / a)",
-    )
+    p_pick.add_argument("--app", choices=VALID_APPS, help="Open directly on one app's tab")
     p_pick.add_argument("--no-live", action="store_true", help="Disable live preview while browsing")
 
-    p_set = sub.add_parser("set", help="Set default palette or pin specific app(s) (local by default)")
+    p_set = sub.add_parser("set", help="Set main theme or give specific app(s) their own theme")
     p_set.add_argument("palette", help="Palette ID (run 'theme list' to see all)")
-    p_set.add_argument("--app", action="append", metavar="APP[,APP...]", help="Pin palette to specific app(s) only")
-    p_set.add_argument("--shared", action="store_true", help="Save to tracked themes/active.toml")
+    p_set.add_argument("--app", action="append", metavar="APP[,APP...]", help="Apply only to specific app(s)")
+    p_set.add_argument("--all", dest="all_apps", action="store_true", help="Set main theme and clear all exceptions")
 
-    p_unset = sub.add_parser("unset", help="Clear local default or unpin specific app(s)")
-    p_unset.add_argument("--app", action="append", metavar="APP[,APP...]", help="Unpin specific app(s)")
-    p_unset.add_argument("--shared", action="store_true", help="Clear shared app pin in themes/active.toml")
+    p_follow = sub.add_parser("follow", help="Make app(s) follow the main theme again")
+    p_follow.add_argument("apps", nargs="*", metavar="APP", help="App name(s) to make follow main")
+    p_follow.add_argument("--all", dest="all_apps", action="store_true", help="Make all apps follow main")
 
-    sub.add_parser("reset-local", help="Remove ~/.config/dot/theme.toml and return to shared defaults")
+    p_reset = sub.add_parser("reset", aliases=["reset-local"], help="Remove ~/.config/dot/theme.toml and follow repo seed")
+    _ = p_reset
+
+    p_seed = sub.add_parser("seed", help="Update tracked repo starter themes/active.toml (CLI-only)")
+    p_seed.add_argument("palette", nargs="?", help="Repo palette ID for new machines")
+    p_seed.add_argument("--from-local", action="store_true", help="Use this machine's current main theme")
+    p_seed.add_argument("--t3-base", help="Set starter T3 UI base theme (in t3/themes/ or 'default')")
 
     p_apply = sub.add_parser("apply", help="Re-render generated theme files without changing config")
     p_apply.add_argument("--app", action="append", metavar="APP[,APP...]", help="Apply only specific app(s)")
@@ -505,11 +543,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--swatch", action="store_true", help="Show inline color swatches (default in a terminal)")
     p_list.add_argument("--no-swatch", action="store_true", help="Show plain text descriptions without swatches")
 
-    sub.add_parser("status", help="Show effective per-app palettes, pinned apps, T3 UI base, and diagnostics")
+    sub.add_parser("status", help="Show main theme, per-app exceptions, T3 UI base, and diagnostics")
 
-    p_t3 = sub.add_parser("t3-base", help="Set T3 Code UI base theme JSON (or 'default')")
+    p_t3 = sub.add_parser("t3-base", help="Set T3 Code UI base theme JSON (or 'default') locally")
     p_t3.add_argument("base", help="T3 theme ID in t3/themes/ or ~/.t3/userdata/themes/, or 'default'")
-    p_t3.add_argument("--shared", action="store_true", help="Save t3_base to tracked themes/active.toml")
+
+    # Quiet compatibility alias for `unset` -> `follow`
+    p_unset = sub.add_parser("unset", help=argparse.SUPPRESS)
+    p_unset.add_argument("--app", action="append", metavar="APP[,APP...]")
 
     return p
 
@@ -536,24 +577,23 @@ def main(argv: Optional[Sequence[str]] = None, *, repo_root: Optional[str] = Non
                 ctx,
                 args.palette,
                 apps=_parse_app_args(args.app),
-                shared_flag=args.shared,
+                clear_all_exceptions=args.all_apps,
             )
+        if cmd == "follow":
+            return _cmd_follow(ctx, apps=_parse_app_args(args.apps), follow_all=args.all_apps)
         if cmd == "unset":
-            return _cmd_unset(
-                ctx,
-                apps=_parse_app_args(args.app),
-                shared_flag=args.shared,
-            )
-        if cmd == "reset-local":
-            return _cmd_reset_local(ctx)
+            apps = _parse_app_args(args.app)
+            if apps is None:
+                return _cmd_reset(ctx)
+            return _cmd_follow(ctx, apps=apps, follow_all=False)
+        if cmd in ("reset", "reset-local"):
+            return _cmd_reset(ctx)
+        if cmd == "seed":
+            return _cmd_seed(ctx, args.palette, from_local=args.from_local, t3_base=args.t3_base)
         if cmd == "t3-base":
-            return _cmd_t3_base(ctx, args.base, shared_flag=args.shared)
+            return _cmd_t3_base(ctx, args.base)
         if cmd == "pick":
-            return _cmd_pick(
-                ctx,
-                apps=_parse_app_args(getattr(args, "app", None)),
-                no_live=getattr(args, "no_live", False),
-            )
+            return _cmd_pick(ctx, app=getattr(args, "app", None), no_live=getattr(args, "no_live", False))
         parser.print_help()
         return 2
     except (ConfigError, PaletteError, ThemeLockError, ThemeIOError) as exc:
