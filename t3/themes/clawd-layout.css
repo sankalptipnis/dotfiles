@@ -633,7 +633,7 @@ p > [data-draft-project-trigger] {
   }
 }
 .group\/sidebar-status-slot .text-info-foreground {
-  color: color-mix(in srgb, var(--o4) 78%, var(--mu)) !important;
+  color: var(--pk, var(--o4)) !important;
 }
 [data-slot=composer-host] {
   border-radius: 14px !important;
