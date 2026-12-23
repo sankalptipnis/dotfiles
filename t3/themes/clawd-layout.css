@@ -633,7 +633,14 @@ p > [data-draft-project-trigger] {
   }
 }
 .group\/sidebar-status-slot .text-info-foreground {
+  display: inline-flex !important;
+  align-items: center !important;
   color: var(--pk, var(--o4)) !important;
+  background: color-mix(in srgb, var(--o) 12%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--o) 28%, transparent) !important;
+  border-radius: 999px !important;
+  padding: 1px 6px !important;
+  line-height: 1.25 !important;
 }
 [data-slot=composer-host] {
   border-radius: 14px !important;
