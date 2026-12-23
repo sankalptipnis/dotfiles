@@ -188,6 +188,7 @@ class PaletteCatalogTests(unittest.TestCase):
                 {
                     "classic",
                     "dark-modern",
+                    "monokai-night",
                     "monokai-pro",
                     "monokai-pro-spectrum",
                     "catppuccin-mocha-transparent",
