@@ -328,7 +328,8 @@ def _apply_ghostty(ctx: TargetContext, palette: Palette, *, reload_app: bool = T
             if pkill:
                 ctx.run_cmd([pkill, "-USR2", "-x", "-U", str(os.getuid()), "ghostty"])
         else:
-            hints.append("Ghostty: press Cmd+Shift+, (macOS) or Ctrl+Shift+, (Linux) to reload")
+            shortcut = "Cmd+Shift+," if ctx.os_name == "macos" else "Ctrl+Shift+,"
+            hints.append(f"Ghostty ({shortcut})")
     return TargetResult(
         app="ghostty",
         palette_id=palette.id,
@@ -541,7 +542,7 @@ def _apply_vscode(ctx: TargetContext, palette: Palette) -> TargetResult:
     theme_path = ext_dir / "themes" / "dot-active.json"
     theme_bytes = render_vscode_theme(palette).encode("utf-8")
     changed = safe_atomic_write(theme_path, theme_bytes, repo_root=ctx.repo_root)
-    hints = ("VS Code: run 'Developer: Reload Window' if the theme did not hot-reload",) if (changed or installed_now) else ()
+    hints = ("VS Code (Reload Window)",) if (changed or installed_now) else ()
     return TargetResult(
         app="vscode",
         palette_id=palette.id,
@@ -813,8 +814,24 @@ def collect_status_diagnostics(
         except Exception as exc:
             warnings.append(f"Sublime: could not parse {user_prefs} ({exc})")
 
-    # T3 Code checks: defaultTheme, 32-theme cap, unmanaged t3-clawd-custom.json drift
+    # T3 Code checks: defaultTheme, 32-theme cap, legacy symlink / active drift
     if ctx.t3_userdata_dir.is_dir():
+        server_default_theme: Optional[str] = None
+        if ctx.t3_settings_path.is_file():
+            try:
+                settings = json.loads(ctx.t3_settings_path.read_text(encoding="utf-8"))
+                if isinstance(settings, dict):
+                    raw_dt = settings.get("defaultTheme")
+                    if isinstance(raw_dt, str):
+                        server_default_theme = raw_dt
+                    if server_default_theme != "dot-active":
+                        warnings.append(
+                            f"T3 Code: server defaultTheme is {server_default_theme!r} "
+                            "(per-device UI choice may differ; select 'Dot Active' in Settings -> Theme)"
+                        )
+            except Exception:
+                pass
+
         if ctx.t3_themes_dir.is_dir():
             theme_files = [p for p in ctx.t3_themes_dir.glob("*.json")]
             if len(theme_files) > T3_MAX_ENV_THEMES:
@@ -828,7 +845,11 @@ def collect_status_diagnostics(
                 warnings.append(
                     f"T3 Code: legacy symlink {local_clawd} exists (T3 ignores symlinks via O_NOFOLLOW; safe to remove)"
                 )
-            elif local_clawd.is_file() and repo_clawd.is_file():
+            elif (
+                server_default_theme == "t3-clawd-custom"
+                and local_clawd.is_file()
+                and repo_clawd.is_file()
+            ):
                 try:
                     if local_clawd.read_bytes() != repo_clawd.read_bytes():
                         warnings.append(
@@ -836,16 +857,6 @@ def collect_status_diagnostics(
                         )
                 except OSError:
                     pass
-        if ctx.t3_settings_path.is_file():
-            try:
-                settings = json.loads(ctx.t3_settings_path.read_text(encoding="utf-8"))
-                if isinstance(settings, dict) and settings.get("defaultTheme") != "dot-active":
-                    warnings.append(
-                        f"T3 Code: server defaultTheme is {settings.get('defaultTheme')!r} "
-                        "(per-device UI choice may differ; select 'Dot Active' in Settings -> Theme)"
-                    )
-            except Exception:
-                pass
 
     return rows, warnings
 

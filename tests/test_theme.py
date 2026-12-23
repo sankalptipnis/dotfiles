@@ -926,6 +926,37 @@ class TabbedPickerTests(unittest.TestCase):
             self.assertNotEqual(ctx.zed_theme_path.read_bytes(), orig_zed)
             self.assertNotEqual(ctx.t3_active_path.read_bytes(), orig_t3)
 
+            # Live-previewed zed & t3 must report as Updated (not unchanged) on Enter
+            cap_out = io.StringIO()
+            keys_live_commit = iter(["tab:7", "down", None, "enter"])
+            tick3 = iter([0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 2.0])
+            with mock.patch("sys.stdout", cap_out):
+                with mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(tick3, 10.0)):
+                    self.assertEqual(
+                        run_picker(
+                            ctx,
+                            stdout=io.StringIO(),
+                            env={"TERM": "xterm-256color"},
+                            read_key_fn=lambda _fd, _to: next(keys_live_commit, "cancel"),
+                        ),
+                        0,
+                    )
+            self.assertIn("Updated", cap_out.getvalue())
+            self.assertIn("t3", cap_out.getvalue())
+            self.assertNotIn("unchanged", cap_out.getvalue())
+
+            # T3 status: leftover t3-clawd-custom.json is quiet when defaultTheme == dot-active,
+            # but warns when defaultTheme == t3-clawd-custom
+            ctx.t3_themes_dir.mkdir(parents=True, exist_ok=True)
+            (ctx.t3_themes_dir / "t3-clawd-custom.json").write_text('{"name":"old"}\n', encoding="utf-8")
+            ctx.t3_settings_path.write_text('{"defaultTheme":"dot-active"}\n', encoding="utf-8")
+            eff_now = resolve_effective(seed, d_multi, cat, local_exists=True)
+            _, warns_dot = collect_status_diagnostics(ctx, eff_now, cat)
+            self.assertFalse(any("t3-clawd-custom.json" in w for w in warns_dot))
+            ctx.t3_settings_path.write_text('{"defaultTheme":"t3-clawd-custom"}\n', encoding="utf-8")
+            _, warns_clawd = collect_status_diagnostics(ctx, eff_now, cat)
+            self.assertTrue(any("t3-clawd-custom.json" in w for w in warns_clawd))
+
             # 3) Stage Main=blume with Space, then switch to shell and pick Row 0 (Follow main) + Enter
             out_main = io.StringIO()
             keys_main_and_follow = iter(["home", "select", "tab:2", "home", "enter"])

@@ -70,28 +70,27 @@ def _short_path(path: Path | str, home: Path) -> str:
     return p_str
 
 
-def _swatch_block(hex_color: str, width: int = 2) -> str:
+def _swatch_dot(hex_color: str) -> str:
     r, g, b = hex_to_rgb(hex_color)
-    return f"\x1b[48;2;{r};{g};{b}m{' ' * width}{_RST}"
+    return f"\x1b[38;2;{r};{g};{b}m●{_RST}"
 
 
 def _format_palette_swatches(pal: Palette, *, compact: bool = False) -> str:
     colors = (
-        (pal.ui["bg"], pal.ui["accent"], pal.syntax["keyword"], pal.syntax["string"], pal.syntax["function"])
+        (pal.ui["accent"], pal.syntax["keyword"], pal.syntax["function"], pal.syntax["string"], pal.syntax["type"])
         if compact
         else (
-            pal.ui["bg"],
             pal.ui["accent"],
             pal.syntax["keyword"],
-            pal.syntax["string"],
             pal.syntax["function"],
+            pal.syntax["string"],
             pal.syntax["type"],
             pal.syntax["number"],
         )
     )
     if _use_color():
-        w = 1 if compact else 2
-        return "".join(_swatch_block(c, width=w) for c in colors)
+        sep = "" if compact else " "
+        return sep.join(_swatch_dot(c) for c in colors)
     return "" if compact else " ".join(colors)
 
 
@@ -118,59 +117,109 @@ def _print_results(
     *,
     home: Optional[Path] = None,
     catalog: Optional[PaletteCatalog] = None,
+    verbose: bool = False,
 ) -> int:
     had_error = False
-    applied_n = 0
-    unchanged_n = 0
-    skipped_n = 0
-    error_n = 0
     h = home if home is not None else Path.home()
+
+    if verbose:
+        applied_n = 0
+        unchanged_n = 0
+        skipped_n = 0
+        error_n = 0
+        for r in results:
+            if r.status == "applied":
+                applied_n += 1
+                icon = _style("✓", _GREEN, _BOLD)
+                tag = _style("applied  ", _GREEN)
+            elif r.status == "unchanged":
+                unchanged_n += 1
+                icon = _style("·", _DIM)
+                tag = _style("unchanged", _DIM)
+            elif r.status == "skipped":
+                skipped_n += 1
+                icon = _style("-", _DIM)
+                tag = _style("skipped  ", _DIM)
+            else:
+                had_error = True
+                error_n += 1
+                icon = _style("✗", _RED, _BOLD)
+                tag = _style("error    ", _RED, _BOLD)
+
+            swatch = ""
+            if catalog is not None and r.palette_id in catalog.palettes and _use_color():
+                swatch = _format_palette_swatches(catalog.palettes[r.palette_id], compact=True) + " "
+
+            detail = _short_path(r.detail, h)
+            app_col = _style(f"{r.app:<8}", _BOLD) if r.status in ("applied", "error") else _style(f"{r.app:<8}", _DIM)
+            detail_col = _style(detail, _RED) if r.status == "error" else _style(detail, _DIM)
+            print(f"  {icon} {app_col} {swatch}{r.palette_id:<28} {tag}  {detail_col}")
+            if r.warnings:
+                _print_warnings(r.warnings, indent="      ", home=h)
+            for hint in r.hints:
+                print(f"      {_style('→', _CYAN)} {_style(hint, _DIM)}")
+
+        parts: List[str] = []
+        if applied_n:
+            parts.append(_style(f"{applied_n} applied", _GREEN))
+        if unchanged_n:
+            parts.append(_style(f"{unchanged_n} unchanged", _DIM))
+        if skipped_n:
+            parts.append(_style(f"{skipped_n} skipped", _DIM))
+        if error_n:
+            parts.append(_style(f"{error_n} error", _RED, _BOLD))
+        if parts:
+            print(f"\n  {', '.join(parts)}")
+        return 1 if had_error else 0
+
+    # Compact, calm default summary
+    applied_apps: List[str] = []
+    unchanged_apps: List[str] = []
+    skipped_rows: List[Tuple[str, str]] = []
+    error_rows: List[Tuple[str, str]] = []
+    all_warnings: List[str] = []
+    all_hints: List[str] = []
 
     for r in results:
         if r.status == "applied":
-            applied_n += 1
-            icon = _style("✓", _GREEN, _BOLD)
-            tag = _style("applied  ", _GREEN)
+            applied_apps.append(r.app)
         elif r.status == "unchanged":
-            unchanged_n += 1
-            icon = _style("·", _DIM)
-            tag = _style("unchanged", _DIM)
+            unchanged_apps.append(r.app)
         elif r.status == "skipped":
-            skipped_n += 1
-            icon = _style("-", _DIM)
-            tag = _style("skipped  ", _DIM)
+            skipped_rows.append((r.app, _short_path(r.detail, h)))
         else:
             had_error = True
-            error_n += 1
-            icon = _style("✗", _RED, _BOLD)
-            tag = _style("error    ", _RED, _BOLD)
-
-        swatch = ""
-        if catalog is not None and r.palette_id in catalog.palettes and _use_color():
-            swatch = _format_palette_swatches(catalog.palettes[r.palette_id], compact=True) + " "
-
-        detail = _short_path(r.detail, h)
-        app_col = _style(f"{r.app:<8}", _BOLD) if r.status in ("applied", "error") else _style(f"{r.app:<8}", _DIM)
-        detail_col = _style(detail, _RED) if r.status == "error" else _style(detail, _DIM)
-        print(f"  {icon} {app_col} {swatch}{r.palette_id:<28} {tag}  {detail_col}")
-
-        if r.warnings:
-            _print_warnings(r.warnings, indent="      ", home=h)
+            error_rows.append((r.app, _short_path(r.detail, h)))
+        for w in r.warnings:
+            if w not in all_warnings:
+                all_warnings.append(w)
         for hint in r.hints:
-            arrow = _style("→", _CYAN)
-            print(f"      {arrow} {_style(hint, _DIM)}")
+            if hint not in all_hints:
+                all_hints.append(hint)
 
-    parts: List[str] = []
-    if applied_n:
-        parts.append(_style(f"{applied_n} applied", _GREEN))
-    if unchanged_n:
-        parts.append(_style(f"{unchanged_n} unchanged", _DIM))
-    if skipped_n:
-        parts.append(_style(f"{skipped_n} skipped", _DIM))
-    if error_n:
-        parts.append(_style(f"{error_n} error", _RED, _BOLD))
-    if parts:
-        print(f"\n  {', '.join(parts)}")
+    if applied_apps:
+        unch_note = (
+            _style(f"  (unchanged: {', '.join(unchanged_apps)})", _DIM)
+            if unchanged_apps
+            else ""
+        )
+        print(f"  {_style('✓', _GREEN, _BOLD)} {_style('Updated', _GREEN)}  {', '.join(applied_apps)}{unch_note}")
+    elif unchanged_apps and not error_rows:
+        print(f"  {_style('✓', _GREEN, _BOLD)} {_style('Already up to date', _DIM)}  {', '.join(unchanged_apps)}")
+
+    for app_name, reason in skipped_rows:
+        print(f"  {_style('·', _DIM)} {_style('Skipped', _DIM)}  {app_name} {_style(f'({reason})', _DIM)}")
+
+    for app_name, err_detail in error_rows:
+        print(f"  {_style('✗', _RED, _BOLD)} {_style(app_name, _RED, _BOLD)}  {_style(err_detail, _RED)}")
+
+    if all_warnings:
+        _print_warnings(all_warnings, indent="  ", home=h)
+
+    if all_hints:
+        joined = " · ".join(all_hints)
+        print(f"  {_style('→', _CYAN)} {_style('Reload', _DIM)}   {_style(joined, _DIM)}")
+
     return 1 if had_error else 0
 
 
@@ -275,7 +324,8 @@ def _cmd_status(ctx: TargetContext) -> int:
 
     t3_pal = catalog.palettes[effective.per_app["t3"]]
     res_base_id, _base_data, origin, _bw = resolve_t3_base(ctx, effective.t3_base, t3_pal)
-    print(f"  T3 UI   {_style(res_base_id, _CYAN)} {_style(f'({effective.t3_base_source}, {origin})', _DIM)}")
+    t3_pad = "      " if _use_color() else ""
+    print(f"  T3 UI   {t3_pad}{_style(res_base_id, _CYAN)} {_style(f'({effective.t3_base_source}, {origin})', _DIM)}")
 
     print("")
     print(_style("Targets", _BOLD))
@@ -306,14 +356,14 @@ def _cmd_status(ctx: TargetContext) -> int:
     return 0
 
 
-def _cmd_apply(ctx: TargetContext, apps: Optional[Tuple[str, ...]]) -> int:
+def _cmd_apply(ctx: TargetContext, apps: Optional[Tuple[str, ...]], *, verbose: bool = False) -> int:
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, _seed, _local, effective = _load_state(ctx)
         _print_warnings(effective.warnings, home=ctx.home)
         scope_label = ", ".join(apps) if apps else "all 7 targets"
         print(_style(f"Applying theme ({scope_label})", _BOLD))
         results = apply_effective(ctx, effective, catalog, apps=apps)
-        return _print_results(results, home=ctx.home, catalog=catalog)
+        return _print_results(results, home=ctx.home, catalog=catalog, verbose=verbose)
 
 
 def _cmd_set(
@@ -538,6 +588,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_apply = sub.add_parser("apply", help="Re-render generated theme files without changing config")
     p_apply.add_argument("--app", action="append", metavar="APP[,APP...]", help="Apply only specific app(s)")
+    p_apply.add_argument("-v", "--verbose", action="store_true", help="Show per-target output file paths")
 
     p_list = sub.add_parser("list", help="List available built-in and private palettes")
     p_list.add_argument("--swatch", action="store_true", help="Show inline color swatches (default in a terminal)")
@@ -571,7 +622,11 @@ def main(argv: Optional[Sequence[str]] = None, *, repo_root: Optional[str] = Non
         if cmd == "status":
             return _cmd_status(ctx)
         if cmd == "apply":
-            return _cmd_apply(ctx, apps=_parse_app_args(getattr(args, "app", None)))
+            return _cmd_apply(
+                ctx,
+                apps=_parse_app_args(getattr(args, "app", None)),
+                verbose=getattr(args, "verbose", False),
+            )
         if cmd == "set":
             return _cmd_set(
                 ctx,

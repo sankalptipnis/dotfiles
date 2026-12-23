@@ -12,7 +12,7 @@ import sys
 import termios
 import time
 import tty
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -171,6 +171,23 @@ class PreviewTransaction:
         for path in live_preview_paths_for_apps(self.ctx, active_live):
             if path in self.snapshots and path.is_file() and not path.is_symlink():
                 self.last_written[path] = path.read_bytes()
+
+    def app_changed_from_initial(self, app: str) -> bool:
+        """Return True if any live-preview path for `app` differs from its pre-pick snapshot."""
+        for path in live_preview_paths_for_apps(self.ctx, (app,)):
+            snap = self.snapshots.get(path)
+            if snap is None:
+                continue
+            if not path.is_file():
+                if snap.existed:
+                    return True
+                continue
+            try:
+                if not snap.existed or path.read_bytes() != snap.data:
+                    return True
+            except OSError:
+                continue
+        return False
 
     def rollback_apps(self, apps: Iterable[str]) -> List[str]:
         """Restore live-preview files for specific `apps` only; leave other previewed apps intact."""
@@ -1318,6 +1335,13 @@ def run_picker(
             apply_apps = tuple(a for a in VALID_APPS if a in touched)
 
         results = apply_effective(ctx, final_eff, catalog, apps=apply_apps)
+        # Promote live-previewed apps that were already written during browsing to 'applied'
+        results = [
+            replace(r, status="applied")
+            if r.status == "unchanged" and r.app in LIVE_PREVIEW_APPS and tx.app_changed_from_initial(r.app)
+            else r
+            for r in results
+        ]
 
         # Reconcile terminal OSC to the effective committed terminal palette
         final_osc = detect_osc_mode(env_map, apply_apps)
