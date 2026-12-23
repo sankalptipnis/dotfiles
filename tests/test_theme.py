@@ -185,7 +185,15 @@ class PaletteCatalogTests(unittest.TestCase):
             cat = load_catalog(repo, ctx.xdg_config_home)
             self.assertEqual(
                 set(cat.repo_ids),
-                {"classic", "monokai-pro", "monokai-pro-spectrum", "catppuccin-mocha-transparent", "blume", "dracula"},
+                {
+                    "classic",
+                    "dark-modern",
+                    "monokai-pro",
+                    "monokai-pro-spectrum",
+                    "catppuccin-mocha-transparent",
+                    "blume",
+                    "dracula",
+                },
             )
             self.assertEqual(cat.warnings, ())
 
