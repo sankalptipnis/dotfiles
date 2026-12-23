@@ -103,20 +103,23 @@ a[aria-label="T3 Code home"] ~ div:has([aria-label="Go back"]),
     }
   }
 }
+[data-slot=sidebar] :has(> div > div.shrink-0 > [aria-label="New thread"]) {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  column-gap: 6px !important;
+  row-gap: 8px !important;
+}
 div:has(> div.shrink-0 > [aria-label="New thread"]) {
-  flex-direction: column !important;
-  align-items: stretch !important;
-  gap: 8px !important;
-  padding-bottom: 2px !important;
+  display: contents !important;
   & > div.shrink-0 {
-    display: flex !important;
-    flex-direction: row !important;
-    align-items: center !important;
-    gap: 6px !important;
-    width: 100% !important;
+    display: contents !important;
   }
   & > div:not(.shrink-0) {
     order: -2;
+    flex: 1 0 100% !important;
+    width: 100% !important;
     height: 36px !important;
     min-height: 36px !important;
     margin: 0 !important;
@@ -171,47 +174,63 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) {
     content: "Add project";
   }
   & > div.shrink-0 > button:not([aria-label="New thread"], [aria-label="Add project"]) {
-    order: 0;
+    order: 2;
     &::after {
       content: "Projects";
     }
   }
   & > div.shrink-0 > [aria-label="New thread"] {
-    order: -1;
+    order: 0;
     &::after {
       content: "New chat";
     }
   }
 }
-div:has(> div.shrink-0 > [aria-label="New thread"]) + div {
-  margin-top: 8px !important;
-  padding: 0 !important;
+div:has(> div.shrink-0 > [aria-label="New thread"]):has(+ div > :is([data-slot=button], button)) {
+  & > div.shrink-0 > button:not([aria-label="New thread"], [aria-label="Add project"]) {
+    flex: 0 0 34px !important;
+    width: 34px !important;
+    padding: 0 !important;
+    gap: 0 !important;
+    &::after {
+      content: none !important;
+    }
+  }
+}
+div:has(> div.shrink-0 > [aria-label="New thread"]) + div:has(> :is([data-slot=button], button)) {
+  display: contents !important;
   & > :is([data-slot=button], button) {
-    width: 100% !important;
-    height: 30px !important;
-    min-height: 30px !important;
-    padding: 0 10px !important;
-    gap: 8px !important;
-    justify-content: flex-start !important;
+    order: 1;
+    box-sizing: border-box !important;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    width: auto !important;
+    height: 34px !important;
+    min-height: 34px !important;
+    max-height: 34px !important;
+    margin: 0 !important;
+    padding: 0 9px !important;
+    gap: 6px !important;
+    justify-content: space-between !important;
     align-items: center !important;
     border-radius: 8px !important;
-    font-size: 13px !important;
-    font-weight: 500 !important;
-    color: var(--pk, var(--o4)) !important;
-    background: color-mix(in srgb, var(--o) 12%, transparent) !important;
-    border: 1px solid color-mix(in srgb, var(--o) 28%, transparent) !important;
+    font-size: 13.5px !important;
+    font-weight: 400 !important;
+    line-height: 1 !important;
+    color: var(--hi) !important;
+    background: rgba(127, 127, 127, 0.08) !important;
+    border: none !important;
     &:hover {
-      background: color-mix(in srgb, var(--o) 18%, transparent) !important;
-      border-color: color-mix(in srgb, var(--o) 42%, transparent) !important;
+      background: rgba(127, 127, 127, 0.16) !important;
     }
-    & svg {
-      width: 14px !important;
-      height: 14px !important;
-      flex: 0 0 14px;
+    & > svg:first-of-type {
+      display: none !important;
     }
     & > svg:last-of-type {
-      margin-left: auto !important;
-      opacity: 0.75;
+      width: 13px !important;
+      height: 13px !important;
+      flex: 0 0 13px;
+      color: var(--mu) !important;
     }
   }
 }
