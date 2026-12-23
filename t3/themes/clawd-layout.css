@@ -160,6 +160,8 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) {
     line-height: 1 !important;
     white-space: nowrap !important;
     background: rgba(127, 127, 127, 0.08);
+    border: none !important;
+    box-shadow: none !important;
     color: inherit;
     &:hover {
       background: rgba(127, 127, 127, 0.16) !important;
@@ -206,6 +208,10 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) + div:has(> :is([data-slot=b
     color: var(--mu) !important;
     background: rgba(127, 127, 127, 0.08) !important;
     border: none !important;
+    box-shadow: none !important;
+    &::before {
+      display: none !important;
+    }
     &:hover {
       color: var(--hi) !important;
       background: rgba(127, 127, 127, 0.16) !important;
