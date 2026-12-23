@@ -594,7 +594,7 @@ def _build_left_sidebar(
         def _fmt_target(idx: int, app_name: str) -> str:
             num = idx + 1
             if app_name in sel_set:
-                if all_selected and app_name in masked_apps:
+                if app_name in masked_apps:
                     if armed_unpin == app_name:
                         box = f"{_fg(s['warning'])}{_BOLD}[?]{_RESET}"
                         name_c = f"{_BOLD}{_fg(s['warning'])}"
@@ -604,7 +604,7 @@ def _build_left_sidebar(
                 else:
                     box = f"{_fg(u['accent'])}[x]"
                     name_c = _fg(u["fg"])
-                dot = f" {_fg(s['added'])}●" if app_name in live_set else ""
+                dot = f" {_fg(s['added'])}●" if (app_name in live_set and app_name not in masked_apps) else ""
             else:
                 box = f"{_fg(u['fg_subtle'])}[ ]"
                 name_c = _fg(u["fg_subtle"])
@@ -922,7 +922,7 @@ def render_picker_frame(
         info_txt = f" {_fg(u['accent'])}{status_msg}"
     else:
         pin_note = ""
-        if masked_apps and all_selected:
+        if masked_apps:
             ptxt = ", ".join(f"{a}={v}" for a, v in sorted(masked_apps.items()))
             pin_note = f"  {_fg(s['warning'])}│ pinned: {ptxt} (press number twice to unpin)"
         info_txt = f" {_fg(u['fg_muted'])}{pal.description}{pin_note}"
@@ -1000,6 +1000,10 @@ def run_picker(
         cursor = ordered_ids.index(active_id) if active_id in ordered_ids else 0
 
         selected_set = set(initial_apps)
+        orig_pins = local.apps_dict()
+        # Pins stay protected ([◆]) unless explicitly targeted by --app or double-pressed to unpin
+        explicit_app_flag = bool(apps) or (app is not None)
+        protected_pins: set = set() if explicit_app_flag else set(orig_pins.keys())
         pending_unpins: set = set()
         all_live_apps: Tuple[str, ...] = () if no_live else tuple(a for a in VALID_APPS if a in LIVE_PREVIEW_APPS)
 
@@ -1009,18 +1013,25 @@ def run_picker(
                 doc = with_updated_selection(doc, app=a, unset=True)
             return doc
 
+        def _active_targets() -> Tuple[str, ...]:
+            return tuple(a for a in VALID_APPS if a in selected_set and a not in protected_pins)
+
+        def _displayed_pins() -> Dict[str, str]:
+            return {a: orig_pins[a] for a in VALID_APPS if a in protected_pins and a in selected_set and a in orig_pins}
+
         def _current_live_apps() -> Tuple[str, ...]:
             if no_live:
                 return ()
-            return tuple(a for a in VALID_APPS if a in selected_set and a in LIVE_PREVIEW_APPS)
+            return tuple(
+                a for a in VALID_APPS
+                if a in selected_set and a not in protected_pins and a in LIVE_PREVIEW_APPS
+            )
 
         def _current_osc_mode() -> str:
             if no_live:
                 return "none"
-            mode = detect_osc_mode(env_map, selected_set)
-            if selected_set == set(VALID_APPS) and mode in ("ghostty", "shell") and mode in _effective_local().apps_dict():
-                return "none"
-            return mode
+            active = _active_targets()
+            return detect_osc_mode(env_map, active)
 
         pre_pick_shell_palette = catalog.palettes[initial_eff.per_app["shell"]]
         tx = PreviewTransaction(ctx=ctx, scope_apps=VALID_APPS, live_apps=all_live_apps)
@@ -1062,7 +1073,7 @@ def run_picker(
                     shared=shared,
                     local=_effective_local(),
                     catalog=catalog,
-                    selected_apps=selected_set,
+                    selected_apps=_active_targets(),
                 )
             cur_osc = _current_osc_mode()
             if cur_osc != "none":
@@ -1118,7 +1129,7 @@ def run_picker(
                     selected_apps=tuple(a for a in VALID_APPS if a in selected_set),
                     live_enabled=not no_live,
                     live_apps=_current_live_apps(),
-                    masked_apps=_effective_local().apps_dict(),
+                    masked_apps=_displayed_pins(),
                     armed_unpin=armed_unpin,
                     status_msg=status_msg,
                     error_msg=error_msg,
@@ -1187,16 +1198,14 @@ def run_picker(
                 elif key.startswith("toggle:"):
                     t_idx = int(key.split(":", 1)[1])
                     target_app = VALID_APPS[t_idx]
-                    orig_pins = local.apps_dict()
-                    all_sel_now = selected_set == set(VALID_APPS)
-                    is_active_pin = all_sel_now and target_app in orig_pins and target_app not in pending_unpins
 
-                    if is_active_pin:
+                    if target_app in selected_set and target_app in protected_pins:
                         if armed_unpin == target_app:
                             armed_unpin = None
+                            protected_pins.discard(target_app)
                             pending_unpins.add(target_app)
                             status_msg = (
-                                f"unpinned {target_app} — will follow default on save "
+                                f"unpinned {target_app} — will update on save "
                                 f"(press {t_idx + 1} again to skip)"
                             )
                             _reconcile_after_toggle([])
@@ -1216,18 +1225,22 @@ def run_picker(
                             # Re-selecting an originally pinned app while returning to all-7 restores its pin
                             if selected_set == set(VALID_APPS) and target_app in pending_unpins:
                                 pending_unpins.discard(target_app)
+                                protected_pins.add(target_app)
                                 status_msg = f"restored pin {target_app}={orig_pins[target_app]}"
                             _reconcile_after_toggle([])
                 elif key == "toggle_all":
                     if selected_set == set(VALID_APPS):
-                        removed = list(selected_set)
+                        removed = list(_active_targets())
                         selected_set.clear()
+                        protected_pins.clear()
                         _reconcile_after_toggle(removed)
                     else:
                         selected_set.update(VALID_APPS)
+                        protected_pins.clear()
+                        protected_pins.update(a for a in orig_pins if a not in pending_unpins)
                         _reconcile_after_toggle([])
                 elif key == "enter":
-                    if not selected_set:
+                    if not _active_targets():
                         error_msg = "select at least one target first (press 1-7 or 'a')"
                         continue
                     pending_preview_at = None
@@ -1235,7 +1248,7 @@ def run_picker(
                     commit_scope = "local"
                     break
                 elif key == "save_shared":
-                    if not selected_set:
+                    if not _active_targets():
                         error_msg = "select at least one target first (press 1-7 or 'a')"
                         continue
                     cand_id = ordered_ids[cursor]
@@ -1281,16 +1294,17 @@ def run_picker(
                 sys.stderr.write(f"warning: {w}\n")
             return 0
 
-        # Roll back any live-preview target that was unchecked before commit
-        unchecked_live = [a for a in all_live_apps if a not in selected_set]
+        # Roll back any live-preview target that was unchecked or kept pinned before commit
+        active_commit_targets = _active_targets()
+        unchecked_live = [a for a in all_live_apps if a not in active_commit_targets]
         if unchecked_live:
             for w in tx.rollback_apps(unchecked_live):
                 sys.stderr.write(f"warning: {w}\n")
 
-        # Commit selected palette[cursor] for checked targets through canonical save + apply_effective
+        # Commit selected palette[cursor] for active targets through canonical save + apply_effective
         chosen_id = ordered_ids[cursor]
-        ordered_selected = tuple(a for a in VALID_APPS if a in selected_set)
-        save_all_as_default = len(ordered_selected) == len(VALID_APPS)
+        save_all_as_default = selected_set == set(VALID_APPS)
+        ordered_selected = VALID_APPS if save_all_as_default else active_commit_targets
 
         if commit_scope == "shared":
             if pending_unpins:
@@ -1299,7 +1313,7 @@ def run_picker(
             if save_all_as_default:
                 shared = with_updated_selection(shared, palette_id=chosen_id, app=None)
             else:
-                for target_app in ordered_selected:
+                for target_app in active_commit_targets:
                     shared = with_updated_selection(shared, palette_id=chosen_id, app=target_app)
             save_shared_config(ctx.repo_root, shared)
         else:
@@ -1307,7 +1321,7 @@ def run_picker(
             if save_all_as_default:
                 local = with_updated_selection(local, palette_id=chosen_id, app=None)
             else:
-                for target_app in ordered_selected:
+                for target_app in active_commit_targets:
                     local = with_updated_selection(local, palette_id=chosen_id, app=target_app)
             save_local_config(ctx.xdg_config_home, ctx.repo_root, local)
 
@@ -1323,7 +1337,7 @@ def run_picker(
                 )
             )
         else:
-            for target_app in ordered_selected:
+            for target_app in active_commit_targets:
                 masks.extend(
                     detect_masked_warnings(
                         final_eff,

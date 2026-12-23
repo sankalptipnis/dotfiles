@@ -974,6 +974,25 @@ class InteractivePickerTests(unittest.TestCase):
             zed_doc = json.loads(ctx.zed_theme_path.read_text(encoding="utf-8"))
             self.assertEqual(zed_doc["themes"][0]["style"]["editor.background"], "#1F2023")
 
+            # Regression: unchecking 7 (t3) while 2 (shell) is pinned must keep shell pinned ([◆]) and untouched on save!
+            keys_toggle_other = iter(["toggle:6", "end", "enter"])
+            out_other = io.StringIO()
+            with mock.patch("theme.picker.shutil.get_terminal_size", return_value=os.terminal_size((120, 36))):
+                with mock.patch("sys.stdout", io.StringIO()):
+                    rc_other = run_picker(
+                        ctx,
+                        stdout=out_other,
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: next(keys_toggle_other, "cancel"),
+                    )
+            self.assertEqual(rc_other, 0)
+            # After pressing 7 (t3), frame still displays shell as [◆] pinned!
+            frames = out_other.getvalue().split("\x1b[H")
+            self.assertTrue(any("[◆]" in f and "[ ] " in f for f in frames))
+            local_after_other, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(local_after_other.apps_dict().get("shell"), "classic")
+            self.assertNotIn("t3", local_after_other.apps_dict())
+
 
 if __name__ == "__main__":
     unittest.main()
