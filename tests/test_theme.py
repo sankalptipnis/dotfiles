@@ -946,6 +946,31 @@ class InteractivePickerTests(unittest.TestCase):
                 local_doc, _ = load_local_config(local_config_path(ctx.xdg_config_home))
                 self.assertEqual(local_doc.apps_dict(), {"ghostty": "classic", "shell": "classic"})
 
+    def test_picker_u_unpins_and_overrides_on_save_and_cancels_cleanly_on_esc(self) -> None:
+        self.assertEqual(parse_key_bytes(b"u"), "unpin")
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            # Pre-seed local pin: zed=dracula
+            save_local_config(ctx.xdg_config_home, repo, SelectionDoc(apps=(("zed", "dracula"),)))
+
+            # Pressing 'u' then Esc leaves zed=dracula pin intact on disk
+            keys_esc = iter(["unpin", "cancel"])
+            rc_esc = run_picker(ctx, stdout=io.StringIO(), env={"TERM": "xterm-256color"}, read_key_fn=lambda _fd, _to: next(keys_esc, "cancel"))
+            self.assertEqual(rc_esc, 0)
+            local_after_esc, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(local_after_esc.apps_dict(), {"zed": "dracula"})
+
+            # Pressing 'u', jumping to 'home' (blume), then 'enter' clears zed pin and sets default=blume for all 7
+            keys_save = iter(["unpin", "home", "enter"])
+            with mock.patch("sys.stdout", io.StringIO()):
+                rc_save = run_picker(ctx, stdout=io.StringIO(), env={"TERM": "xterm-256color"}, read_key_fn=lambda _fd, _to: next(keys_save, "cancel"))
+            self.assertEqual(rc_save, 0)
+            local_after_save, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(local_after_save.default, "blume")
+            self.assertEqual(local_after_save.apps_dict(), {})
+            zed_doc = json.loads(ctx.zed_theme_path.read_text(encoding="utf-8"))
+            self.assertEqual(zed_doc["themes"][0]["style"]["editor.background"], "#1F2023")
+
 
 if __name__ == "__main__":
     unittest.main()

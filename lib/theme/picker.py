@@ -240,6 +240,8 @@ def parse_key_bytes(raw: bytes) -> str:
         return "save_shared"
     if raw == b"a":
         return "toggle_all"
+    if raw == b"u":
+        return "unpin"
     if raw == b"?":
         return "help"
     if len(raw) == 1 and b"1" <= raw <= b"7":
@@ -769,6 +771,7 @@ def _render_help_body(pal: Palette, cols: int, body_h: int) -> List[str]:
         f" {_BOLD}{fg}Target Selection",
         f"   {acc}1 – 7{_RESET}                {mu}Toggle individual apps (1 ghostty · 2 shell · 3 bat · 4 zed · 5 subl · 6 code · 7 t3)",
         f"   {acc}a{_RESET}                    {mu}Toggle all 7 apps off/on (tip: press 'a' then '7' for T3 only)",
+        f"   {acc}u{_RESET}                    {mu}Unpin checked pinned apps so they follow your default palette again",
         "",
         f" {_BOLD}{fg}Saving & Canceling",
         f"   {acc}Enter{_RESET}                {mu}Save for THIS machine (~/.config/dot/theme.toml)",
@@ -782,7 +785,7 @@ def _render_help_body(pal: Palette, cols: int, body_h: int) -> List[str]:
         f"   {sub}[ ]{_RESET}      {mu}Unchecked — skipped (restored immediately if previously previewed)",
         f"   {_fg(s['added'])}●{_RESET}        {mu}Live preview — updates in real time as you browse (zed, sublime, t3)",
         f"   {_fg(s['warning'])}◆ pinned{_RESET} {mu}Pinned to its own theme via [apps]; changing default won't overwrite it",
-        f"            {sub}Unpin anytime with: theme unset --app <app>  (or theme reset-local)",
+        f"            {sub}Press 'u' here to unpin & override on save, or run 'theme unset --app <app>'",
     ]
 
     card = _box_card(
@@ -911,12 +914,12 @@ def render_picker_frame(
     if error_msg:
         info_txt = f" {_fg(s['error'])}{_BOLD}✗ {error_msg}"
     elif status_msg:
-        info_txt = f" {_fg(u['fg_muted'])}{status_msg}"
+        info_txt = f" {_fg(u['accent'])}{status_msg}"
     else:
         pin_note = ""
         if masked_apps and all_selected:
             ptxt = ", ".join(f"{a}={v}" for a, v in sorted(masked_apps.items()))
-            pin_note = f"  {_fg(s['warning'])}│ pinned: {ptxt} (stays pinned when changing default)"
+            pin_note = f"  {_fg(s['warning'])}│ pinned: {ptxt} (press 'u' to unpin)"
         info_txt = f" {_fg(u['fg_muted'])}{pal.description}{pin_note}"
     row_info = _fill(info_txt, cols, u["bg_chrome"])
 
@@ -924,10 +927,12 @@ def render_picker_frame(
     def _cap(k: str, label: str) -> str:
         return f"{_bg(u['bg_hover'])}{_fg(u['accent'])}{_BOLD} {k} {_RESET}{_bg(u['bg_surface'])}{_fg(u['fg_muted'])} {label}"
 
+    unpin_cap = f"{_cap('u', 'Unpin')} " if masked_apps else ""
     ft_left = (
         f" {_cap('↑/↓', 'Move')} "
         f"{_cap('1-7', 'Apps')} "
         f"{_cap('a', 'All')} "
+        f"{unpin_cap}"
         f"{_cap('Enter', 'Local')} "
         f"{_cap('s', 'Shared')} "
         f"{_cap('?', 'Help')} "
@@ -992,7 +997,14 @@ def run_picker(
         cursor = ordered_ids.index(active_id) if active_id in ordered_ids else 0
 
         selected_set = set(initial_apps)
+        pending_unpins: set = set()
         all_live_apps: Tuple[str, ...] = () if no_live else tuple(a for a in VALID_APPS if a in LIVE_PREVIEW_APPS)
+
+        def _effective_local() -> SelectionDoc:
+            doc = local
+            for a in sorted(pending_unpins):
+                doc = with_updated_selection(doc, app=a, unset=True)
+            return doc
 
         def _current_live_apps() -> Tuple[str, ...]:
             if no_live:
@@ -1003,7 +1015,7 @@ def run_picker(
             if no_live:
                 return "none"
             mode = detect_osc_mode(env_map, selected_set)
-            if selected_set == set(VALID_APPS) and mode in ("ghostty", "shell") and mode in local.apps_dict():
+            if selected_set == set(VALID_APPS) and mode in ("ghostty", "shell") and mode in _effective_local().apps_dict():
                 return "none"
             return mode
 
@@ -1031,6 +1043,7 @@ def run_picker(
         osc_touched = False
         last_osc_mode = "none"
         rollback_warnings: List[str] = []
+        status_msg: Optional[str] = None
         error_msg: Optional[str] = None
         show_help = False
         pending_preview_at: Optional[float] = None
@@ -1043,7 +1056,7 @@ def run_picker(
                 tx.preview_candidate(
                     cand_id,
                     shared=shared,
-                    local=local,
+                    local=_effective_local(),
                     catalog=catalog,
                     selected_apps=selected_set,
                 )
@@ -1101,7 +1114,8 @@ def run_picker(
                     selected_apps=tuple(a for a in VALID_APPS if a in selected_set),
                     live_enabled=not no_live,
                     live_apps=_current_live_apps(),
-                    masked_apps=local.apps_dict(),
+                    masked_apps=_effective_local().apps_dict(),
+                    status_msg=status_msg,
                     error_msg=error_msg,
                     show_help=show_help,
                 )
@@ -1134,8 +1148,25 @@ def run_picker(
                     continue
 
                 error_msg = None
+                status_msg = None
                 if key == "help":
                     show_help = True
+                    continue
+                if key == "unpin":
+                    pinned_in_scope = [a for a in VALID_APPS if a in selected_set and a in local.apps_dict()]
+                    if not pinned_in_scope:
+                        status_msg = "no pinned apps selected to unpin"
+                        continue
+                    if all(a in pending_unpins for a in pinned_in_scope):
+                        pending_unpins.difference_update(pinned_in_scope)
+                        status_msg = f"kept pin(s): {', '.join(pinned_in_scope)}"
+                    else:
+                        pending_unpins.update(pinned_in_scope)
+                        status_msg = (
+                            f"will unpin {', '.join(pinned_in_scope)} on save "
+                            "(press Enter/s to apply, u to undo, Esc to cancel)"
+                        )
+                    _reconcile_after_toggle([])
                     continue
                 if key == "up":
                     cursor = (cursor - 1) % len(ordered_ids)
@@ -1245,6 +1276,9 @@ def run_picker(
         save_all_as_default = len(ordered_selected) == len(VALID_APPS)
 
         if commit_scope == "shared":
+            if pending_unpins:
+                local = _effective_local()
+                save_local_config(ctx.xdg_config_home, ctx.repo_root, local)
             if save_all_as_default:
                 shared = with_updated_selection(shared, palette_id=chosen_id, app=None)
             else:
@@ -1252,6 +1286,7 @@ def run_picker(
                     shared = with_updated_selection(shared, palette_id=chosen_id, app=target_app)
             save_shared_config(ctx.repo_root, shared)
         else:
+            local = _effective_local()
             if save_all_as_default:
                 local = with_updated_selection(local, palette_id=chosen_id, app=None)
             else:
