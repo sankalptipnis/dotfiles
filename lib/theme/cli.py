@@ -489,7 +489,7 @@ how it works:
   3. `themes/active.toml` is the repo starter seed for fresh machines (`theme seed` updates it).
 
 examples:
-  theme                              Open interactive switcher (↑/↓ palette, ←/→ app, Enter apply)
+  theme                              Open interactive switcher (↑/↓ palette, ←/→ app, Space select, Enter apply)
   theme pick --app t3                Open interactive switcher directly on the T3 Code tab
   theme list                         List all built-in and private palettes with color swatches
   theme status                       Show main theme, per-app exceptions, and sync state

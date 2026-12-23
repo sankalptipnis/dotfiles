@@ -13,7 +13,7 @@ Single-source-of-truth dark TOML color palettes rendered by `bin/theme` across G
 - `${XDG_CONFIG_HOME:-~/.config}/dot/theme.toml` — Machine-local theme settings (`default`, optional `t3_base`, optional `[apps]` exceptions).
 
 ## Quick Commands
-- `theme` — Open the interactive switcher (`↑/↓` palette, `←/→` or `0–7` switch between `Main` and any app, `Enter` apply, `Esc` cancel, `?` help)
+- `theme` — Open the interactive switcher (`↑/↓` palette, `←/→` or `0–7` switch between `Main` and any app, `Space` select & keep browsing, `Enter` apply all, `Esc` cancel, `?` help)
 - `theme list` / `theme status` — Browse palettes with swatches or inspect active themes
 - `theme set <id>` / `theme set <id> --app shell` / `theme set <id> --all`
 - `theme follow shell` / `theme follow --all` — Make app(s) follow the main theme again

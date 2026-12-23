@@ -172,12 +172,21 @@ class PreviewTransaction:
             if path in self.snapshots and path.is_file() and not path.is_symlink():
                 self.last_written[path] = path.read_bytes()
 
+    def rollback_apps(self, apps: Iterable[str]) -> List[str]:
+        """Restore live-preview files for specific `apps` only; leave other previewed apps intact."""
+        target_live = [a for a in self.live_apps if a in set(apps)]
+        if not target_live:
+            return []
+        warnings = self._rollback_paths(live_preview_paths_for_apps(self.ctx, target_live))
+        self.mutated = bool(self.last_written)
+        return warnings
+
     def rollback(self) -> List[str]:
         """Restore all live-preview files to their pre-pick bytes/absence; skip external edits."""
         if not self.mutated:
             return []
         warnings = self._rollback_paths(list(self.snapshots.keys()))
-        self.mutated = False
+        self.mutated = bool(self.last_written)
         return warnings
 
 
@@ -192,6 +201,8 @@ def parse_key_bytes(raw: bytes) -> str:
         return "cancel"
     if raw in (b"\r", b"\n"):
         return "enter"
+    if raw == b" ":
+        return "select"
     if raw == b"\x1b":
         return "cancel"
     if raw in (b"\x1b[A", b"\x1bOA") or raw == b"k":
@@ -463,31 +474,37 @@ def _render_tab_bar(
     exceptions: Mapping[str, str],
     pal: Palette,
     cols: int,
+    staged_tabs: Optional[Mapping[Optional[str], str]] = None,
 ) -> str:
     u = pal.ui
     s = pal.syntax
     bg = u["bg_surface"]
+    staged = staged_tabs or {}
     parts: List[str] = []
     compact = cols < 112
 
     for idx, tab_app in enumerate(TABS):
         is_cur = idx == tab_idx
+        is_staged = tab_app in staged
         if tab_app is None:
-            label = "Main"
+            label = "+Main" if is_staged else "Main"
             has_exc = False
         else:
             exc_pal = exceptions.get(tab_app)
             has_exc = exc_pal is not None
+            prefix = "+" if is_staged else ""
             if has_exc and not compact:
                 short_exc = exc_pal if len(exc_pal) <= 10 else exc_pal[:9] + "…"
-                label = f"{tab_app}·{short_exc}"
+                label = f"{prefix}{tab_app}·{short_exc}"
             elif has_exc:
-                label = f"{tab_app}*"
+                label = f"{prefix}{tab_app}*"
             else:
-                label = tab_app
+                label = f"{prefix}{tab_app}"
 
         if is_cur:
             parts.append(f"{_bg(u['accent'])}{_fg(u['accent_fg'])}{_BOLD} ‹ {label} › {_RESET}{_bg(bg)}")
+        elif is_staged:
+            parts.append(f"{_fg(s['added'])}{_BOLD} {label} {_RESET}{_bg(bg)}")
         elif has_exc:
             parts.append(f"{_fg(s['warning'])} {label} ")
         else:
@@ -510,6 +527,7 @@ def _build_left_sidebar(
     width: int,
     height: int,
     pal: Palette,
+    is_tab_staged: bool = False,
 ) -> List[str]:
     u = pal.ui
     s = pal.syntax
@@ -517,10 +535,11 @@ def _build_left_sidebar(
     bg = u["bg_chrome"]
     rows: List[str] = []
 
+    staged_tag = f" {_fg(s['added'])}{_BOLD}· staged{_RESET}" if is_tab_staged else ""
     if tab_app is None:
-        title = f" {_fg(u['fg_muted'])}{_BOLD}MAIN PALETTE{_RESET} {_fg(u['fg_subtle'])}({len(items)})"
+        title = f" {_fg(u['fg_muted'])}{_BOLD}MAIN PALETTE{_RESET} {_fg(u['fg_subtle'])}({len(items)}){staged_tag}"
     else:
-        title = f" {_fg(u['fg_muted'])}{_BOLD}{tab_app.upper()} PALETTE{_RESET} {_fg(u['fg_subtle'])}({len(items) - 1})"
+        title = f" {_fg(u['fg_muted'])}{_BOLD}{tab_app.upper()} PALETTE{_RESET} {_fg(u['fg_subtle'])}({len(items) - 1}){staged_tag}"
     rows.append(_fill(title, width, bg))
 
     show_ansi = height >= len(items) + 6
@@ -717,8 +736,9 @@ def _render_help_body(pal: Palette, cols: int, body_h: int) -> List[str]:
         f" {_BOLD}{fg}Controls",
         f"   {acc}↑ / ↓{_RESET}  or  {acc}j / k{_RESET}     {mu}Browse palettes (live-previews zed, sublime, t3 & terminal)",
         f"   {acc}← / →{_RESET}  or  {acc}Tab{_RESET}       {mu}Switch between Main and any individual app (or press 0–7)",
-        f"   {acc}Enter{_RESET}                {mu}Save & apply to the active tab (choose '↩ Follow main' to clear an exception)",
-        f"   {acc}Esc / q / Ctrl-C{_RESET}     {mu}Cancel and restore every live-previewed file & terminal color",
+        f"   {acc}Space{_RESET}                {mu}Select this tab's choice and stay open to edit more apps",
+        f"   {acc}Enter{_RESET}                {mu}Apply all selected changes (plus current tab) and exit",
+        f"   {acc}Esc / q / Ctrl-C{_RESET}     {mu}Cancel everything and restore all files & terminal colors",
         "",
         f"   {sub}CLI tips: theme status · theme follow --all · theme reset · theme seed <id>",
     ]
@@ -754,6 +774,13 @@ def _preview_palette_for_item(item: str, main_palette_id: str, catalog: PaletteC
     return catalog.palettes[pid]
 
 
+def _format_staged_entry(tab_app: Optional[str], value: str) -> str:
+    label = "Main" if tab_app is None else tab_app
+    if value == FOLLOW_MAIN_ROW:
+        return f"{label}→main"
+    return f"{label}→{value}"
+
+
 def _build_impact_line(
     *,
     tab_app: Optional[str],
@@ -761,26 +788,43 @@ def _build_impact_line(
     main_palette_id: str,
     exceptions: Mapping[str, str],
     pal: Palette,
+    staged_tabs: Optional[Mapping[Optional[str], str]] = None,
 ) -> str:
     u = pal.ui
     s = pal.syntax
+    staged = staged_tabs or {}
+    other_staged = [
+        _format_staged_entry(k, v)
+        for k, v in staged.items()
+        if k != tab_app
+    ]
+    staged_suffix = (
+        f"  {_fg(s['added'])}{_BOLD}+{len(other_staged)} staged:{_RESET} "
+        f"{_fg(u['fg_muted'])}{', '.join(other_staged)}"
+        if other_staged
+        else ""
+    )
+
     if tab_app is None:
         following_n = len(VALID_APPS) - len(exceptions)
         if not exceptions:
-            return f" {_fg(u['fg'])}Changes all {len(VALID_APPS)} apps  {_fg(u['fg_subtle'])}· {pal.description}"
+            base = f" {_fg(u['fg'])}Changes all {len(VALID_APPS)} apps"
+            tail = staged_suffix or f"  {_fg(u['fg_subtle'])}· {pal.description}"
+            return f"{base}{tail}"
         if following_n == 0:
-            return (
-                f" {_fg(s['warning'])}No apps follow main{_RESET} "
-                f"{_fg(u['fg_muted'])}· switch to an app tab or run 'theme follow --all'"
-            )
+            base = f" {_fg(s['warning'])}No apps follow main{_RESET}"
+            tail = staged_suffix or f" {_fg(u['fg_muted'])}· switch to an app tab or run 'theme follow --all'"
+            return f"{base}{tail}"
         exc_txt = ", ".join(f"{a} stays on {v}" for a, v in sorted(exceptions.items()))
-        return f" {_fg(u['fg'])}Changes {following_n} apps  {_fg(s['warning'])}· {exc_txt}"
+        return f" {_fg(u['fg'])}Changes {following_n} apps  {_fg(s['warning'])}· {exc_txt}{staged_suffix}"
 
     if selected_item == FOLLOW_MAIN_ROW:
         base = f" {_fg(u['accent'])}Makes {tab_app} follow main ({main_palette_id})"
     else:
         base = f" {_fg(u['fg'])}Applies {selected_item} to {tab_app} only"
 
+    if staged_suffix:
+        return f"{base}{staged_suffix}"
     if tab_app == "shell":
         return f"{base}  {_fg(u['fg_subtle'])}· non-Ghostty terminals (set ghostty tab too for Ghostty)"
     if tab_app in LIVE_PREVIEW_APPS:
@@ -796,11 +840,14 @@ def render_picker_frame(
     cursor: int,
     main_palette_id: str,
     exceptions: Mapping[str, str],
+    staged_tabs: Optional[Mapping[Optional[str], str]] = None,
+    notice_msg: Optional[str] = None,
     show_help: bool = False,
     error_msg: Optional[str] = None,
     size: Optional[Tuple[int, int]] = None,
 ) -> str:
     tab_app = TABS[tab_idx]
+    staged = staged_tabs or {}
     items = _items_for_tab(ordered_ids, tab_app)
     selected_item = items[cursor]
     pal = _preview_palette_for_item(selected_item, main_palette_id, catalog)
@@ -826,10 +873,20 @@ def render_picker_frame(
         f" {badge}  {_fg(u['fg'])}{_BOLD}{pal.name}{_RESET}"
         f" {_fg(u['fg_muted'])}· {pal.id} [{prov}]"
     )
-    hdr_right = f"{_fg(u['fg_muted'])}this machine  {_fg(u['accent'])}{cursor + 1}/{len(items)} "
+    if staged:
+        hdr_status = f"{_fg(s['added'])}{_BOLD}{len(staged)} staged{_RESET}"
+    else:
+        hdr_status = f"{_fg(u['fg_muted'])}this machine"
+    hdr_right = f"{hdr_status}  {_fg(u['accent'])}{cursor + 1}/{len(items)} "
     hdr_gap = max(1, cols - _vis_len(hdr_left) - _vis_len(hdr_right))
     row_header = _fill(f"{hdr_left}{' ' * hdr_gap}{hdr_right}", cols, u["bg_chrome"])
-    row_tabs = _render_tab_bar(tab_idx=tab_idx, exceptions=exceptions, pal=pal, cols=cols)
+    row_tabs = _render_tab_bar(
+        tab_idx=tab_idx,
+        exceptions=exceptions,
+        pal=pal,
+        cols=cols,
+        staged_tabs=staged,
+    )
 
     body_h = max(10, rows_total - 4)
     body_rows: List[str] = []
@@ -849,6 +906,7 @@ def render_picker_frame(
             width=left_w,
             height=body_h,
             pal=pal,
+            is_tab_staged=(tab_app in staged),
         )
         right_rows = _build_right_preview(pal=pal, width=right_w, height=body_h)
         sep = f"{_bg(u['bg_chrome'])}{_fg(u['border'])}│{_RESET}"
@@ -868,12 +926,15 @@ def render_picker_frame(
                 width=cols,
                 height=top_h,
                 pal=pal,
+                is_tab_staged=(tab_app in staged),
             )
         )
         body_rows.extend(_build_right_preview(pal=pal, width=cols, height=bot_h))
 
     if error_msg:
         info_txt = f" {_fg(s['error'])}{_BOLD}✗ {error_msg}"
+    elif notice_msg:
+        info_txt = f" {_fg(s['added'])}{_BOLD}✓ {notice_msg}"
     else:
         info_txt = _build_impact_line(
             tab_app=tab_app,
@@ -881,6 +942,7 @@ def render_picker_frame(
             main_palette_id=main_palette_id,
             exceptions=exceptions,
             pal=pal,
+            staged_tabs=staged,
         )
     row_info = _fill(info_txt, cols, u["bg_chrome"])
 
@@ -890,11 +952,16 @@ def render_picker_frame(
     ft_left = (
         f" {_cap('↑/↓', 'Palette')} "
         f"{_cap('←/→', 'App')} "
+        f"{_cap('Space', 'Select')} "
         f"{_cap('Enter', 'Apply')} "
         f"{_cap('Esc', 'Cancel')} "
         f"{_cap('?', 'Help')}"
     )
-    ft_right = f"{_fg(u['fg_subtle'])}bg {u['bg']} · accent {u['accent']} "
+    ft_right = (
+        f"{_fg(u['fg_subtle'])}bg {u['bg']} · accent {u['accent']} "
+        if cols >= 108
+        else ""
+    )
     ft_gap = max(1, cols - _vis_len(ft_left) - _vis_len(ft_right))
     row_footer = _fill(f"{ft_left}{' ' * ft_gap}{ft_right}", cols, u["bg_surface"])
 
@@ -951,14 +1018,27 @@ def run_picker(
 
         ordered_ids = catalog.ordered_ids()
         tab_idx = TABS.index(app) if app in TABS else 0
+        draft_local = materialize_local(seed, local)
+        draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
+
+        def _compute_staged_tabs(cur_eff: EffectiveSelection) -> Dict[Optional[str], str]:
+            staged: Dict[Optional[str], str] = {}
+            if cur_eff.main_palette != initial_eff.main_palette:
+                staged[None] = cur_eff.main_palette
+            for a in VALID_APPS:
+                init_val = initial_eff.exceptions.get(a)
+                cur_val = cur_eff.exceptions.get(a)
+                if cur_val != init_val:
+                    staged[a] = FOLLOW_MAIN_ROW if cur_val is None else cur_val
+            return staged
 
         def _default_cursor_for_tab(t_idx: int) -> int:
             t_app = TABS[t_idx]
             items = _items_for_tab(ordered_ids, t_app)
             saved = (
-                initial_eff.main_palette
+                draft_eff.main_palette
                 if t_app is None
-                else initial_eff.exceptions.get(t_app, FOLLOW_MAIN_ROW)
+                else draft_eff.exceptions.get(t_app, FOLLOW_MAIN_ROW)
             )
             return items.index(saved) if saved in items else 0
 
@@ -989,41 +1069,67 @@ def run_picker(
         last_osc_mode = "none"
         rollback_warnings: List[str] = []
         error_msg: Optional[str] = None
+        notice_msg: Optional[str] = None
         show_help = False
         pending_preview_at: Optional[float] = None
 
-        def _candidate_local_and_apps(t_idx: int, cur_idx: int) -> Tuple[SelectionDoc, Tuple[str, ...]]:
+        def _candidate_local_and_apps(
+            base_doc: SelectionDoc,
+            base_eff: EffectiveSelection,
+            t_idx: int,
+            cur_idx: int,
+        ) -> Tuple[SelectionDoc, Tuple[str, ...]]:
             t_app = TABS[t_idx]
             item = _items_for_tab(ordered_ids, t_app)[cur_idx]
-            base_local = materialize_local(seed, local)
             if t_app is None:
-                cand_local = with_updated_selection(base_local, palette_id=item)
-                target_apps = initial_eff.following_apps()
+                cand_local = with_updated_selection(base_doc, palette_id=item)
+                target_apps = base_eff.following_apps()
             elif item == FOLLOW_MAIN_ROW:
-                cand_local = with_updated_selection(base_local, app=t_app, unset=True)
+                cand_local = with_updated_selection(base_doc, app=t_app, unset=True)
                 target_apps = (t_app,)
             else:
-                cand_local = with_updated_selection(base_local, palette_id=item, app=t_app)
+                cand_local = with_updated_selection(base_doc, palette_id=item, app=t_app)
                 target_apps = (t_app,)
             return cand_local, target_apps
 
-        def _discard_preview() -> None:
+        def _sync_preview_to_draft() -> None:
+            """Reconcile live preview files & terminal OSC to `draft_eff`, discarding un-staged hover."""
             nonlocal osc_touched, last_osc_mode, pending_preview_at
             pending_preview_at = None
-            tx.rollback()
-            if osc_touched and last_osc_mode != "none":
-                _safe_write_tty(
-                    out_stream,
-                    build_osc_reset_seq(last_osc_mode, restore_shell_palette=pre_pick_shell_palette),
-                )
-                osc_touched = False
-                last_osc_mode = "none"
+            if no_live:
+                return
+            to_rollback: List[str] = []
+            to_preview: List[str] = []
+            for a in all_live_apps:
+                if draft_eff.per_app[a] == initial_eff.per_app[a]:
+                    to_rollback.append(a)
+                else:
+                    to_preview.append(a)
+            if to_rollback:
+                tx.rollback_apps(to_rollback)
+            if to_preview:
+                tx.preview_effective(draft_eff, catalog=catalog, target_apps=to_preview)
+
+            term_mode = detect_osc_mode(env_map, VALID_APPS)
+            if term_mode != "none":
+                if draft_eff.per_app[term_mode] != initial_eff.per_app[term_mode]:
+                    osc_pal = catalog.palettes[draft_eff.per_app[term_mode]]
+                    _safe_write_tty(out_stream, build_osc_palette_seq(osc_pal, term_mode))
+                    osc_touched = True
+                    last_osc_mode = term_mode
+                elif osc_touched and last_osc_mode != "none":
+                    _safe_write_tty(
+                        out_stream,
+                        build_osc_reset_seq(last_osc_mode, restore_shell_palette=pre_pick_shell_palette),
+                    )
+                    osc_touched = False
+                    last_osc_mode = "none"
 
         def _flush_live_preview() -> None:
             nonlocal osc_touched, last_osc_mode
             if no_live:
                 return
-            cand_local, target_apps = _candidate_local_and_apps(tab_idx, cursor)
+            cand_local, target_apps = _candidate_local_and_apps(draft_local, draft_eff, tab_idx, cursor)
             if not target_apps:
                 return
             cand_eff = resolve_effective(seed, cand_local, catalog, local_exists=True)
@@ -1037,10 +1143,11 @@ def run_picker(
                 last_osc_mode = cur_osc
 
         def _switch_tab(new_idx: int) -> None:
-            nonlocal tab_idx, cursor
+            nonlocal tab_idx, cursor, notice_msg
             if new_idx == tab_idx:
                 return
-            _discard_preview()
+            notice_msg = None
+            _sync_preview_to_draft()
             tab_idx = new_idx
             cursor = _default_cursor_for_tab(tab_idx)
 
@@ -1073,8 +1180,10 @@ def run_picker(
                     catalog=catalog,
                     tab_idx=tab_idx,
                     cursor=cursor,
-                    main_palette_id=initial_eff.main_palette,
-                    exceptions=initial_eff.exceptions,
+                    main_palette_id=draft_eff.main_palette,
+                    exceptions=draft_eff.exceptions,
+                    staged_tabs=_compute_staged_tabs(draft_eff),
+                    notice_msg=notice_msg,
                     show_help=show_help,
                     error_msg=error_msg,
                 )
@@ -1107,6 +1216,7 @@ def run_picker(
                     continue
 
                 error_msg = None
+                notice_msg = None
                 items = _items_for_tab(ordered_ids, TABS[tab_idx])
                 if key == "help":
                     show_help = True
@@ -1134,6 +1244,18 @@ def run_picker(
                     cursor = min(len(items) - 1, cursor + 5)
                     if not no_live:
                         pending_preview_at = time.monotonic() + DEBOUNCE_SECONDS
+                elif key == "select":
+                    draft_local, _ = _candidate_local_and_apps(draft_local, draft_eff, tab_idx, cursor)
+                    draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
+                    _sync_preview_to_draft()
+                    cur_tab = TABS[tab_idx]
+                    chosen = items[cursor]
+                    if cur_tab is None:
+                        notice_msg = f"Selected Main → {chosen} · keep browsing or press Enter to apply"
+                    elif chosen == FOLLOW_MAIN_ROW:
+                        notice_msg = f"Selected {cur_tab} → follow main ({draft_eff.main_palette}) · keep browsing or press Enter to apply"
+                    else:
+                        notice_msg = f"Selected {cur_tab} → {chosen} · keep browsing or press Enter to apply"
                 elif key == "tab_next":
                     _switch_tab((tab_idx + 1) % len(TABS))
                 elif key == "tab_prev":
@@ -1175,19 +1297,30 @@ def run_picker(
                 sys.stderr.write(f"warning: {w}\n")
             return 0
 
-        # Commit single clear edit to local ~/.config/dot/theme.toml
+        # Commit accumulated staged changes + current tab choice to local ~/.config/dot/theme.toml
         tab_app = TABS[tab_idx]
         chosen_item = _items_for_tab(ordered_ids, tab_app)[cursor]
-        new_local, target_apps = _candidate_local_and_apps(tab_idx, cursor)
-        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
-        final_eff = resolve_effective(seed, new_local, catalog, local_exists=True)
+        final_local, cur_target_apps = _candidate_local_and_apps(draft_local, draft_eff, tab_idx, cursor)
+        save_local_config(ctx.xdg_config_home, ctx.repo_root, final_local)
+        final_eff = resolve_effective(seed, final_local, catalog, local_exists=True)
+        final_changes = _compute_staged_tabs(final_eff)
 
-        # Apply affected apps (or all apps on Main so missing files still converge cleanly)
-        apply_apps = VALID_APPS if tab_app is None else target_apps
+        if None in final_changes or tab_app is None:
+            apply_apps: Tuple[str, ...] = VALID_APPS
+        else:
+            touched = set(cur_target_apps)
+            for k in final_changes:
+                if k is not None:
+                    touched.add(k)
+            for a in VALID_APPS:
+                if final_eff.per_app[a] != initial_eff.per_app[a]:
+                    touched.add(a)
+            apply_apps = tuple(a for a in VALID_APPS if a in touched)
+
         results = apply_effective(ctx, final_eff, catalog, apps=apply_apps)
 
         # Reconcile terminal OSC to the effective committed terminal palette
-        final_osc = detect_osc_mode(env_map, target_apps)
+        final_osc = detect_osc_mode(env_map, apply_apps)
         if final_osc == "ghostty":
             eff_ghostty = catalog.palettes[final_eff.per_app["ghostty"]]
             ghostty_res = next((r for r in results if r.app == "ghostty"), None)
@@ -1198,24 +1331,38 @@ def run_picker(
         elif final_osc == "shell":
             eff_shell = catalog.palettes[final_eff.per_app["shell"]]
             _safe_write_tty(out_stream, build_osc_palette_seq(eff_shell, "shell"))
+        elif osc_touched and last_osc_mode != "none":
+            _safe_write_tty(
+                out_stream,
+                build_osc_reset_seq(last_osc_mode, restore_shell_palette=pre_pick_shell_palette),
+            )
 
         from theme.cli import _BOLD, _DIM, _format_palette_swatches, _print_results, _print_warnings, _style, _use_color
 
-        if tab_app is None:
-            pal = catalog.palettes[final_eff.main_palette]
+        def _fmt_pal(pid: str) -> str:
+            pal = catalog.palettes[pid]
             sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
-            print(f"{_style('Main theme', _BOLD)} → {sw}{_style(final_eff.main_palette, _BOLD)}")
+            return f"{sw}{_style(pid, _BOLD)}"
+
+        if len(final_changes) > 1:
+            if None in final_changes:
+                print(f"{_style('Main theme', _BOLD)} → {_fmt_pal(final_eff.main_palette)}")
+            for a in VALID_APPS:
+                if a not in final_changes:
+                    continue
+                if final_changes[a] == FOLLOW_MAIN_ROW:
+                    print(f"{_style(a, _BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
+                else:
+                    print(f"{_style(a, _BOLD)} → {_fmt_pal(final_changes[a])}")
+        elif None in final_changes or tab_app is None:
+            print(f"{_style('Main theme', _BOLD)} → {_fmt_pal(final_eff.main_palette)}")
             if final_eff.exceptions:
                 kept = ", ".join(f"{a}={v}" for a, v in sorted(final_eff.exceptions.items()))
                 print(_style(f"  kept exceptions: {kept} (run 'theme follow <app>' to undo)", _DIM))
         elif chosen_item == FOLLOW_MAIN_ROW:
-            pal = catalog.palettes[final_eff.main_palette]
-            sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
-            print(f"{_style(tab_app, _BOLD)} → follows main ({sw}{_style(final_eff.main_palette, _BOLD)})")
+            print(f"{_style(tab_app, _BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
         else:
-            pal = catalog.palettes[chosen_item]
-            sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
-            print(f"{_style(tab_app, _BOLD)} → {sw}{_style(chosen_item, _BOLD)}")
+            print(f"{_style(tab_app, _BOLD)} → {_fmt_pal(chosen_item)}")
 
         _print_warnings(final_eff.warnings, indent="  ", home=ctx.home)
         return _print_results(results, home=ctx.home, catalog=catalog)

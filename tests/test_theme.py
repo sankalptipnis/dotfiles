@@ -692,6 +692,7 @@ class TabbedPickerTests(unittest.TestCase):
         self.assertEqual(parse_key_bytes(b"7"), "tab:7")
         self.assertEqual(parse_key_bytes(b"?"), "help")
         self.assertEqual(parse_key_bytes(b"\r"), "enter")
+        self.assertEqual(parse_key_bytes(b" "), "select")
         self.assertEqual(parse_key_bytes(b"\x03"), "cancel")
 
     def test_osc_mode_gating_across_terminals(self) -> None:
@@ -839,22 +840,125 @@ class TabbedPickerTests(unittest.TestCase):
                 )
             self.assertIn("\x1b]104\x07\x1b]110\x07\x1b]111\x07\x1b]112\x07", out_g.getvalue())
 
+    def test_space_stages_multiple_tabs_and_esc_rolls_back_all(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            ctx.t3_userdata_dir.mkdir(parents=True)
+            # Start with shell=classic saved and rendered so we can verify partial rollback
+            save_local_config(
+                ctx.xdg_config_home,
+                repo,
+                SelectionDoc(default="monokai-pro", apps=(("shell", "classic"),)),
+            )
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            seed = load_shared_config(shared_config_path(repo))
+            local_doc, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            init_eff = resolve_effective(seed, local_doc, cat, local_exists=True)
+            apply_effective(ctx, init_eff, cat, apps=("zed", "t3"))
+            orig_zed = ctx.zed_theme_path.read_bytes()
+            orig_t3 = ctx.t3_active_path.read_bytes()
+
+            # 1) Stage zed=blume with Space, hover t3=monokai-pro-spectrum, then press Esc -> full rollback!
+            keys_cancel = iter(["tab:4", "down", "select", "tab:7", "end", None, "cancel"])
+            tick1 = iter([0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0])
+            with mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(tick1, 10.0)):
+                self.assertEqual(
+                    run_picker(
+                        ctx,
+                        stdout=io.StringIO(),
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: next(keys_cancel, "cancel"),
+                    ),
+                    0,
+                )
+            d_after_cancel, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(d_after_cancel.default, "monokai-pro")
+            self.assertEqual(d_after_cancel.apps_dict(), {"shell": "classic"})
+            self.assertEqual(ctx.zed_theme_path.read_bytes(), orig_zed)
+            self.assertEqual(ctx.t3_active_path.read_bytes(), orig_t3)
+
+            # 2) Stage zed=blume with Space, switch to t3, hover monokai-pro-spectrum (unstaged),
+            #    switch to sublime -> t3 rolls back to original while zed stays previewed as blume!
+            #    Then switch to t3, pick end (monokai-pro-spectrum), press Enter -> BOTH zed & t3 saved!
+            observed_mid: Dict[str, bytes] = {}
+            seq_multi = [
+                "tab:4", "down", "select",        # zed -> blume (staged)
+                "tab:7", "end", None,             # hover t3 -> monokai-pro-spectrum (live preview)
+                "tab:5",                          # switch away without Space -> t3 restored, zed stays blume
+                "tab:7", "end", "enter",          # commit zed=blume + t3=monokai-pro-spectrum
+            ]
+            idx_box = {"i": 0}
+
+            def _read_multi(_fd: int, _to: Optional[float]) -> Optional[str]:
+                i = idx_box["i"]
+                if i == 7:
+                    # Right after switching to tab:5: t3 must be rolled back, zed must stay blume!
+                    observed_mid["zed"] = ctx.zed_theme_path.read_bytes()
+                    observed_mid["t3"] = ctx.t3_active_path.read_bytes()
+                idx_box["i"] = i + 1
+                return seq_multi[i] if i < len(seq_multi) else "cancel"
+
+            tick2 = iter([0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0])
+            with mock.patch("sys.stdout", io.StringIO()):
+                with mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(tick2, 10.0)):
+                    self.assertEqual(
+                        run_picker(
+                            ctx,
+                            stdout=io.StringIO(),
+                            env={"TERM": "xterm-256color"},
+                            read_key_fn=_read_multi,
+                        ),
+                        0,
+                    )
+            self.assertNotEqual(observed_mid["zed"], orig_zed)
+            self.assertEqual(observed_mid["t3"], orig_t3)
+            d_multi, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(d_multi.default, "monokai-pro")
+            self.assertEqual(
+                d_multi.apps_dict(),
+                {"shell": "classic", "t3": "monokai-pro-spectrum", "zed": "blume"},
+            )
+            self.assertNotEqual(ctx.zed_theme_path.read_bytes(), orig_zed)
+            self.assertNotEqual(ctx.t3_active_path.read_bytes(), orig_t3)
+
+            # 3) Stage Main=blume with Space, then switch to shell and pick Row 0 (Follow main) + Enter
+            out_main = io.StringIO()
+            keys_main_and_follow = iter(["home", "select", "tab:2", "home", "enter"])
+            with mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(
+                    run_picker(
+                        ctx,
+                        stdout=out_main,
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: next(keys_main_and_follow, "cancel"),
+                    ),
+                    0,
+                )
+            d_mf, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(d_mf.default, "blume")
+            self.assertNotIn("shell", d_mf.apps_dict())
+            # Row 0 on shell tab reflected the staged Main (blume)
+            self.assertIn("Follow main (blume)", out_main.getvalue())
+
     def test_picker_frames_fit_exact_dimensions_on_main_app_and_help(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             cat = load_catalog(repo, ctx.xdg_config_home)
             ordered = cat.ordered_ids()
-            exceptions = {"shell": "classic"}
+            exceptions = {"shell": "classic", "zed": "blume"}
+            staged = {None: "dracula", "zed": "blume"}
 
             for cols, rows in ((140, 40), (100, 30), (70, 20)):
-                for tab_idx, show_help in ((0, False), (2, False), (0, True)):
+                for tab_idx, show_help in ((0, False), (2, False), (4, False), (0, True)):
                     frame = render_picker_frame(
                         ordered_ids=ordered,
                         catalog=cat,
                         tab_idx=tab_idx,
                         cursor=0,
-                        main_palette_id="monokai-pro",
+                        main_palette_id="dracula",
                         exceptions=exceptions,
+                        staged_tabs=staged,
+                        notice_msg="Selected zed → blume · keep browsing or press Enter to apply" if tab_idx == 4 else None,
                         show_help=show_help,
                         size=(cols, rows),
                     )
@@ -868,9 +972,10 @@ class TabbedPickerTests(unittest.TestCase):
                             f"width mismatch row {idx} at {cols}x{rows} tab={tab_idx} help={show_help}",
                         )
                     if tab_idx == 2 and not show_help:
-                        self.assertIn("Follow main (monokai-pro)", frame)
+                        self.assertIn("Follow main (dracula)", frame)
                     if show_help:
                         self.assertIn("Quick Guide", frame)
+                        self.assertIn("Space", frame)
 
 
 if __name__ == "__main__":
