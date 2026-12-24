@@ -43,7 +43,7 @@ svg.lucide {
 }
 [data-thread-details-card] {
   border-radius: 12px !important;
-  & section {
+  & :is([data-thread-details-unit], section) {
     border-top-color: rgba(255, 255, 255, 0.1) !important;
   }
 }
