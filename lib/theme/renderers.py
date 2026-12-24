@@ -614,6 +614,15 @@ def _build_t3_syntax_dark(palette: Palette) -> Dict[str, Dict[str, str]]:
     }
 
 
+def _shiki_hex_pairs(*hexes: str) -> Tuple[Tuple[str, str], ...]:
+    pairs: List[Tuple[str, str]] = []
+    for hx in hexes:
+        h = hx.lstrip("#")
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        pairs.append((f"rgb({r}, {g}, {b})", f"#{h.lower()}"))
+    return tuple(pairs)
+
+
 def _shiki_selector(pairs: Tuple[Tuple[str, str], ...]) -> str:
     parts: List[str] = []
     for rgb, hx in pairs:
@@ -625,72 +634,24 @@ def _shiki_selector(pairs: Tuple[Tuple[str, str], ...]) -> str:
 # All 10 general Shiki dark token buckets + 5 pierre-dark diff/patch buckets.
 # Each entry: (pairs_of_(rgb, hex), palette_source_tuple(table, key), font_style)
 SHIKI_GENERAL_RULES: Tuple[Tuple[Tuple[Tuple[str, str], ...], Tuple[str, str], str], ...] = (
-    ((("rgb(115, 115, 115)", "#737373"),), ("syntax", "comment"), "italic"),
-    (
-        (
-            ("rgb(94, 204, 113)", "#5ecc71"),
-            ("rgb(100, 209, 219)", "#64d1db"),
-            ("rgb(255, 202, 0)", "#ffca00"),
-        ),
-        ("syntax", "string"),
-        "normal",
-    ),
-    (
-        (
-            ("rgb(97, 213, 192)", "#61d5c0"),
-            ("rgb(255, 212, 82)", "#ffd452"),
-            ("rgb(104, 205, 242)", "#68cdf2"),
-        ),
-        ("syntax", "number"),
-        "normal",
-    ),
-    (
-        (
-            ("rgb(255, 103, 141)", "#ff678d"),
-            ("rgb(8, 192, 239)", "#08c0ef"),
-            ("rgb(255, 133, 94)", "#ff855e"),
-            ("rgb(255, 46, 63)", "#ff2e3f"),
-        ),
-        ("syntax", "keyword"),
-        "normal",
-    ),
-    (
-        (
-            ("rgb(157, 106, 251)", "#9d6afb"),
-            ("rgb(96, 209, 153)", "#60d199"),
-            ("rgb(105, 177, 255)", "#69b1ff"),
-            ("rgb(7, 196, 128)", "#07c480"),
-        ),
-        ("syntax", "function"),
-        "normal",
-    ),
-    (
-        (
-            ("rgb(213, 104, 234)", "#d568ea"),
-            ("rgb(0, 159, 255)", "#009fff"),
-        ),
-        ("syntax", "type"),
-        "normal",
-    ),
-    (
-        (
-            ("rgb(255, 163, 89)", "#ffa359"),
-            ("rgb(250, 250, 250)", "#fafafa"),
-        ),
-        ("ui", "fg"),
-        "normal",
-    ),
-    ((("rgb(255, 171, 22)", "#ffab16"),), ("ui", "fg_muted"), "italic"),
-    ((("rgb(163, 163, 163)", "#a3a3a3"),), ("syntax", "parameter"), "italic"),
-    ((("rgb(99, 99, 99)", "#636363"),), ("syntax", "punctuation"), "normal"),
+    (_shiki_hex_pairs("#737373"), ("syntax", "comment"), "italic"),
+    (_shiki_hex_pairs("#5ecc71", "#64d1db", "#ffca00"), ("syntax", "string"), "normal"),
+    (_shiki_hex_pairs("#61d5c0", "#ffd452", "#68cdf2"), ("syntax", "number"), "normal"),
+    (_shiki_hex_pairs("#ff678d", "#08c0ef", "#ff855e", "#ff2e3f"), ("syntax", "keyword"), "normal"),
+    (_shiki_hex_pairs("#9d6afb", "#60d199", "#69b1ff", "#07c480"), ("syntax", "function"), "normal"),
+    (_shiki_hex_pairs("#d568ea", "#009fff"), ("syntax", "type"), "normal"),
+    (_shiki_hex_pairs("#ffa359", "#fafafa"), ("ui", "fg"), "normal"),
+    (_shiki_hex_pairs("#ffab16"), ("ui", "fg_muted"), "italic"),
+    (_shiki_hex_pairs("#a3a3a3"), ("syntax", "parameter"), "italic"),
+    (_shiki_hex_pairs("#636363"), ("syntax", "punctuation"), "normal"),
 )
 
 SHIKI_DIFF_RULES: Tuple[Tuple[Tuple[Tuple[str, str], ...], Tuple[str, str]], ...] = (
-    ((("rgb(94, 204, 113)", "#5ecc71"),), ("syntax", "added")),
-    ((("rgb(255, 133, 94)", "#ff855e"),), ("syntax", "deleted")),
-    ((("rgb(255, 171, 22)", "#ffab16"),), ("syntax", "modified")),
-    ((("rgb(157, 106, 251)", "#9d6afb"),), ("syntax", "type")),
-    ((("rgb(96, 209, 153)", "#60d199"),), ("syntax", "number")),
+    (_shiki_hex_pairs("#5ecc71"), ("syntax", "added")),
+    (_shiki_hex_pairs("#ff855e"), ("syntax", "deleted")),
+    (_shiki_hex_pairs("#ffab16"), ("syntax", "modified")),
+    (_shiki_hex_pairs("#9d6afb"), ("syntax", "type")),
+    (_shiki_hex_pairs("#60d199"), ("syntax", "number")),
 )
 
 
@@ -844,9 +805,10 @@ def render_t3(
 
     rendered = json.dumps(out, separators=(",", ":"), ensure_ascii=False) + "\n"
     warnings: List[str] = []
-    if len(rendered.encode("utf-8")) > T3_BETA_WARN_BYTES:
+    rendered_bytes = len(rendered.encode("utf-8"))
+    if rendered_bytes > T3_BETA_WARN_BYTES:
         warnings.append(
-            f"t3 global-theme.json is {len(rendered.encode('utf-8'))} bytes "
+            f"t3 global-theme.json is {rendered_bytes} bytes "
             f"(exceeds T3 Beta 32,768-byte limit; T3 Nightly allows ~616 KB)"
         )
     return rendered, warnings

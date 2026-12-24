@@ -584,6 +584,7 @@ class TargetsAndCLITests(unittest.TestCase):
     def test_sublime_jsonc_status_and_safety_guards(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
+            ctx.which = lambda n, _e=(): "/fake/subl" if n == "subl" else None
             user_prefs = ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"
             user_prefs.parent.mkdir(parents=True)
             user_prefs.write_text(
@@ -596,7 +597,7 @@ class TargetsAndCLITests(unittest.TestCase):
             cat = load_catalog(repo, ctx.xdg_config_home)
             eff = resolve_effective(load_shared_config(shared_config_path(repo)), SelectionDoc(), cat)
             _rows, warns = collect_status_diagnostics(ctx, eff, cat)
-            self.assertTrue(any("overrides Packages/Dot" in w for w in warns))
+            self.assertTrue(any("overrides color_scheme" in w for w in warns))
 
             sym = ctx.xdg_config_home / "dot" / "palette.sh"
             sym.parent.mkdir(parents=True, exist_ok=True)
@@ -838,6 +839,90 @@ class TargetsAndCLITests(unittest.TestCase):
             self.assertEqual(parsed["url"], "https://example.com/a/*b*/c")
             self.assertEqual(parsed["quoted"], 'hello "//not a comment",}')
             self.assertEqual(parsed["arr"], [1, 2])
+
+    def test_linux_paths_generator_apps_pkill_fail_and_delta_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            ctx.os_name = "linux"
+            ctx.app_dirs = ()
+            self.assertEqual(ctx.sublime_packages_dir, ctx.xdg_config_home / "sublime-text" / "Packages")
+            self.assertEqual(ctx.vscode_settings_path, ctx.xdg_config_home / "Code" / "User" / "settings.json")
+
+            # Generator passed as apps= must not exhaust inside comprehension
+            ctx.t3_userdata_dir.mkdir(parents=True)
+            ctx.which = lambda n, _e=(): f"/usr/bin/{n}" if n in ("ghostty", "pkill", "zed") else None
+
+            def linux_run(argv):
+                if argv[0] == "/usr/bin/ghostty":
+                    return subprocess.CompletedProcess(argv, 0, "Ghostty 1.2.0\n", "")
+                if argv[0] == "/usr/bin/pkill":
+                    return subprocess.CompletedProcess(argv, 1, "", "no process")
+                return subprocess.CompletedProcess(argv, 1, "", "")
+
+            ctx.run_cmd = linux_run
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            eff = resolve_effective(SelectionDoc(default="dracula"), SelectionDoc(), cat)
+            res = {r.app: r for r in apply_effective(ctx, eff, cat, apps=iter(["ghostty", "shell", "t3"]))}
+            self.assertEqual(set(res.keys()), {"ghostty", "shell", "t3"})
+            # Failed pkill falls back to Linux reload shortcut hint
+            self.assertTrue(any("Ctrl+Shift+," in h for h in res["ghostty"].hints))
+            # Updating shell alongside t3 emits Shell (apply_palette) hint
+            self.assertTrue(any("apply_palette" in h for h in res["shell"].hints))
+
+            # Unmanaged delta.gitconfig is protected from overwrite
+            ctx.delta_gitconfig_path.parent.mkdir(parents=True, exist_ok=True)
+            ctx.delta_gitconfig_path.write_text("[delta]\n\tsyntax-theme = CustomUser\n", encoding="utf-8")
+            bat_cfg = ctx.xdg_config_home / "bat"
+            bat_cache = ctx.home / ".cache" / "bat"
+            bat_cfg.mkdir(parents=True)
+            bat_cache.mkdir(parents=True)
+            ctx.which = lambda n, _e=(): f"/usr/bin/{n}" if n in ("bat", "delta") else None
+
+            def bat_delta_run(argv):
+                if argv[0] == "/usr/bin/bat":
+                    if argv[1:] == ["--config-dir"]:
+                        return subprocess.CompletedProcess(argv, 0, str(bat_cfg) + "\n", "")
+                    if argv[1:] == ["--config-file"]:
+                        return subprocess.CompletedProcess(argv, 0, str(bat_cfg / "config") + "\n", "")
+                    if argv[1:] == ["--cache-dir"]:
+                        return subprocess.CompletedProcess(argv, 0, str(bat_cache) + "\n", "")
+                    if argv[1:] == ["cache", "--build"]:
+                        (bat_cache / "themes.bin").write_bytes(b"ok")
+                        return subprocess.CompletedProcess(argv, 0, "", "")
+                    if argv[1:] == ["--list-themes"]:
+                        return subprocess.CompletedProcess(argv, 0, "global-theme\n", "")
+                if argv[0] == "/usr/bin/delta":
+                    return subprocess.CompletedProcess(argv, 0, "dark\tglobal-theme\n", "")
+                return subprocess.CompletedProcess(argv, 1, "", "")
+
+            ctx.run_cmd = bat_delta_run
+            r_bat = apply_effective(ctx, eff, cat, apps=["bat"])[0]
+            self.assertTrue(any("unmanaged" in w and "delta.gitconfig" in w for w in r_bat.warnings))
+            self.assertIn("CustomUser", ctx.delta_gitconfig_path.read_text(encoding="utf-8"))
+
+            # VS Code fast path reads extensions.json without invoking `code --locate-extension`
+            ext_dir = ctx.home / ".vscode" / "extensions" / "dot.dot-theme-1.0.0"
+            (ext_dir / "themes").mkdir(parents=True)
+            (ext_dir / "package.json").write_text(render_vscode_package_json(), encoding="utf-8")
+            (ctx.home / ".vscode" / "extensions" / "extensions.json").write_text(
+                json.dumps([{"identifier": {"id": "dot.dot-theme"}, "location": {"path": str(ext_dir)}}]),
+                encoding="utf-8",
+            )
+            locate_calls = []
+            ctx.which = lambda n, _e=(): "/usr/bin/code" if n == "code" else None
+            ctx.run_cmd = lambda argv: (locate_calls.append(argv), subprocess.CompletedProcess(argv, 1, "", ""))[1]
+            r_vs = apply_effective(ctx, eff, cat, apps=["vscode"])[0]
+            self.assertEqual(r_vs.status, "applied")
+            self.assertEqual(locate_calls, [])
+
+            # Broken T3 base in status returns error state instead of raising RenderError
+            bad_t3 = ctx.t3_themes_dir / "evil-css.json"
+            bad_t3.parent.mkdir(parents=True, exist_ok=True)
+            bad_t3.write_text('{"name":"Evil","appearance":"dark","css":"@import url(https://x.test/a.css);"}\n', encoding="utf-8")
+            eff_bad = resolve_effective(SelectionDoc(default="dracula"), SelectionDoc(t3_base="evil-css"), cat, local_exists=True)
+            rows, _warns = collect_status_diagnostics(ctx, eff_bad, cat)
+            t3_row = next(r for r in rows if r[0] == "t3")
+            self.assertTrue(t3_row[3].startswith("error ("))
 
 
 class TabbedPickerTests(unittest.TestCase):

@@ -10,9 +10,9 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from theme.config import (
     DEFAULT_T3_BASE,
@@ -23,6 +23,7 @@ from theme.config import (
 from theme.io_safety import (
     ThemeIOError,
     assert_not_symlink_or_nonregular,
+    ensure_not_under_repo,
     safe_atomic_write,
     safe_unlink,
     strip_jsonc,
@@ -30,6 +31,7 @@ from theme.io_safety import (
 from theme.palettes import T3_ID_RE, Palette, PaletteCatalog
 from theme.renderers import (
     VSCODE_EXTENSION_ID,
+    RenderError,
     build_vscode_vsix,
     render_ghostty,
     render_shell,
@@ -46,7 +48,6 @@ from theme.renderers import (
 BAT_MANAGED_HEADER = "# Managed by bin/theme"
 T3_MAX_ENV_THEMES = 32
 LIVE_PREVIEW_APPS = frozenset({"zed", "sublime", "t3"})
-COMMIT_ONLY_APPS = frozenset({"ghostty", "shell", "bat", "vscode"})
 
 WhichFn = Callable[[str, Tuple[Path, ...]], Optional[str]]
 RunCmdFn = Callable[[Sequence[str]], subprocess.CompletedProcess]
@@ -91,8 +92,7 @@ class TargetContext:
         xdg_cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config"))
         xdg_state = Path(os.environ.get("XDG_STATE_HOME") or (home / ".local" / "state"))
         t3_home = Path(os.environ.get("T3CODE_HOME") or (home / ".t3"))
-        sys_name = platform.system().lower()
-        os_name = "macos" if sys_name == "darwin" else "linux"
+        os_name = "macos" if platform.system().lower() == "darwin" else "linux"
         app_dirs = (Path("/Applications"), home / "Applications") if os_name == "macos" else ()
         return cls(
             repo_root=repo_root,
@@ -110,7 +110,8 @@ class TargetContext:
 
     @property
     def ghostty_theme_path(self) -> Path:
-        return self.xdg_config_home / "ghostty" / "themes" / "global-theme"
+        # ghostty/config includes `?~/.config/ghostty/themes/global-theme` (expands ~, not XDG).
+        return self.home / ".config" / "ghostty" / "themes" / "global-theme"
 
     @property
     def shell_palette_path(self) -> Path:
@@ -187,11 +188,7 @@ class TargetResult:
 def _is_within_dir(path: Path, directory: Path) -> bool:
     real_dir = Path(os.path.realpath(str(directory)))
     real_path = Path(os.path.realpath(str(path)))
-    try:
-        real_path.relative_to(real_dir)
-        return True
-    except ValueError:
-        return False
+    return real_path.is_relative_to(real_dir)
 
 
 def is_repo_t3_base(ctx: TargetContext, base_id: str) -> bool:
@@ -245,7 +242,6 @@ def resolve_t3_base(
 
         local_cand = ctx.t3_themes_dir / f"{bid}.json"
         if local_cand.exists() or local_cand.is_symlink():
-            # Reject if alias resolves to global-theme.json itself
             if os.path.realpath(str(local_cand)) == os.path.realpath(str(ctx.t3_active_path)):
                 raise ValueError("t3_base cannot resolve to global-theme.json")
             return _load_t3_base_file(local_cand, ctx.t3_themes_dir), "local"
@@ -270,38 +266,22 @@ def resolve_t3_base(
     return "default", synthetic_t3_default_base(palette), "synthetic", warnings
 
 
-# ─── Binary Discovery Helpers ────────────────────────────────────────────────
+# ─── Binary & App Discovery ──────────────────────────────────────────────────
 
 
-def _find_bat(ctx: TargetContext) -> Optional[str]:
-    extra = (
-        Path("/opt/homebrew/bin"),
-        Path("/usr/local/bin"),
-        ctx.home / ".local" / "bin",
-        Path("/usr/bin"),
+def _common_bin_dirs(ctx: TargetContext, *extra: Path) -> Tuple[Path, ...]:
+    base: List[Path] = list(extra)
+    base.extend(
+        [
+            Path("/opt/homebrew/bin"),
+            Path("/usr/local/bin"),
+            ctx.home / ".local" / "bin",
+        ]
     )
-    return ctx.which("bat", extra) or ctx.which("batcat", extra)
-
-
-def _find_delta(ctx: TargetContext) -> Optional[str]:
-    extra = (
-        Path("/opt/homebrew/bin"),
-        Path("/usr/local/bin"),
-        ctx.home / ".local" / "bin",
-        Path("/usr/bin"),
-    )
-    return ctx.which("delta", extra)
-
-
-def _find_vscode(ctx: TargetContext) -> Optional[str]:
-    extra = (
-        Path("/Applications/Visual Studio Code.app/Contents/Resources/app/bin"),
-        ctx.home / "Applications" / "Visual Studio Code.app" / "Contents" / "Resources" / "app" / "bin",
-        Path("/opt/homebrew/bin"),
-        Path("/usr/local/bin"),
-        Path("/usr/bin"),
-    )
-    return ctx.which("code", extra)
+    if ctx.os_name != "macos":
+        base.append(Path("/snap/bin"))
+    base.append(Path("/usr/bin"))
+    return tuple(base)
 
 
 def _has_macos_app(ctx: TargetContext, app_bundle: str) -> bool:
@@ -310,25 +290,23 @@ def _has_macos_app(ctx: TargetContext, app_bundle: str) -> bool:
     return any((d / app_bundle).is_dir() for d in ctx.app_dirs)
 
 
-def _has_linux_flatpak(ctx: TargetContext, app_id: str) -> bool:
-    if ctx.os_name == "macos":
-        return False
-    return (
-        (ctx.home / ".local" / "share" / "flatpak" / "app" / app_id).is_dir()
-        or (Path("/var/lib/flatpak/app") / app_id).is_dir()
-    )
+def _find_bat(ctx: TargetContext) -> Optional[str]:
+    dirs = _common_bin_dirs(ctx)
+    return ctx.which("bat", dirs) or ctx.which("batcat", dirs)
+
+
+def _find_delta(ctx: TargetContext) -> Optional[str]:
+    return ctx.which("delta", _common_bin_dirs(ctx))
+
+
+def _find_vscode(ctx: TargetContext) -> Optional[str]:
+    app_bins = tuple(d / "Visual Studio Code.app" / "Contents" / "Resources" / "app" / "bin" for d in ctx.app_dirs)
+    return ctx.which("code", _common_bin_dirs(ctx, *app_bins))
 
 
 def _find_ghostty(ctx: TargetContext) -> Optional[str]:
-    extra = (
-        *(d / "Ghostty.app" / "Contents" / "MacOS" for d in ctx.app_dirs),
-        Path("/opt/homebrew/bin"),
-        Path("/usr/local/bin"),
-        ctx.home / ".local" / "bin",
-        Path("/snap/bin"),
-        Path("/usr/bin"),
-    )
-    return ctx.which("ghostty", extra)
+    app_bins = tuple(d / "Ghostty.app" / "Contents" / "MacOS" for d in ctx.app_dirs)
+    return ctx.which("ghostty", _common_bin_dirs(ctx, *app_bins))
 
 
 def _is_ghostty_installed(ctx: TargetContext) -> bool:
@@ -336,38 +314,41 @@ def _is_ghostty_installed(ctx: TargetContext) -> bool:
 
 
 def _is_zed_installed(ctx: TargetContext) -> bool:
-    extra = (
-        *(d / "Zed.app" / "Contents" / "MacOS" for d in ctx.app_dirs),
-        Path("/opt/homebrew/bin"),
-        Path("/usr/local/bin"),
-        ctx.home / ".local" / "bin",
-        Path("/usr/bin"),
-    )
-    if ctx.which("zed", extra) or ctx.which("zeditor", extra):
+    app_bins = tuple(d / "Zed.app" / "Contents" / "MacOS" for d in ctx.app_dirs)
+    dirs = _common_bin_dirs(ctx, *app_bins)
+    if ctx.which("zed", dirs) or ctx.which("zeditor", dirs):
         return True
     if _has_macos_app(ctx, "Zed.app"):
         return True
-    if ctx.os_name != "macos" and (ctx.home / ".local" / "zed.app").is_dir():
-        return True
-    return _has_linux_flatpak(ctx, "dev.zed.Zed")
+    return ctx.os_name != "macos" and (ctx.home / ".local" / "zed.app").is_dir()
 
 
 def _is_sublime_installed(ctx: TargetContext) -> bool:
-    extra = (
-        *(d / "Sublime Text.app" / "Contents" / "SharedSupport" / "bin" for d in ctx.app_dirs),
-        Path("/opt/homebrew/bin"),
-        Path("/usr/local/bin"),
-        ctx.home / ".local" / "bin",
-        Path("/opt/sublime_text"),
-        Path("/usr/bin"),
-    )
-    if ctx.which("subl", extra) or ctx.which("sublime_text", extra):
+    app_bins = tuple(d / "Sublime Text.app" / "Contents" / "SharedSupport" / "bin" for d in ctx.app_dirs)
+    extra = app_bins + ((Path("/opt/sublime_text"),) if ctx.os_name != "macos" else ())
+    dirs = _common_bin_dirs(ctx, *extra)
+    if ctx.which("subl", dirs) or ctx.which("sublime_text", dirs):
         return True
     if _has_macos_app(ctx, "Sublime Text.app"):
         return True
-    if ctx.os_name != "macos" and Path("/opt/sublime_text/sublime_text").is_file():
-        return True
-    return _has_linux_flatpak(ctx, "com.sublimetext.three")
+    return ctx.os_name != "macos" and Path("/opt/sublime_text/sublime_text").is_file()
+
+
+def _is_vscode_installed(ctx: TargetContext) -> bool:
+    return bool(_find_vscode(ctx) or _has_macos_app(ctx, "Visual Studio Code.app"))
+
+
+def detect_installed_apps(ctx: TargetContext) -> Dict[str, bool]:
+    """Return `{app: is_installed}` for all 7 targets (lightweight, zero subprocesses)."""
+    return {
+        "ghostty": _is_ghostty_installed(ctx),
+        "shell": True,
+        "bat": bool(_find_bat(ctx)),
+        "zed": _is_zed_installed(ctx),
+        "sublime": _is_sublime_installed(ctx),
+        "vscode": _is_vscode_installed(ctx),
+        "t3": ctx.t3_userdata_dir.is_dir(),
+    }
 
 
 def _ghostty_supports_sigusr2(ctx: TargetContext) -> bool:
@@ -380,8 +361,122 @@ def _ghostty_supports_sigusr2(ctx: TargetContext) -> bool:
     m = re.search(r"(\d+)\.(\d+)", res.stdout or "")
     if not m:
         return False
-    major, minor = int(m.group(1)), int(m.group(2))
-    return (major, minor) >= (1, 2)
+    return (int(m.group(1)), int(m.group(2))) >= (1, 2)
+
+
+# ─── Active-Theme Drift Detection (Single Source of Truth) ───────────────────
+
+
+def _read_jsonc_dict(path: Path, label: str) -> Tuple[Optional[Dict[str, Any]], List[str]]:
+    if not path.is_file():
+        return None, []
+    try:
+        parsed = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
+    except Exception as exc:
+        return None, [f"{label}: could not parse {path} ({exc})"]
+    if not isinstance(parsed, dict):
+        return None, []
+    return parsed, []
+
+
+def _detect_app_inactive(ctx: TargetContext, app: str) -> Tuple[str, List[str]]:
+    """Return `(short_inactive_reason, parse_warnings)` for `app`."""
+    if app == "zed":
+        parsed, warns = _read_jsonc_dict(ctx.zed_settings_path, "Zed")
+        if parsed is None:
+            return "", warns
+        theme = parsed.get("theme")
+        if isinstance(theme, str):
+            return ("" if theme == "Global Theme" else f"using {theme!r} — select 'Global Theme' in Zed"), []
+        if isinstance(theme, dict):
+            if theme.get("mode", "system") == "light":
+                return "theme.mode is 'light' — switch Zed to 'Global Theme'", []
+            dark = theme.get("dark")
+            return ("" if dark == "Global Theme" else f"using {dark!r} — select 'Global Theme' in Zed"), []
+        return "theme not set to 'Global Theme' — select 'Global Theme' in Zed", []
+
+    if app == "sublime":
+        user_prefs = ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"
+        parsed, warns = _read_jsonc_dict(user_prefs, "Sublime")
+        if parsed is None or "color_scheme" not in parsed:
+            return "", warns
+        cs = parsed["color_scheme"]
+        if isinstance(cs, str) and cs.endswith("global-theme.sublime-color-scheme"):
+            return "", []
+        short_cs = (
+            Path(cs).stem
+            if isinstance(cs, str) and ("/" in cs or cs.endswith((".sublime-color-scheme", ".tmTheme")))
+            else cs
+        )
+        return f"User/Preferences.sublime-settings overrides color_scheme ({short_cs!r})", []
+
+    if app == "vscode":
+        parsed, warns = _read_jsonc_dict(ctx.vscode_settings_path, "VS Code")
+        if parsed is None:
+            return "", warns
+        ct = parsed.get("workbench.colorTheme")
+        if ct == "Global Theme":
+            return "", []
+        if ct is None:
+            return "workbench.colorTheme not set — select 'Global Theme' in VS Code", []
+        return f"using {ct!r} — select 'Global Theme' in VS Code", []
+
+    if app == "t3":
+        parsed, _warns = _read_jsonc_dict(ctx.t3_settings_path, "T3 Code")
+        if parsed is None:
+            return "", []
+        dt = parsed.get("defaultTheme")
+        if dt != "global-theme":
+            return f"server defaultTheme is {dt!r} — run 't3 theme set global-theme' (client UI may differ)", []
+        return "", []
+
+    return "", []
+
+
+def detect_inactive_apps(
+    ctx: TargetContext,
+    *,
+    installed: Optional[Dict[str, bool]] = None,
+) -> Dict[str, str]:
+    """Return `{app: short_reason}` for installed apps currently not configured for 'Global Theme'."""
+    inst = installed if installed is not None else detect_installed_apps(ctx)
+    inactive: Dict[str, str] = {}
+    for app in ("zed", "sublime", "vscode", "t3"):
+        if not inst.get(app):
+            continue
+        reason, _ = _detect_app_inactive(ctx, app)
+        if reason:
+            inactive[app] = reason
+    return inactive
+
+
+# ─── Shared Artifact Generation (Live Preview, Apply & Status) ───────────────
+
+
+def render_preview_artifacts(
+    ctx: TargetContext,
+    app: str,
+    palette: Palette,
+    t3_base: str = DEFAULT_T3_BASE,
+) -> Tuple[List[Tuple[Path, bytes]], str, List[str]]:
+    """Return `(file_writes, detail_str, warnings)` for live-preview targets (`zed`, `sublime`, `t3`)."""
+    if app == "zed":
+        data = render_zed(palette).encode("utf-8")
+        return [(ctx.zed_theme_path, data)], str(ctx.zed_theme_path), []
+    if app == "sublime":
+        # Write color scheme first, then package Preferences referencing it
+        scheme = render_sublime_scheme(palette).encode("utf-8")
+        prefs = render_sublime_prefs().encode("utf-8")
+        return [
+            (ctx.sublime_scheme_path, scheme),
+            (ctx.sublime_prefs_path, prefs),
+        ], str(ctx.sublime_scheme_path), []
+    if app == "t3":
+        resolved_id, base_data, _origin, warns = resolve_t3_base(ctx, t3_base, palette)
+        rendered, rwarns = render_t3(palette, base_data, resolved_id)
+        warns.extend(rwarns)
+        return [(ctx.t3_active_path, rendered.encode("utf-8"))], f"{ctx.t3_active_path} (base: {resolved_id})", warns
+    raise ValueError(f"unsupported preview artifact target: {app!r}")
 
 
 # ─── Individual Target Applicators ───────────────────────────────────────────
@@ -389,21 +484,18 @@ def _ghostty_supports_sigusr2(ctx: TargetContext) -> bool:
 
 def _apply_ghostty(ctx: TargetContext, palette: Palette, *, reload_app: bool = True) -> TargetResult:
     if not _is_ghostty_installed(ctx):
-        return TargetResult(
-            app="ghostty",
-            palette_id=palette.id,
-            status="skipped",
-            detail="not installed",
-        )
+        return TargetResult(app="ghostty", palette_id=palette.id, status="skipped", detail="not installed")
     content = render_ghostty(palette).encode("utf-8")
     changed = safe_atomic_write(ctx.ghostty_theme_path, content, repo_root=ctx.repo_root)
     hints: List[str] = []
     if reload_app and changed:
+        reloaded = False
         if _ghostty_supports_sigusr2(ctx):
             pkill = ctx.which("pkill", (Path("/usr/bin"), Path("/bin")))
             if pkill:
-                ctx.run_cmd([pkill, "-USR2", "-x", "-U", str(os.getuid()), "ghostty"])
-        else:
+                res = ctx.run_cmd([pkill, "-USR2", "-x", "-U", str(os.getuid()), "ghostty"])
+                reloaded = res.returncode == 0
+        if not reloaded:
             shortcut = "Cmd+Shift+," if ctx.os_name == "macos" else "Ctrl+Shift+,"
             hints.append(f"Ghostty ({shortcut})")
     return TargetResult(
@@ -440,248 +532,41 @@ def _apply_shell(ctx: TargetContext, palette: Palette) -> TargetResult:
     )
 
 
-def _detect_zed_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
-    """Return `(short_inactive_reason, parse_warnings)` for Zed."""
-    settings_path = ctx.zed_settings_path
-    if not settings_path.is_file():
-        return "", []
-    try:
-        parsed = json.loads(strip_jsonc(settings_path.read_text(encoding="utf-8")))
-    except Exception as exc:
-        return "", [f"Zed: could not parse {settings_path} ({exc})"]
-    if not isinstance(parsed, dict):
-        return "", []
-    theme = parsed.get("theme")
-    if isinstance(theme, str):
-        if theme != "Global Theme":
-            return f"using {theme!r} — select 'Global Theme' in Zed", []
-        return "", []
-    if isinstance(theme, dict):
-        mode = theme.get("mode", "system")
-        if mode == "light":
-            return "theme.mode is 'light' — switch Zed to 'Global Theme'", []
-        dark = theme.get("dark")
-        if dark != "Global Theme":
-            return f"using {dark!r} — select 'Global Theme' in Zed", []
-        return "", []
-    return "theme not set to 'Global Theme' — select 'Global Theme' in Zed", []
-
-
-def _detect_sublime_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
-    """Return `(short_inactive_reason, parse_warnings)` for Sublime Text."""
-    user_prefs = ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"
-    if not user_prefs.is_file():
-        return "", []
-    try:
-        parsed = json.loads(strip_jsonc(user_prefs.read_text(encoding="utf-8")))
-    except Exception as exc:
-        return "", [f"Sublime: could not parse {user_prefs} ({exc})"]
-    if isinstance(parsed, dict) and "color_scheme" in parsed:
-        cs = parsed["color_scheme"]
-        if isinstance(cs, str) and cs.endswith("global-theme.sublime-color-scheme"):
-            return "", []
-        short_cs = (
-            Path(cs).stem
-            if isinstance(cs, str) and ("/" in cs or cs.endswith((".sublime-color-scheme", ".tmTheme")))
-            else cs
-        )
-        return f"User/Preferences.sublime-settings overrides color_scheme ({short_cs!r})", []
-    return "", []
-
-
-def _detect_vscode_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
-    """Return `(short_inactive_reason, parse_warnings)` for VS Code."""
-    settings_path = ctx.vscode_settings_path
-    if not settings_path.is_file():
-        return "", []
-    try:
-        parsed = json.loads(strip_jsonc(settings_path.read_text(encoding="utf-8")))
-    except Exception as exc:
-        return "", [f"VS Code: could not parse {settings_path} ({exc})"]
-    if not isinstance(parsed, dict):
-        return "", []
-    ct = parsed.get("workbench.colorTheme")
-    if ct != "Global Theme":
-        if ct is None:
-            return "workbench.colorTheme not set — select 'Global Theme' in VS Code", []
-        return f"using {ct!r} — select 'Global Theme' in VS Code", []
-    return "", []
-
-
-def _detect_t3_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
-    """Return `(short_inactive_reason, parse_warnings)` for T3 Code."""
-    if not ctx.t3_settings_path.is_file():
-        return "", []
-    try:
-        settings = json.loads(ctx.t3_settings_path.read_text(encoding="utf-8"))
-    except Exception:
-        return "", []
-    if isinstance(settings, dict) and settings.get("defaultTheme") != "global-theme":
-        dt = settings.get("defaultTheme")
-        return f"server defaultTheme is {dt!r} — select 'Global Theme' in T3 Settings -> Theme", []
-    return "", []
-
-
-def detect_inactive_apps(ctx: TargetContext) -> Dict[str, str]:
-    """Return `{app: short_reason}` for installed apps currently not using 'Global Theme'."""
-    inactive: Dict[str, str] = {}
-    if _is_zed_installed(ctx):
-        reason, _ = _detect_zed_inactive(ctx)
-        if reason:
-            inactive["zed"] = reason
-    if _is_sublime_installed(ctx):
-        reason, _ = _detect_sublime_inactive(ctx)
-        if reason:
-            inactive["sublime"] = reason
-    if _find_vscode(ctx) or _has_macos_app(ctx, "Visual Studio Code.app"):
-        reason, _ = _detect_vscode_inactive(ctx)
-        if reason:
-            inactive["vscode"] = reason
-    if ctx.t3_userdata_dir.is_dir():
-        reason, _ = _detect_t3_inactive(ctx)
-        if reason:
-            inactive["t3"] = reason
-    return inactive
-
-
-def _check_zed_active_theme(ctx: TargetContext) -> List[str]:
-    reason, parse_warns = _detect_zed_inactive(ctx)
-    if parse_warns:
-        return parse_warns
-    if reason:
-        return [f"Zed: {ctx.zed_settings_path} ({reason})"]
-    return []
-
-
-def _check_sublime_active_theme(ctx: TargetContext) -> List[str]:
-    reason, parse_warns = _detect_sublime_inactive(ctx)
-    if parse_warns:
-        return parse_warns
-    if reason:
-        user_prefs = ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"
-        return [f"Sublime: {user_prefs} overrides Packages/Dot/Preferences.sublime-settings ({reason})"]
-    return []
-
-
-def _check_vscode_active_theme(ctx: TargetContext) -> List[str]:
-    reason, parse_warns = _detect_vscode_inactive(ctx)
-    if parse_warns:
-        return parse_warns
-    if reason:
-        return [f"VS Code: {ctx.vscode_settings_path} ({reason})"]
-    return []
-
-
-def _apply_zed(ctx: TargetContext, palette: Palette, *, include_hints: bool = True) -> TargetResult:
-    if not _is_zed_installed(ctx):
-        return TargetResult(
-            app="zed",
-            palette_id=palette.id,
-            status="skipped",
-            detail="not installed",
-        )
-    content = render_zed(palette).encode("utf-8")
-    changed = safe_atomic_write(ctx.zed_theme_path, content, repo_root=ctx.repo_root)
-    inactive_reason, warnings = _detect_zed_inactive(ctx) if include_hints else ("", [])
-    return TargetResult(
-        app="zed",
-        palette_id=palette.id,
-        status="applied" if changed else "unchanged",
-        detail=str(ctx.zed_theme_path),
-        warnings=tuple(warnings),
-        inactive_reason=inactive_reason,
-    )
-
-
-def _apply_sublime(ctx: TargetContext, palette: Palette, *, include_hints: bool = True) -> TargetResult:
-    if not _is_sublime_installed(ctx):
-        return TargetResult(
-            app="sublime",
-            palette_id=palette.id,
-            status="skipped",
-            detail="not installed",
-        )
-    scheme_bytes = render_sublime_scheme(palette).encode("utf-8")
-    prefs_bytes = render_sublime_prefs().encode("utf-8")
-    # Write color scheme FIRST, then package Preferences referencing it
-    c1 = safe_atomic_write(ctx.sublime_scheme_path, scheme_bytes, repo_root=ctx.repo_root)
-    c2 = safe_atomic_write(ctx.sublime_prefs_path, prefs_bytes, repo_root=ctx.repo_root)
-    inactive_reason, warnings = _detect_sublime_inactive(ctx) if include_hints else ("", [])
-    return TargetResult(
-        app="sublime",
-        palette_id=palette.id,
-        status="applied" if (c1 or c2) else "unchanged",
-        detail=str(ctx.sublime_scheme_path),
-        warnings=tuple(warnings),
-        inactive_reason=inactive_reason,
-    )
-
-
-def _apply_t3(
+def _apply_artifact_target(
     ctx: TargetContext,
+    app: str,
     palette: Palette,
-    base_id: str,
     *,
+    t3_base: str = DEFAULT_T3_BASE,
     include_hints: bool = True,
 ) -> TargetResult:
-    if not ctx.t3_userdata_dir.is_dir():
-        return TargetResult(
-            app="t3",
-            palette_id=palette.id,
-            status="skipped",
-            detail="not installed",
-        )
+    installed_map = {
+        "zed": _is_zed_installed,
+        "sublime": _is_sublime_installed,
+        "t3": lambda c: c.t3_userdata_dir.is_dir(),
+    }
+    if not installed_map[app](ctx):
+        return TargetResult(app=app, palette_id=palette.id, status="skipped", detail="not installed")
 
-    resolved_base_id, base_data, _origin, warnings = resolve_t3_base(ctx, base_id, palette)
-    rendered, render_warns = render_t3(palette, base_data, resolved_base_id)
-    warnings.extend(render_warns)
+    artifacts, detail, warnings = render_preview_artifacts(ctx, app, palette, t3_base)
+    any_changed = False
+    for path, data in artifacts:
+        if safe_atomic_write(path, data, repo_root=ctx.repo_root):
+            any_changed = True
 
-    changed = safe_atomic_write(
-        ctx.t3_active_path,
-        rendered.encode("utf-8"),
-        repo_root=ctx.repo_root,
-    )
-
-    inactive_reason, _ = _detect_t3_inactive(ctx) if include_hints else ("", [])
+    inactive_reason = ""
+    if include_hints:
+        inactive_reason, parse_warns = _detect_app_inactive(ctx, app)
+        warnings.extend(parse_warns)
 
     return TargetResult(
-        app="t3",
+        app=app,
         palette_id=palette.id,
-        status="applied" if changed else "unchanged",
-        detail=f"{ctx.t3_active_path} (base: {resolved_base_id})",
+        status="applied" if any_changed else "unchanged",
+        detail=detail,
         warnings=tuple(warnings),
         inactive_reason=inactive_reason,
     )
-
-
-def _locate_vscode_ext_dir(ctx: TargetContext, code_bin: str) -> Optional[Path]:
-    res = ctx.run_cmd([code_bin, "--locate-extension", VSCODE_EXTENSION_ID])
-    if res.returncode == 0:
-        for line in (res.stdout or "").splitlines():
-            cand = line.strip()
-            if cand:
-                p = Path(cand)
-                if (p / "package.json").is_file():
-                    return p
-
-    # Fallback: ~/.vscode/extensions/extensions.json
-    ext_json = ctx.home / ".vscode" / "extensions" / "extensions.json"
-    if ext_json.is_file():
-        try:
-            entries = json.loads(ext_json.read_text(encoding="utf-8"))
-            if isinstance(entries, list):
-                for entry in entries:
-                    ident = entry.get("identifier", {}) if isinstance(entry, dict) else {}
-                    if isinstance(ident, dict) and str(ident.get("id", "")).lower() == VSCODE_EXTENSION_ID:
-                        loc = entry.get("location", {})
-                        loc_path = loc.get("path") if isinstance(loc, dict) else None
-                        if isinstance(loc_path, str):
-                            p = Path(loc_path)
-                            if (p / "package.json").is_file():
-                                return p
-        except Exception:
-            pass
-    return None
 
 
 def _vscode_manifest_matches(ext_dir: Path, expected_pkg_json: str) -> bool:
@@ -695,35 +580,63 @@ def _vscode_manifest_matches(ext_dir: Path, expected_pkg_json: str) -> bool:
         return False
     if not isinstance(actual, dict):
         return False
-    for key in ("name", "publisher", "version", "contributes"):
-        if actual.get(key) != expected.get(key):
-            return False
-    return True
+    return all(actual.get(k) == expected.get(k) for k in ("name", "publisher", "version", "contributes"))
+
+
+def _locate_vscode_ext_dir(
+    ctx: TargetContext,
+    code_bin: str,
+    *,
+    expected_pkg: Optional[str] = None,
+) -> Optional[Path]:
+    # Fast path: read ~/.vscode/extensions/extensions.json first (~1ms vs ~1s Electron CLI spawn)
+    ext_json = ctx.home / ".vscode" / "extensions" / "extensions.json"
+    if ext_json.is_file():
+        try:
+            entries = json.loads(ext_json.read_text(encoding="utf-8"))
+            if isinstance(entries, list):
+                for entry in entries:
+                    ident = entry.get("identifier", {}) if isinstance(entry, dict) else {}
+                    if isinstance(ident, dict) and str(ident.get("id", "")).lower() == VSCODE_EXTENSION_ID:
+                        loc = entry.get("location", {})
+                        loc_path = loc.get("path") if isinstance(loc, dict) else None
+                        if isinstance(loc_path, str):
+                            p = Path(loc_path)
+                            if (p / "package.json").is_file() and (
+                                expected_pkg is None or _vscode_manifest_matches(p, expected_pkg)
+                            ):
+                                return p
+        except Exception:
+            pass
+
+    # Fallback: query VS Code CLI (handles custom --extensions-dir or stale extensions.json)
+    res = ctx.run_cmd([code_bin, "--locate-extension", VSCODE_EXTENSION_ID])
+    if res.returncode == 0:
+        for line in (res.stdout or "").splitlines():
+            cand = line.strip()
+            if cand:
+                p = Path(cand)
+                if (p / "package.json").is_file():
+                    return p
+    return None
 
 
 def _apply_vscode(ctx: TargetContext, palette: Palette, *, include_hints: bool = True) -> TargetResult:
     code_bin = _find_vscode(ctx)
     if not code_bin:
         reason = "code CLI not in PATH" if _has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
-        return TargetResult(
-            app="vscode",
-            palette_id=palette.id,
-            status="skipped",
-            detail=reason,
-        )
+        return TargetResult(app="vscode", palette_id=palette.id, status="skipped", detail=reason)
 
     expected_pkg = render_vscode_package_json()
-    ext_dir = _locate_vscode_ext_dir(ctx, code_bin)
+    ext_dir = _locate_vscode_ext_dir(ctx, code_bin, expected_pkg=expected_pkg)
     installed_now = False
 
     if ext_dir is None or not _vscode_manifest_matches(ext_dir, expected_pkg):
         vsix_bytes = build_vscode_vsix(palette)
         fd, tmp_vsix = tempfile.mkstemp(prefix="dot-theme-", suffix=".vsix")
         try:
-            try:
-                os.write(fd, vsix_bytes)
-            finally:
-                os.close(fd)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(vsix_bytes)
             os.chmod(tmp_vsix, 0o600)
             res = ctx.run_cmd([code_bin, "--install-extension", tmp_vsix, "--force"])
             if res.returncode != 0:
@@ -739,7 +652,7 @@ def _apply_vscode(ctx: TargetContext, palette: Palette, *, include_hints: bool =
                 os.unlink(tmp_vsix)
             except OSError:
                 pass
-        ext_dir = _locate_vscode_ext_dir(ctx, code_bin)
+        ext_dir = _locate_vscode_ext_dir(ctx, code_bin, expected_pkg=expected_pkg)
         if ext_dir is None:
             return TargetResult(
                 app="vscode",
@@ -748,7 +661,6 @@ def _apply_vscode(ctx: TargetContext, palette: Palette, *, include_hints: bool =
                 detail="installed dot.dot-theme VSIX, but could not locate installed extension directory",
             )
 
-    # Validate publisher/name before writing theme JSON into ext_dir
     if not _vscode_manifest_matches(ext_dir, expected_pkg):
         return TargetResult(
             app="vscode",
@@ -758,9 +670,8 @@ def _apply_vscode(ctx: TargetContext, palette: Palette, *, include_hints: bool =
         )
 
     theme_path = ext_dir / "themes" / "global-theme.json"
-    theme_bytes = render_vscode_theme(palette).encode("utf-8")
-    changed = safe_atomic_write(theme_path, theme_bytes, repo_root=ctx.repo_root)
-    inactive_reason, warnings = _detect_vscode_inactive(ctx) if include_hints else ("", [])
+    changed = safe_atomic_write(theme_path, render_vscode_theme(palette).encode("utf-8"), repo_root=ctx.repo_root)
+    inactive_reason, warnings = _detect_app_inactive(ctx, "vscode") if include_hints else ("", [])
     hints = ("VS Code (Reload Window)",) if ((changed or installed_now) and not inactive_reason) else ()
     return TargetResult(
         app="vscode",
@@ -793,15 +704,27 @@ def _delta_list_themes(ctx: TargetContext, delta_bin: str) -> Optional[set]:
     return names
 
 
+def _write_managed_file(
+    path: Path,
+    content: str,
+    *,
+    repo_root: Path,
+    unmanaged_hint: str,
+    warnings: List[str],
+) -> bool:
+    if path.exists() or path.is_symlink():
+        assert_not_symlink_or_nonregular(path)
+        existing_text = path.read_text(encoding="utf-8", errors="replace")
+        if not existing_text.startswith(BAT_MANAGED_HEADER):
+            warnings.append(f"skipped writing unmanaged {path} ({unmanaged_hint})")
+            return False
+    return safe_atomic_write(path, content.encode("utf-8"), repo_root=repo_root)
+
+
 def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
     bat_bin = _find_bat(ctx)
     if not bat_bin:
-        return TargetResult(
-            app="bat",
-            palette_id=palette.id,
-            status="skipped",
-            detail="not installed",
-        )
+        return TargetResult(app="bat", palette_id=palette.id, status="skipped", detail="not installed")
 
     cfg_dir_res = ctx.run_cmd([bat_bin, "--config-dir"])
     cfg_file_res = ctx.run_cmd([bat_bin, "--config-file"])
@@ -827,8 +750,7 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
     )
 
     tmtheme_path = bat_config_dir / "themes" / "global-theme.tmTheme"
-    tmtheme_bytes = render_tmtheme(palette)
-    tm_changed = safe_atomic_write(tmtheme_path, tmtheme_bytes, repo_root=ctx.repo_root)
+    tm_changed = safe_atomic_write(tmtheme_path, render_tmtheme(palette), repo_root=ctx.repo_root)
 
     warnings: List[str] = []
     themes_bin = (bat_cache_dir / "themes.bin") if bat_cache_dir else None
@@ -843,10 +765,17 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
             except OSError:
                 cache_stale = True
 
-    bat_themes = _bat_list_themes(ctx, bat_bin)
-    needs_rebuild = tm_changed or cache_stale or bat_themes is None or "global-theme" not in bat_themes
+    # Short-circuit pre-check when we already know a rebuild is required
+    bat_themes: Optional[set] = None
+    needs_rebuild = tm_changed or cache_stale
+    if not needs_rebuild:
+        bat_themes = _bat_list_themes(ctx, bat_bin)
+        needs_rebuild = bat_themes is None or "global-theme" not in bat_themes
+
     rebuilt = False
     if needs_rebuild:
+        if bat_cache_dir is not None:
+            ensure_not_under_repo(bat_cache_dir, ctx.repo_root)
         build_res = ctx.run_cmd([bat_bin, "cache", "--build"])
         if build_res.returncode != 0:
             return TargetResult(
@@ -861,22 +790,13 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
     cfg_changed = False
     if bat_themes is not None and "global-theme" in bat_themes:
         bat_cfg_text = f'{BAT_MANAGED_HEADER}\n--theme="global-theme"\n'
-        can_write_bat_cfg = True
-        if bat_config_file.exists() or bat_config_file.is_symlink():
-            assert_not_symlink_or_nonregular(bat_config_file)
-            existing_text = bat_config_file.read_text(encoding="utf-8", errors="replace")
-            if not existing_text.startswith(BAT_MANAGED_HEADER):
-                can_write_bat_cfg = False
-                warnings.append(
-                    f"skipped writing unmanaged {bat_config_file} "
-                    f"(add '--theme=\"global-theme\"' manually or prepend '{BAT_MANAGED_HEADER}')"
-                )
-        if can_write_bat_cfg:
-            cfg_changed = safe_atomic_write(
-                bat_config_file,
-                bat_cfg_text.encode("utf-8"),
-                repo_root=ctx.repo_root,
-            )
+        cfg_changed = _write_managed_file(
+            bat_config_file,
+            bat_cfg_text,
+            repo_root=ctx.repo_root,
+            unmanaged_hint=f"add '--theme=\"global-theme\"' manually or prepend '{BAT_MANAGED_HEADER}'",
+            warnings=warnings,
+        )
     else:
         warnings.append("bat --list-themes does not include 'global-theme'; skipped writing bat config")
 
@@ -892,10 +812,12 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
                 "\tsyntax-theme = global-theme\n"
                 "\tdark = true\n"
             )
-            delta_changed = safe_atomic_write(
+            delta_changed = _write_managed_file(
                 ctx.delta_gitconfig_path,
-                delta_text.encode("utf-8"),
+                delta_text,
                 repo_root=ctx.repo_root,
+                unmanaged_hint=f"add 'syntax-theme = global-theme' manually or prepend '{BAT_MANAGED_HEADER}'",
+                warnings=warnings,
             )
         else:
             warnings.append(
@@ -934,14 +856,10 @@ def apply_single_target(
             return _apply_shell(ctx, palette)
         if app == "bat":
             return _apply_bat(ctx, palette)
-        if app == "zed":
-            return _apply_zed(ctx, palette, include_hints=include_hints)
-        if app == "sublime":
-            return _apply_sublime(ctx, palette, include_hints=include_hints)
+        if app in ("zed", "sublime", "t3"):
+            return _apply_artifact_target(ctx, app, palette, t3_base=t3_base, include_hints=include_hints)
         if app == "vscode":
             return _apply_vscode(ctx, palette, include_hints=include_hints)
-        if app == "t3":
-            return _apply_t3(ctx, palette, t3_base, include_hints=include_hints)
         raise ValueError(f"unknown app target: {app!r}")
     except Exception as exc:
         return TargetResult(app=app, palette_id=palette.id, status="error", detail=str(exc))
@@ -956,7 +874,8 @@ def apply_effective(
     reload_apps: bool = True,
     include_hints: bool = True,
 ) -> List[TargetResult]:
-    selected = list(VALID_APPS) if apps is None else [a for a in VALID_APPS if a in set(apps)]
+    app_set = set(apps) if apps is not None else None
+    selected = list(VALID_APPS) if app_set is None else [a for a in VALID_APPS if a in app_set]
     results: List[TargetResult] = []
     for app in selected:
         pid = effective.per_app[app]
@@ -971,6 +890,16 @@ def apply_effective(
                 include_hints=include_hints,
             )
         )
+
+    # T3's live reload of global-theme.json resets its embedded terminal ANSI colors ~100ms later
+    if include_hints:
+        by_app = {r.app: r for r in results}
+        sh_res = by_app.get("shell")
+        t3_res = by_app.get("t3")
+        if sh_res is not None and sh_res.status == "applied" and t3_res is not None and t3_res.status == "applied":
+            idx = results.index(sh_res)
+            results[idx] = replace(sh_res, hints=sh_res.hints + ("Shell (apply_palette)",))
+
     return results
 
 
@@ -996,6 +925,7 @@ def collect_status_diagnostics(
     catalog: PaletteCatalog,
 ) -> Tuple[List[Tuple[str, str, str, str]], List[str]]:
     """Return `(rows, warnings)` where each row is `(app, palette_id, source, state)`."""
+    installed = detect_installed_apps(ctx)
     rows: List[Tuple[str, str, str, str]] = []
     warnings: List[str] = list(effective.warnings)
 
@@ -1007,7 +937,7 @@ def collect_status_diagnostics(
         rows.append((app, pid, src, state))
 
     # Ghostty macOS competing config check
-    if ctx.os_name == "macos":
+    if ctx.os_name == "macos" and installed["ghostty"]:
         app_sup = ctx.home / "Library" / "Application Support" / "com.mitchellh.ghostty"
         for fname in ("config", "config.ghostty"):
             competing = app_sup / fname
@@ -1015,61 +945,54 @@ def collect_status_diagnostics(
                 warnings.append(
                     f"Ghostty: macOS config {competing} exists and may override XDG ~/.config/ghostty/config"
                 )
-        for fname in ("config.ghostty",):
-            xdg_alt = ctx.xdg_config_home / "ghostty" / fname
-            if xdg_alt.exists():
-                warnings.append(
-                    f"Ghostty: {xdg_alt} exists alongside ~/.config/ghostty/config"
-                )
+        xdg_alt = ctx.xdg_config_home / "ghostty" / "config.ghostty"
+        if xdg_alt.exists():
+            warnings.append(f"Ghostty: {xdg_alt} exists alongside ~/.config/ghostty/config")
 
-    # Active-theme drift checks across Zed, Sublime, and VS Code
-    warnings.extend(_check_zed_active_theme(ctx))
-    warnings.extend(_check_sublime_active_theme(ctx))
-    warnings.extend(_check_vscode_active_theme(ctx))
+    # Active-theme drift checks (installed apps only, single source of truth)
+    drift_labels = {
+        "zed": ("Zed", ctx.zed_settings_path),
+        "sublime": ("Sublime", ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"),
+        "vscode": ("VS Code", ctx.vscode_settings_path),
+        "t3": ("T3 Code", ctx.t3_settings_path),
+    }
+    for app, (label, path) in drift_labels.items():
+        if not installed.get(app):
+            continue
+        reason, parse_warns = _detect_app_inactive(ctx, app)
+        warnings.extend(parse_warns)
+        if reason:
+            warnings.append(f"{label}: {path} ({reason})")
 
-    # T3 Code checks: defaultTheme, 32-theme cap, legacy symlink / active drift
-    if ctx.t3_userdata_dir.is_dir():
+    # T3-specific folder hygiene checks (32-theme cap, legacy symlink / active drift)
+    if installed["t3"] and ctx.t3_themes_dir.is_dir():
         server_default_theme: Optional[str] = None
-        if ctx.t3_settings_path.is_file():
-            try:
-                settings = json.loads(ctx.t3_settings_path.read_text(encoding="utf-8"))
-                if isinstance(settings, dict):
-                    raw_dt = settings.get("defaultTheme")
-                    if isinstance(raw_dt, str):
-                        server_default_theme = raw_dt
-                    if server_default_theme != "global-theme":
-                        warnings.append(
-                            f"T3 Code: server defaultTheme is {server_default_theme!r} "
-                            "(per-device UI choice may differ; select 'Global Theme' in Settings -> Theme)"
-                        )
-            except Exception:
-                pass
+        parsed_t3, _ = _read_jsonc_dict(ctx.t3_settings_path, "T3 Code")
+        if parsed_t3 and isinstance(parsed_t3.get("defaultTheme"), str):
+            server_default_theme = parsed_t3["defaultTheme"]
 
-        if ctx.t3_themes_dir.is_dir():
-            theme_files = [p for p in ctx.t3_themes_dir.glob("*.json")]
-            if len(theme_files) > T3_MAX_ENV_THEMES:
-                warnings.append(
-                    f"T3 Code: {ctx.t3_themes_dir} has {len(theme_files)} theme files "
-                    f"(T3 Nightly caps published environment themes at {T3_MAX_ENV_THEMES})"
-                )
-            local_clawd = ctx.t3_themes_dir / "t3-clawd-custom.json"
-            repo_clawd = ctx.repo_root / "t3" / "themes" / "t3-clawd-custom.json"
-            if local_clawd.is_symlink():
-                warnings.append(
-                    f"T3 Code: legacy symlink {local_clawd} exists (T3 ignores symlinks via O_NOFOLLOW; safe to remove)"
-                )
-            elif (
-                server_default_theme == "t3-clawd-custom"
-                and local_clawd.is_file()
-                and repo_clawd.is_file()
-            ):
-                try:
-                    if local_clawd.read_bytes() != repo_clawd.read_bytes():
-                        warnings.append(
-                            f"T3 Code: unmanaged {local_clawd} differs from repo {repo_clawd}"
-                        )
-                except OSError:
-                    pass
+        theme_files = list(ctx.t3_themes_dir.glob("*.json"))
+        if len(theme_files) > T3_MAX_ENV_THEMES:
+            warnings.append(
+                f"T3 Code: {ctx.t3_themes_dir} has {len(theme_files)} theme files "
+                f"(T3 Nightly caps published environment themes at {T3_MAX_ENV_THEMES})"
+            )
+        local_clawd = ctx.t3_themes_dir / "t3-clawd-custom.json"
+        repo_clawd = ctx.repo_root / "t3" / "themes" / "t3-clawd-custom.json"
+        if local_clawd.is_symlink():
+            warnings.append(
+                f"T3 Code: legacy symlink {local_clawd} exists (T3 ignores symlinks via O_NOFOLLOW; safe to remove)"
+            )
+        elif (
+            server_default_theme == "t3-clawd-custom"
+            and local_clawd.is_file()
+            and repo_clawd.is_file()
+        ):
+            try:
+                if local_clawd.read_bytes() != repo_clawd.read_bytes():
+                    warnings.append(f"T3 Code: unmanaged {local_clawd} differs from repo {repo_clawd}")
+            except OSError:
+                pass
 
     return rows, warnings
 
@@ -1087,32 +1010,34 @@ def _probe_target_state(
         return _bytes_state(ctx.ghostty_theme_path, render_ghostty(palette).encode("utf-8"))
     if app == "shell":
         return _bytes_state(ctx.shell_palette_path, render_shell(palette).encode("utf-8"))
-    if app == "zed":
-        if not _is_zed_installed(ctx):
+    if app in ("zed", "sublime", "t3"):
+        installed = {
+            "zed": _is_zed_installed(ctx),
+            "sublime": _is_sublime_installed(ctx),
+            "t3": ctx.t3_userdata_dir.is_dir(),
+        }[app]
+        if not installed:
             return "skipped (not installed)"
-        return _bytes_state(ctx.zed_theme_path, render_zed(palette).encode("utf-8"))
-    if app == "sublime":
-        if not _is_sublime_installed(ctx):
-            return "skipped (not installed)"
-        s1 = _bytes_state(ctx.sublime_scheme_path, render_sublime_scheme(palette).encode("utf-8"))
-        s2 = _bytes_state(ctx.sublime_prefs_path, render_sublime_prefs().encode("utf-8"))
-        return "synced" if (s1 == "synced" and s2 == "synced") else (s1 if s1 != "synced" else s2)
-    if app == "t3":
-        if not ctx.t3_userdata_dir.is_dir():
-            return "skipped (not installed)"
-        resolved_id, base_data, _origin, bwarns = resolve_t3_base(ctx, t3_base, palette)
-        warnings.extend(bwarns)
-        rendered, _rwarns = render_t3(palette, base_data, resolved_id)
-        return _bytes_state(ctx.t3_active_path, rendered.encode("utf-8"))
+        try:
+            artifacts, _detail, bwarns = render_preview_artifacts(ctx, app, palette, t3_base)
+            warnings.extend(bwarns)
+        except (RenderError, ThemeIOError, ValueError, OSError) as exc:
+            return f"error ({exc})"
+        states = [_bytes_state(p, data) for p, data in artifacts]
+        for st in states:
+            if st != "synced":
+                return st
+        return "synced"
     if app == "vscode":
         code_bin = _find_vscode(ctx)
         if not code_bin:
             reason = "code CLI not in PATH" if _has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
             return f"skipped ({reason})"
-        ext_dir = _locate_vscode_ext_dir(ctx, code_bin)
+        expected_pkg = render_vscode_package_json()
+        ext_dir = _locate_vscode_ext_dir(ctx, code_bin, expected_pkg=expected_pkg)
         if ext_dir is None:
             return "missing (VSIX not installed)"
-        if not _vscode_manifest_matches(ext_dir, render_vscode_package_json()):
+        if not _vscode_manifest_matches(ext_dir, expected_pkg):
             return "drifted (manifest)"
         return _bytes_state(ext_dir / "themes" / "global-theme.json", render_vscode_theme(palette).encode("utf-8"))
     if app == "bat":
