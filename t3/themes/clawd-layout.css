@@ -27,7 +27,15 @@ svg.lucide {
 }
 :is([data-slot=popover-popup], [data-slot=menu-popup]) {
   border-radius: 10px !important;
-  box-shadow: 0 8px 28px var(--sh) !important;
+  background: var(--ov) !important;
+  border: 1px solid var(--ovb) !important;
+  box-shadow: 0 12px 32px var(--sh), 0 2px 6px rgba(0, 0, 0, 0.16) !important;
+}
+:is([data-slot=sidebar], [data-chat-composer-form], [data-model-picker-content], [data-model-picker-effort], [data-thread-details-card]) :is(button, [role=button], [role=radio]):focus-visible,
+[data-draft-project-trigger]:focus-visible,
+[data-scroll-to-end]:focus-visible {
+  outline: 2px solid var(--o) !important;
+  outline-offset: -2px;
 }
 [data-slot=tooltip-popup] {
   border-radius: 6px !important;
@@ -85,6 +93,10 @@ a[aria-label="T3 Code home"] ~ div:has([aria-label="Go back"]),
     stroke-width: 1.5;
   }
 }
+[data-slot=sidebar-footer] {
+  border-top: 1px solid var(--line) !important;
+  background: var(--sbg) !important;
+}
 [data-slot=sidebar] {
   font-size: 14px;
   & span.relative.flex.shrink-0 > span.absolute.rounded-full.place-items-center {
@@ -93,7 +105,7 @@ a[aria-label="T3 Code home"] ~ div:has([aria-label="Go back"]),
     right: -3px !important;
     bottom: -3px !important;
     background: var(--o) !important;
-    box-shadow: 0 0 0 2px var(--pop) !important;
+    box-shadow: 0 0 0 2px var(--sbg) !important;
     --tw-ring-color: transparent !important;
     & svg {
       width: 7px !important;
@@ -110,7 +122,9 @@ a[aria-label="T3 Code home"] ~ div:has([aria-label="Go back"]),
   align-items: center !important;
   column-gap: 6px !important;
   row-gap: 8px !important;
-  padding-bottom: 12px !important;
+  padding-bottom: 10px !important;
+  margin-bottom: 2px !important;
+  border-bottom: 1px solid var(--line) !important;
 }
 div:has(> div.shrink-0 > [aria-label="New thread"]) {
   display: contents !important;
@@ -176,7 +190,7 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) {
   & > div.shrink-0 > [aria-label="Add project"]::after {
     content: "Add project";
   }
-  & > div.shrink-0 > button:not([aria-label="New thread"], [aria-label="Add project"]) {
+  & > div.shrink-0 > button[aria-label^=Projects] {
     order: 1;
     &::after {
       content: "Projects";
@@ -218,7 +232,7 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) + div:has(> :is([data-slot=b
       background: rgba(127, 127, 127, 0.16) !important;
     }
     & > span,
-    & > svg:first-of-type {
+    & > svg:first-of-type:not(:last-of-type) {
       display: none !important;
     }
     & > svg:last-of-type {
@@ -277,11 +291,6 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) + div:has(> :is([data-slot=b
 }
 [data-testid*=snoozed-h] ~ [data-testid*=settled-h] {
   margin-top: 4px !important;
-}
-[data-testid*=working-h]:has([aria-expanded=false]) ~ li[data-thread-item]:not([data-testid*=snoozed-h] ~ *, [data-testid*=settled-h] ~ *),
-[data-testid*=settled-h]:has([aria-expanded=false]) ~ li[data-thread-item],
-[data-testid*=snoozed-h]:has([aria-expanded=false]) ~ li[data-thread-item]:not([data-testid*=settled-h] ~ *) {
-  display: none !important;
 }
 [data-testid$=-shelf-toggle] {
   height: 32px !important;
@@ -469,7 +478,7 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) + div:has(> :is([data-slot=b
       height: 13px !important;
       opacity: 0.7;
     }
-    & > div:nth-child(n + 4) {
+    & > div:nth-child(n + 4):not(:has([role=status], [aria-live])) {
       display: none !important;
     }
   }
@@ -477,9 +486,11 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) + div:has(> :is([data-slot=b
 [data-slot=project-monogram] {
   border-radius: 5px;
 }
-.group\/sidebar-status-slot span.font-medium:has(> span[aria-hidden]) {
+[data-sidebar-row] .text-info-foreground:has(> span[aria-hidden]) {
   font-size: 0 !important;
   gap: 0 !important;
+  color: color-mix(in srgb, var(--o4) 80%, transparent) !important;
+  font-variant-numeric: tabular-nums;
   & > :not(span[aria-hidden]) {
     display: none !important;
   }
@@ -648,8 +659,14 @@ p > [data-draft-project-trigger] {
     opacity: 0.9;
   }
 }
-.group\/sidebar-status-slot .text-info-foreground {
-  color: color-mix(in srgb, var(--o4) 80%, transparent) !important;
+[data-chat-composer-stack] {
+  background: linear-gradient(to top, var(--app-theme-canvas) calc(env(safe-area-inset-bottom) + 1.25rem), transparent calc(env(safe-area-inset-bottom) + 2rem));
+}
+[data-scroll-to-end] {
+  min-height: 28px !important;
+  background: var(--ov) !important;
+  border: 1px solid var(--ovb) !important;
+  border-radius: 99px !important;
 }
 [data-slot=composer-host] {
   border-radius: 14px !important;
