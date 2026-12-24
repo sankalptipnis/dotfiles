@@ -80,6 +80,7 @@ from theme.renderers import (  # noqa: E402
     render_t3,
     render_tmtheme,
     render_vscode_package_json,
+    render_vscode_theme,
     render_zed,
     synthetic_t3_default_base,
 )
@@ -440,6 +441,11 @@ class TargetsAndCLITests(unittest.TestCase):
             zed = json.loads(render_zed(pal))
             self.assertNotIn("players", zed)
             self.assertIn("players", zed["themes"][0]["style"])
+
+            vsc = json.loads(render_vscode_theme(pal))
+            self.assertEqual(vsc["colors"]["statusBar.noFolderBackground"], pal.ui["bg_chrome"])
+            self.assertEqual(vsc["colors"]["statusBar.debuggingBackground"], pal.ui["accent"])
+            self.assertEqual(vsc["colors"]["titleBar.inactiveBackground"], pal.ui["bg_chrome"])
             self.assertEqual(zed["themes"][0]["name"], "Global Theme")
 
             sub_scheme = json.loads(render_sublime_scheme(pal))
