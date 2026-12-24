@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import argparse
 import difflib
-import os
 import sys
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Optional, Sequence, Tuple
 
 from theme.config import (
     VALID_APPS,
@@ -28,251 +27,30 @@ from theme.config import (
     with_updated_selection,
 )
 from theme.io_safety import FileLock, ThemeIOError, ThemeLockError
-from theme.palettes import Palette, PaletteCatalog, PaletteError, hex_to_rgb
+from theme.output import (
+    BOLD as _BOLD,
+    CYAN as _CYAN,
+    DIM as _DIM,
+    GREEN as _GREEN,
+    RED as _RED,
+    YELLOW as _YELLOW,
+    format_palette_swatches as _format_palette_swatches,
+    friendly_source as _friendly_source,
+    print_results as _print_results,
+    print_warnings as _print_warnings,
+    short_path as _short_path,
+    style as _style,
+    use_color as _use_color,
+)
+from theme.palettes import PaletteError
 from theme.renderers import RenderError, render_t3
 from theme.targets import (
     TargetContext,
-    TargetResult,
     apply_effective,
     collect_status_diagnostics,
     is_repo_t3_base,
     resolve_t3_base,
 )
-
-# ─── ANSI Formatting Helpers ─────────────────────────────────────────────────
-
-_RST = "\x1b[0m"
-_BOLD = "\x1b[1m"
-_DIM = "\x1b[2m"
-_RED = "\x1b[31m"
-_GREEN = "\x1b[32m"
-_YELLOW = "\x1b[33m"
-_CYAN = "\x1b[36m"
-
-
-def _use_color(stream=None) -> bool:
-    s = stream if stream is not None else sys.stdout
-    return bool(getattr(s, "isatty", lambda: False)()) and not os.environ.get("NO_COLOR")
-
-
-def _style(text: str, *codes: str, stream=None) -> str:
-    if not _use_color(stream) or not codes:
-        return text
-    return "".join(codes) + text + _RST
-
-
-def _short_path(path: Path | str, home: Path) -> str:
-    p_str = str(path)
-    h_str = str(home)
-    if p_str == h_str:
-        return "~"
-    if p_str.startswith(h_str + os.sep):
-        return "~" + p_str[len(h_str) :]
-    return p_str
-
-
-def _swatch_dot(hex_color: str) -> str:
-    r, g, b = hex_to_rgb(hex_color)
-    return f"\x1b[38;2;{r};{g};{b}m●{_RST}"
-
-
-def _format_palette_swatches(pal: Palette, *, compact: bool = False) -> str:
-    colors = (
-        (pal.ui["accent"], pal.syntax["keyword"], pal.syntax["function"], pal.syntax["string"], pal.syntax["type"])
-        if compact
-        else (
-            pal.ui["accent"],
-            pal.syntax["keyword"],
-            pal.syntax["function"],
-            pal.syntax["string"],
-            pal.syntax["type"],
-            pal.syntax["number"],
-        )
-    )
-    if _use_color():
-        sep = "" if compact else " "
-        return sep.join(_swatch_dot(c) for c in colors)
-    return "" if compact else " ".join(colors)
-
-
-def _friendly_source(src: str) -> str:
-    mapping = {
-        "main": "follows main",
-        "exception": "own theme",
-        "fallback": "fallback",
-    }
-    return mapping.get(src, src)
-
-
-def _print_warnings(warnings: Sequence[str], *, indent: str = "", home: Optional[Path] = None) -> None:
-    use_err_color = _use_color(sys.stderr)
-    h_str = str(home if home is not None else Path.home())
-    for w in warnings:
-        clean = w.replace(h_str + os.sep, "~" + os.sep)
-        bang = f"{_YELLOW}{_BOLD}!{_RST}" if use_err_color else "!"
-        sys.stderr.write(f"{indent}{bang} {clean}\n")
-
-
-def _unchanged_reason(
-    r: TargetResult,
-    *,
-    effective: Optional[EffectiveSelection],
-    multi_target: bool,
-    home: Path,
-) -> Tuple[str, str]:
-    """Return `(category, reason_text)` for an unchanged or skipped target."""
-    if r.status == "skipped":
-        return ("skipped", _short_path(r.detail, home))
-    if (
-        effective is not None
-        and multi_target
-        and effective.per_app_source.get(r.app) == "exception"
-    ):
-        return ("exception", f"own theme: {r.palette_id}")
-    return ("same", f"already on {r.palette_id}")
-
-
-def _print_results(
-    results: Sequence[TargetResult],
-    *,
-    home: Optional[Path] = None,
-    catalog: Optional[PaletteCatalog] = None,
-    effective: Optional[EffectiveSelection] = None,
-    verbose: bool = False,
-) -> int:
-    had_error = False
-    h = home if home is not None else Path.home()
-    multi = len(results) > 1
-
-    if verbose:
-        applied_n = 0
-        unchanged_n = 0
-        inactive_n = 0
-        error_n = 0
-        for r in results:
-            if r.status in ("applied", "unchanged") and r.inactive_reason:
-                inactive_n += 1
-                icon = _style("!", _YELLOW, _BOLD)
-                tag = _style("inactive ", _YELLOW, _BOLD)
-                detail_txt = f"{r.inactive_reason}  ({_short_path(r.detail, h)})"
-            elif r.status == "applied":
-                applied_n += 1
-                icon = _style("✓", _GREEN, _BOLD)
-                tag = _style("updated  ", _GREEN)
-                detail_txt = _short_path(r.detail, h)
-            elif r.status in ("unchanged", "skipped"):
-                unchanged_n += 1
-                icon = _style("●", _YELLOW, _BOLD)
-                tag = _style("unchanged", _YELLOW)
-                _cat, why = _unchanged_reason(r, effective=effective, multi_target=multi, home=h)
-                detail_txt = f"{why}  ({_short_path(r.detail, h)})" if r.status == "unchanged" else why
-            else:
-                had_error = True
-                error_n += 1
-                icon = _style("✗", _RED, _BOLD)
-                tag = _style("error    ", _RED, _BOLD)
-                detail_txt = _short_path(r.detail, h)
-
-            swatch = ""
-            if catalog is not None and r.palette_id in catalog.palettes and _use_color():
-                swatch = _format_palette_swatches(catalog.palettes[r.palette_id], compact=True) + " "
-
-            app_col = _style(f"{r.app:<8}", _BOLD) if r.status in ("applied", "error") and not r.inactive_reason else _style(f"{r.app:<8}", _YELLOW)
-            detail_col = _style(detail_txt, _RED) if r.status == "error" else _style(detail_txt, _DIM)
-            print(f"  {icon} {app_col} {swatch}{r.palette_id:<28} {tag}  {detail_col}")
-            if r.warnings:
-                _print_warnings(r.warnings, indent="      ", home=h)
-            for hint in r.hints:
-                print(f"      {_style('→', _CYAN)} {_style(hint, _DIM)}")
-
-        parts: List[str] = []
-        if applied_n:
-            parts.append(_style(f"{applied_n} updated", _GREEN))
-        if unchanged_n:
-            parts.append(_style(f"{unchanged_n} unchanged", _YELLOW))
-        if inactive_n:
-            parts.append(_style(f"{inactive_n} inactive", _YELLOW, _BOLD))
-        if error_n:
-            parts.append(_style(f"{error_n} error", _RED, _BOLD))
-        if parts:
-            print(f"\n  {', '.join(parts)}")
-        return 1 if had_error else 0
-
-    # Compact, calm default summary with yellow ● and explicit reasons for unchanged/inactive apps
-    applied_apps: List[str] = []
-    inactive_rows: List[Tuple[str, str]] = []
-    exc_items: List[Tuple[str, str]] = []
-    same_groups: List[Tuple[str, List[str]]] = []
-    skip_groups: List[Tuple[str, List[str]]] = []
-    error_rows: List[Tuple[str, str]] = []
-    all_warnings: List[str] = []
-    all_hints: List[str] = []
-
-    def _add_group(groups: List[Tuple[str, List[str]]], key: str, app_name: str) -> None:
-        for k, apps_list in groups:
-            if k == key:
-                apps_list.append(app_name)
-                return
-        groups.append((key, [app_name]))
-
-    for r in results:
-        if r.status in ("applied", "unchanged") and r.inactive_reason:
-            inactive_rows.append((r.app, r.inactive_reason))
-        elif r.status == "applied":
-            applied_apps.append(r.app)
-        elif r.status in ("unchanged", "skipped"):
-            cat, why = _unchanged_reason(r, effective=effective, multi_target=multi, home=h)
-            if cat == "exception":
-                exc_items.append((r.app, why))
-            elif cat == "same":
-                _add_group(same_groups, why, r.app)
-            else:
-                _add_group(skip_groups, why, r.app)
-        else:
-            had_error = True
-            error_rows.append((r.app, _short_path(r.detail, h)))
-        for w in r.warnings:
-            if w not in all_warnings:
-                all_warnings.append(w)
-        for hint in r.hints:
-            if hint not in all_hints:
-                all_hints.append(hint)
-
-    if applied_apps:
-        print(f"  {_style('✓', _GREEN, _BOLD)} {_style('Updated', _GREEN)}    {', '.join(applied_apps)}")
-
-    unch_dot = _style("●", _YELLOW, _BOLD)
-    unch_lbl = _style("Unchanged", _YELLOW)
-    if exc_items:
-        exc_txt = ", ".join(f"{a} {_style(f'({why})', _DIM)}" for a, why in exc_items)
-        print(f"  {unch_dot} {unch_lbl}  {exc_txt}")
-    for why, apps_list in same_groups:
-        print(f"  {unch_dot} {unch_lbl}  {', '.join(apps_list)} {_style(f'({why})', _DIM)}")
-    for why, apps_list in skip_groups:
-        print(f"  {unch_dot} {unch_lbl}  {', '.join(apps_list)} {_style(f'({why})', _DIM)}")
-
-    if inactive_rows:
-        inact_names = ", ".join(a for a, _ in inactive_rows)
-        inact_note = _style("(not on 'Global Theme')", _DIM)
-        print(
-            f"  {_style('!', _YELLOW, _BOLD)} {_style('Inactive', _YELLOW, _BOLD)}   "
-            f"{inact_names} {inact_note}"
-        )
-        for app_name, reason in inactive_rows:
-            app_pad = f"{app_name:<8}"
-            print(f"      {_style(app_pad, _YELLOW)} {_style(reason, _DIM)}")
-
-    for app_name, err_detail in error_rows:
-        print(f"  {_style('✗', _RED, _BOLD)} {_style(app_name, _RED, _BOLD)}  {_style(err_detail, _RED)}")
-
-    if all_warnings:
-        _print_warnings(all_warnings, indent="  ", home=h)
-
-    if all_hints:
-        joined = " · ".join(all_hints)
-        print(f"  {_style('→', _CYAN)} {_style('Reload', _DIM)}     {_style(joined, _DIM)}")
-
-    return 1 if had_error else 0
 
 
 def _parse_app_args(raw_apps: Optional[Sequence[str]]) -> Optional[Tuple[str, ...]]:
