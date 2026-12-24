@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Mapping, Optional, Tuple
 
 from theme.io_safety import safe_atomic_write, safe_unlink
-from theme.palettes import SLUG_RE, T3_ID_RE, Palette, PaletteCatalog, load_toml_file
+from theme.palettes import SLUG_RE, T3_ID_RE, Palette, PaletteCatalog, load_catalog, load_toml_file
 
 VALID_APPS: Tuple[str, ...] = (
     "ghostty",
@@ -37,18 +37,13 @@ class SelectionDoc:
     default: Optional[str] = None
     t3_base: Optional[str] = None
     apps: Tuple[Tuple[str, str], ...] = ()
-    unknown_apps: Tuple[Tuple[str, str], ...] = ()
+    malformed: bool = False
 
     def apps_dict(self) -> Dict[str, str]:
         return dict(self.apps)
 
     def is_empty(self) -> bool:
-        return (
-            self.default is None
-            and self.t3_base is None
-            and not self.apps
-            and not self.unknown_apps
-        )
+        return self.default is None and self.t3_base is None and not self.apps
 
 
 @dataclass(frozen=True)
@@ -63,6 +58,7 @@ class EffectiveSelection:
     seed: SelectionDoc
     local: SelectionDoc
     local_exists: bool
+    local_malformed: bool
     warnings: Tuple[str, ...]
 
     def following_apps(self) -> Tuple[str, ...]:
@@ -125,13 +121,19 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
     if not path.exists() and not path.is_symlink():
         return SelectionDoc(), warnings
 
+    if path.is_symlink():
+        warnings.append(
+            f"ignoring symlinked local config {path} (remove symlink manually before saving)"
+        )
+        return SelectionDoc(malformed=True), warnings
+
     try:
         raw = load_toml_file(path)
     except Exception as exc:
         warnings.append(
-            f"ignoring malformed local config {path}: {exc} (run 'theme reset' to clear)"
+            f"ignoring malformed local config {path}: {exc} (fix it or run 'theme reset' to clear)"
         )
-        return SelectionDoc(), warnings
+        return SelectionDoc(malformed=True), warnings
 
     extra_top = sorted(set(raw.keys()) - LOCAL_TOP_KEYS)
     if extra_top:
@@ -154,7 +156,6 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
             warnings.append(f"{path}: ignoring invalid 't3_base' value {v!r}")
 
     apps: List[Tuple[str, str]] = []
-    unknown_apps: List[Tuple[str, str]] = []
     if "apps" in raw:
         apps_raw = raw["apps"]
         if not isinstance(apps_raw, dict):
@@ -168,18 +169,35 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
                 if k in VALID_APP_SET:
                     apps.append((k, v))
                 else:
-                    warnings.append(f"{path}: unknown [apps] key {k!r} (preserving)")
-                    unknown_apps.append((k, v))
+                    warnings.append(f"{path}: ignoring unknown [apps] key {k!r}")
 
     return (
         SelectionDoc(
             default=default_val,
             t3_base=t3_base_val,
             apps=tuple(apps),
-            unknown_apps=tuple(unknown_apps),
         ),
         warnings,
     )
+
+
+def load_state(
+    repo_root: Path,
+    xdg_config_home: Path,
+) -> Tuple[PaletteCatalog, SelectionDoc, SelectionDoc, EffectiveSelection]:
+    """Load palette catalog, repo seed, local config, and resolved effective selection."""
+    catalog = load_catalog(repo_root, xdg_config_home)
+    seed = load_shared_config(shared_config_path(repo_root))
+    lpath = local_config_path(xdg_config_home)
+    local, local_warns = load_local_config(lpath)
+    effective = resolve_effective(
+        seed,
+        local,
+        catalog,
+        local_exists=lpath.exists() or lpath.is_symlink(),
+        extra_warnings=tuple(local_warns),
+    )
+    return catalog, seed, local, effective
 
 
 def _fallback_palette_id(catalog: PaletteCatalog) -> str:
@@ -262,6 +280,7 @@ def resolve_effective(
         seed=seed,
         local=local,
         local_exists=local_exists or not local.is_empty(),
+        local_malformed=local.malformed,
         warnings=tuple(warnings),
     )
 
@@ -274,7 +293,7 @@ def materialize_local(seed: SelectionDoc, local: SelectionDoc) -> SelectionDoc:
         default=seed.default,
         t3_base=local.t3_base,
         apps=local.apps,
-        unknown_apps=local.unknown_apps,
+        malformed=local.malformed,
     )
 
 
@@ -311,10 +330,6 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
             if app in known:
                 validate_slug(known[app], f"apps.{app}")
                 all_apps.append((app, known[app]))
-        for k, v in sorted(doc.unknown_apps):
-            validate_slug(k, f"apps.{k}")
-            validate_slug(v, f"apps.{k}")
-            all_apps.append((k, v))
 
         if all_apps:
             lines.append("")
@@ -338,10 +353,6 @@ def save_seed_config(repo_root: Path, doc: SelectionDoc) -> bool:
         allow_repo_path=path,
         mode=0o644,
     )
-
-
-# Backward-compat alias for callers/tests
-save_shared_config = save_seed_config
 
 
 def save_local_config(xdg_config_home: Path, repo_root: Path, doc: SelectionDoc) -> bool:
@@ -404,7 +415,6 @@ def with_updated_selection(
         default=new_default,
         t3_base=new_t3_base,
         apps=ordered_apps,
-        unknown_apps=() if clear_apps else doc.unknown_apps,
     )
 
 

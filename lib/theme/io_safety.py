@@ -5,10 +5,14 @@ from __future__ import annotations
 import errno
 import fcntl
 import os
+import re
 import stat
 import tempfile
 from pathlib import Path
 from typing import Callable, Optional
+
+_JSONC_COMMENT_RE = re.compile(r'("(?:[^"\\]|\\.)*")|//[^\r\n]*|/\*[\s\S]*?\*/')
+_JSONC_COMMA_RE = re.compile(r'("(?:[^"\\]|\\.)*")|,(?=\s*[}\]])')
 
 
 class ThemeIOError(RuntimeError):
@@ -19,36 +23,40 @@ class ThemeLockError(ThemeIOError):
     """Raised when another theme process holds the advisory lock."""
 
 
-def _is_relative_to(child: Path, parent: Path) -> bool:
-    try:
-        child.relative_to(parent)
+def _is_same_or_under_repo(path: Path, real_repo: Path) -> bool:
+    """Return True if `path` or any existing ancestor resolves to/under `real_repo`.
+
+    Uses both lexical `Path.is_relative_to` and `os.path.samefile` so case-insensitive
+    filesystems (macOS APFS) cannot bypass the guard via alternate casing.
+    """
+    cand = Path(os.path.realpath(str(path)))
+    if cand == real_repo or cand.is_relative_to(real_repo):
         return True
-    except ValueError:
-        return False
 
-
-def _nearest_existing_realpath(path: Path) -> Path:
     cur = path
-    while not cur.exists() and not cur.is_symlink():
+    while True:
+        if cur.exists() or cur.is_symlink():
+            real_cur = Path(os.path.realpath(str(cur)))
+            if real_cur == real_repo or real_cur.is_relative_to(real_repo):
+                return True
+            try:
+                if real_cur.exists() and real_repo.exists() and os.path.samefile(str(real_cur), str(real_repo)):
+                    return True
+            except OSError:
+                pass
         nxt = cur.parent
         if nxt == cur:
             break
         cur = nxt
-    return Path(os.path.realpath(str(cur)))
+    return False
 
 
 def ensure_not_under_repo(path: Path, repo_root: Path) -> None:
-    """Refuse any path (or symlinked ancestor) resolving inside `repo_root`."""
+    """Refuse any path (or symlinked / case-aliased ancestor) resolving inside `repo_root`."""
     real_repo = Path(os.path.realpath(str(repo_root)))
-
-    # Check lexical resolved path (without following missing tail)
-    cand = Path(os.path.realpath(str(path)))
-    if cand == real_repo or _is_relative_to(cand, real_repo):
+    if _is_same_or_under_repo(path, real_repo):
         raise ThemeIOError(f"refusing to write/remove inside repo root: {path}")
-
-    # Also check nearest existing ancestor in case parent dir is a symlink into repo
-    anc = _nearest_existing_realpath(path.parent)
-    if anc == real_repo or _is_relative_to(anc, real_repo):
+    if _is_same_or_under_repo(path.parent, real_repo):
         raise ThemeIOError(f"refusing path whose parent resolves inside repo root: {path}")
 
 
@@ -82,8 +90,18 @@ def safe_atomic_write(
         real_allowed = Path(os.path.realpath(str(allow_repo_path)))
         # Ensure parent is the canonical parent and leaf is not a symlink
         assert_not_symlink_or_nonregular(path)
-        real_target = Path(os.path.realpath(str(path.parent))) / path.name
-        if real_target != real_allowed:
+        real_parent = Path(os.path.realpath(str(path.parent)))
+        same_parent = real_parent == real_allowed.parent
+        if not same_parent:
+            try:
+                same_parent = (
+                    real_parent.exists()
+                    and real_allowed.parent.exists()
+                    and os.path.samefile(str(real_parent), str(real_allowed.parent))
+                )
+            except OSError:
+                same_parent = False
+        if not (same_parent and path.name == real_allowed.name):
             raise ThemeIOError(f"refusing repo write outside canonical path {allow_repo_path}: {path}")
     else:
         ensure_not_under_repo(path, repo_root)
@@ -106,10 +124,8 @@ def safe_atomic_write(
     fd, tmp_name = tempfile.mkstemp(prefix=".global-theme.", suffix=".tmp", dir=str(path.parent))
     tmp_path = Path(tmp_name)
     try:
-        try:
-            os.write(fd, data)
-        finally:
-            os.close(fd)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
         os.chmod(str(tmp_path), mode)
         if validator is not None:
             validator(tmp_path)
@@ -191,85 +207,5 @@ class FileLock:
 
 def strip_jsonc(text: str) -> str:
     """Strip // comments, /* */ comments, and trailing commas from JSONC text."""
-    out: list[str] = []
-    n = len(text)
-    i = 0
-    in_str = False
-    escaped = False
-
-    # Pass 1: strip comments while preserving strings
-    while i < n:
-        ch = text[i]
-        if in_str:
-            out.append(ch)
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_str = False
-            i += 1
-            continue
-
-        if ch == '"':
-            in_str = True
-            out.append(ch)
-            i += 1
-            continue
-
-        if ch == "/" and i + 1 < n:
-            nxt = text[i + 1]
-            if nxt == "/":
-                i += 2
-                while i < n and text[i] not in ("\n", "\r"):
-                    i += 1
-                continue
-            if nxt == "*":
-                i += 2
-                while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
-                    i += 1
-                i = min(i + 2, n)
-                continue
-
-        out.append(ch)
-        i += 1
-
-    no_comments = "".join(out)
-
-    # Pass 2: strip trailing commas before '}' or ']' outside strings
-    res: list[str] = []
-    m = len(no_comments)
-    i = 0
-    in_str = False
-    escaped = False
-    while i < m:
-        ch = no_comments[i]
-        if in_str:
-            res.append(ch)
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_str = False
-            i += 1
-            continue
-
-        if ch == '"':
-            in_str = True
-            res.append(ch)
-            i += 1
-            continue
-
-        if ch == ",":
-            j = i + 1
-            while j < m and no_comments[j] in " \t\r\n":
-                j += 1
-            if j < m and no_comments[j] in "}]":
-                i += 1
-                continue
-
-        res.append(ch)
-        i += 1
-
-    return "".join(res)
+    no_comments = _JSONC_COMMENT_RE.sub(lambda m: m.group(1) or "", text)
+    return _JSONC_COMMA_RE.sub(lambda m: m.group(1) or "", no_comments)

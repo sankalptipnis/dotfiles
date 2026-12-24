@@ -15,8 +15,7 @@ from theme.config import (
     ConfigError,
     EffectiveSelection,
     SelectionDoc,
-    load_local_config,
-    load_shared_config,
+    load_state,
     local_config_path,
     materialize_local,
     reset_local_config,
@@ -29,7 +28,8 @@ from theme.config import (
     with_updated_selection,
 )
 from theme.io_safety import FileLock, ThemeIOError, ThemeLockError
-from theme.palettes import Palette, PaletteCatalog, PaletteError, hex_to_rgb, load_catalog
+from theme.palettes import Palette, PaletteCatalog, PaletteError, hex_to_rgb
+from theme.renderers import RenderError, render_t3
 from theme.targets import (
     TargetContext,
     TargetResult,
@@ -299,18 +299,15 @@ def _parse_app_args(raw_apps: Optional[Sequence[str]]) -> Optional[Tuple[str, ..
 
 
 def _load_state(ctx: TargetContext):
-    catalog = load_catalog(ctx.repo_root, ctx.xdg_config_home)
-    seed = load_shared_config(shared_config_path(ctx.repo_root))
-    lpath = local_config_path(ctx.xdg_config_home)
-    local, local_warns = load_local_config(lpath)
-    effective = resolve_effective(
-        seed,
-        local,
-        catalog,
-        local_exists=lpath.exists(),
-        extra_warnings=tuple(local_warns),
-    )
-    return catalog, seed, local, effective
+    return load_state(ctx.repo_root, ctx.xdg_config_home)
+
+
+def _assert_local_writable(ctx: TargetContext, local: SelectionDoc) -> None:
+    if local.malformed:
+        lpath = _short_path(local_config_path(ctx.xdg_config_home), ctx.home)
+        raise ConfigError(
+            f"refusing to overwrite malformed {lpath}; fix it manually or run 'theme reset'"
+        )
 
 
 # ─── Commands ────────────────────────────────────────────────────────────────
@@ -432,6 +429,7 @@ def _cmd_set(
 
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, seed, local, _effective = _load_state(ctx)
+        _assert_local_writable(ctx, local)
         pal = validate_palette_for_save(palette_id, catalog, shared=False)
 
         base_local = materialize_local(seed, local)
@@ -465,6 +463,7 @@ def _cmd_follow(ctx: TargetContext, apps: Optional[Tuple[str, ...]], follow_all:
 
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, seed, local, _effective = _load_state(ctx)
+        _assert_local_writable(ctx, local)
         if follow_all:
             new_local = with_updated_selection(local, clear_apps=True)
             apply_apps = None
@@ -547,13 +546,14 @@ def _cmd_seed(
         # No local override on this machine -> apply the new seed immediately
         new_eff = resolve_effective(new_seed, SelectionDoc(), catalog, local_exists=False)
         results = apply_effective(ctx, new_eff, catalog)
-        return _print_results(results, home=ctx.home, catalog=catalog)
+        return _print_results(results, home=ctx.home, catalog=catalog, effective=new_eff)
 
 
 def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
     validate_t3_base_id(base_id, "t3_base")
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-        catalog, seed, local, _effective = _load_state(ctx)
+        catalog, seed, local, effective_cur = _load_state(ctx)
+        _assert_local_writable(ctx, local)
         if base_id != "default":
             in_repo = is_repo_t3_base(ctx, base_id)
             local_file = ctx.t3_themes_dir / f"{base_id}.json"
@@ -561,6 +561,13 @@ def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
                 raise ConfigError(
                     f"t3_base '{base_id}' not found in t3/themes/ or {ctx.t3_themes_dir}"
                 )
+        # Validate base JSON + composition before persisting to theme.toml
+        t3_pal = catalog.palettes[effective_cur.per_app["t3"]]
+        res_id, base_data, _origin, resolve_warns = resolve_t3_base(ctx, base_id, t3_pal)
+        if res_id != base_id or resolve_warns:
+            detail = resolve_warns[0] if resolve_warns else f"t3_base '{base_id}' could not be loaded"
+            raise ConfigError(detail)
+        render_t3(t3_pal, base_data, base_id)
 
         base_local = materialize_local(seed, local)
         new_local = with_updated_selection(base_local, t3_base=base_id)
@@ -630,8 +637,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_follow.add_argument("apps", nargs="*", metavar="APP", help="App name(s) to make follow main")
     p_follow.add_argument("--all", dest="all_apps", action="store_true", help="Make all apps follow main")
 
-    p_reset = sub.add_parser("reset", aliases=["reset-local"], help="Remove ~/.config/dot/theme.toml and follow repo seed")
-    _ = p_reset
+    sub.add_parser("reset", help="Remove ~/.config/dot/theme.toml and follow repo seed")
 
     p_seed = sub.add_parser("seed", help="Update tracked repo starter themes/active.toml (CLI-only)")
     p_seed.add_argument("palette", nargs="?", help="Repo palette ID for new machines")
@@ -651,16 +657,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_t3 = sub.add_parser("t3-base", help="Set T3 Code UI base theme JSON (or 'default') locally")
     p_t3.add_argument("base", help="T3 theme ID in t3/themes/ or ~/.t3/userdata/themes/, or 'default'")
 
-    # Quiet compatibility alias for `unset` -> `follow`
-    p_unset = sub.add_parser("unset", help=argparse.SUPPRESS)
-    p_unset.add_argument("--app", action="append", metavar="APP[,APP...]")
-
     return p
 
 
-def main(argv: Optional[Sequence[str]] = None, *, repo_root: Optional[str] = None) -> int:
-    root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]
-    ctx = TargetContext.from_env(root)
+def main(
+    argv: Optional[Sequence[str]] = None,
+    *,
+    repo_root: Optional[str] = None,
+    ctx: Optional[TargetContext] = None,
+) -> int:
+    if ctx is None:
+        root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]
+        ctx = TargetContext.from_env(root)
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
 
@@ -688,12 +696,7 @@ def main(argv: Optional[Sequence[str]] = None, *, repo_root: Optional[str] = Non
             )
         if cmd == "follow":
             return _cmd_follow(ctx, apps=_parse_app_args(args.apps), follow_all=args.all_apps)
-        if cmd == "unset":
-            apps = _parse_app_args(args.app)
-            if apps is None:
-                return _cmd_reset(ctx)
-            return _cmd_follow(ctx, apps=apps, follow_all=False)
-        if cmd in ("reset", "reset-local"):
+        if cmd == "reset":
             return _cmd_reset(ctx)
         if cmd == "seed":
             return _cmd_seed(ctx, args.palette, from_local=args.from_local, t3_base=args.t3_base)
@@ -703,7 +706,7 @@ def main(argv: Optional[Sequence[str]] = None, *, repo_root: Optional[str] = Non
             return _cmd_pick(ctx, app=getattr(args, "app", None), no_live=getattr(args, "no_live", False))
         parser.print_help()
         return 2
-    except (ConfigError, PaletteError, ThemeLockError, ThemeIOError) as exc:
+    except (ConfigError, PaletteError, RenderError, ThemeLockError, ThemeIOError) as exc:
         err_prefix = _style("error:", _RED, _BOLD, stream=sys.stderr)
         sys.stderr.write(f"{err_prefix} {exc}\n")
         return 1

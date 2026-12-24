@@ -734,8 +734,8 @@ class TargetsAndCLITests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             ctx.t3_userdata_dir.mkdir(parents=True)
+            ctx.app_dirs = (ctx.home / "Applications",)
             (ctx.home / "Applications" / "Zed.app").mkdir(parents=True)
-            (ctx.home / ".local" / "zed.app").mkdir(parents=True)
             _write_fake_palette(ctx.xdg_config_home / "dot" / "palettes", "nosferatu")
             env = {
                 **os.environ,
@@ -749,26 +749,26 @@ class TargetsAndCLITests(unittest.TestCase):
                 # Typo suggestion
                 err = io.StringIO()
                 with mock.patch("sys.stderr", err):
-                    self.assertEqual(theme_main(["set", "dracual"], repo_root=str(repo)), 1)
+                    self.assertEqual(theme_main(["set", "dracual"], ctx=ctx), 1)
                 self.assertIn("did you mean: dracula", err.getvalue())
 
-                # Set main + comma-separated app exception
+                # Set main + comma-separated app exception (100% hermetic — zero host binaries invoked)
                 with mock.patch("sys.stdout", io.StringIO()):
-                    self.assertEqual(theme_main(["set", "dark-modern"], repo_root=str(repo)), 0)
-                    self.assertEqual(theme_main(["set", "classic", "--app", "ghostty,shell"], repo_root=str(repo)), 0)
+                    self.assertEqual(theme_main(["set", "dark-modern"], ctx=ctx), 0)
+                    self.assertEqual(theme_main(["set", "classic", "--app", "ghostty,shell"], ctx=ctx), 0)
                 doc, _ = load_local_config(local_config_path(ctx.xdg_config_home))
                 self.assertEqual(doc.default, "dark-modern")
                 self.assertEqual(doc.apps_dict(), {"ghostty": "classic", "shell": "classic"})
 
                 # `theme follow shell` removes ONLY shell's exception
                 with mock.patch("sys.stdout", io.StringIO()):
-                    self.assertEqual(theme_main(["follow", "shell"], repo_root=str(repo)), 0)
+                    self.assertEqual(theme_main(["follow", "shell"], ctx=ctx), 0)
                 doc2, _ = load_local_config(local_config_path(ctx.xdg_config_home))
                 self.assertEqual(doc2.apps_dict(), {"ghostty": "classic"})
 
                 # `theme set blume --all` sets main AND clears remaining exceptions
                 with mock.patch("sys.stdout", io.StringIO()):
-                    self.assertEqual(theme_main(["set", "blume", "--all"], repo_root=str(repo)), 0)
+                    self.assertEqual(theme_main(["set", "blume", "--all"], ctx=ctx), 0)
                 doc3, _ = load_local_config(local_config_path(ctx.xdg_config_home))
                 self.assertEqual(doc3.default, "blume")
                 self.assertEqual(doc3.apps_dict(), {})
@@ -776,24 +776,68 @@ class TargetsAndCLITests(unittest.TestCase):
                 # `theme seed` rejects private palette, accepts repo palette
                 err_seed = io.StringIO()
                 with mock.patch("sys.stderr", err_seed):
-                    self.assertEqual(theme_main(["seed", "nosferatu"], repo_root=str(repo)), 1)
+                    self.assertEqual(theme_main(["seed", "nosferatu"], ctx=ctx), 1)
                 self.assertIn("private-only", err_seed.getvalue())
 
                 with mock.patch("sys.stdout", io.StringIO()):
-                    self.assertEqual(theme_main(["seed", "dracula"], repo_root=str(repo)), 0)
+                    self.assertEqual(theme_main(["seed", "dracula"], ctx=ctx), 0)
                 self.assertEqual(load_shared_config(shared_config_path(repo)).default, "dracula")
 
                 # `theme reset` removes theme.toml and follows seed (dracula)
                 with mock.patch("sys.stdout", io.StringIO()):
-                    self.assertEqual(theme_main(["reset"], repo_root=str(repo)), 0)
+                    self.assertEqual(theme_main(["reset"], ctx=ctx), 0)
                 self.assertFalse(local_config_path(ctx.xdg_config_home).exists())
                 zed_doc = json.loads(ctx.zed_theme_path.read_text(encoding="utf-8"))
                 self.assertEqual(zed_doc["themes"][0]["style"]["editor.background"], "#282A36")
 
+                # Invalid local t3-base is rejected BEFORE writing theme.toml
+                bad_t3 = ctx.t3_themes_dir / "broken-base.json"
+                bad_t3.parent.mkdir(parents=True, exist_ok=True)
+                bad_t3.write_text('{"name":"Bad","appearance":"light"}\n', encoding="utf-8")
+                err_t3 = io.StringIO()
+                with mock.patch("sys.stderr", err_t3):
+                    self.assertEqual(theme_main(["t3-base", "broken-base"], ctx=ctx), 1)
+                self.assertFalse(local_config_path(ctx.xdg_config_home).exists())
+
                 # `t3-base default` works cleanly
                 with mock.patch("sys.stdout", io.StringIO()):
-                    self.assertEqual(theme_main(["t3-base", "default"], repo_root=str(repo)), 0)
+                    self.assertEqual(theme_main(["t3-base", "default"], ctx=ctx), 0)
                 self.assertTrue(ctx.t3_active_path.is_file())
+
+                # Malformed theme.toml is protected from silent overwrite until explicit `theme reset`
+                lpath = local_config_path(ctx.xdg_config_home)
+                lpath.write_text("default = [broken\n", encoding="utf-8")
+                err_mal = io.StringIO()
+                with mock.patch("sys.stderr", err_mal):
+                    self.assertEqual(theme_main(["set", "dracula"], ctx=ctx), 1)
+                self.assertIn("malformed", err_mal.getvalue())
+                self.assertEqual(lpath.read_text(encoding="utf-8"), "default = [broken\n")
+                with mock.patch("sys.stdout", io.StringIO()):
+                    self.assertEqual(theme_main(["reset"], ctx=ctx), 0)
+                self.assertFalse(lpath.exists())
+
+    def test_io_safety_case_alias_and_jsonc_edge_cases(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, _ctx = _make_isolated_env(td)
+            # On case-insensitive filesystems (macOS APFS), uppercase alias of repo must still be refused
+            upper_repo = Path(str(repo).upper())
+            if upper_repo.exists() and os.path.samefile(str(upper_repo), str(repo)):
+                with self.assertRaises(ThemeIOError):
+                    safe_atomic_write(upper_repo / "themes" / "active.toml", b"oops", repo_root=repo)
+
+            # JSONC edge cases: URLs, comment tokens in strings, escaped quotes, comments before trailing commas
+            raw = (
+                '{\n'
+                '  "url": "https://example.com/a/*b*/c",\n'
+                '  "quoted": "hello \\"//not a comment\\",}",\n'
+                '  // line comment\n'
+                '  "arr": [1, 2, /* inline */ ],\n'
+                '}\n'
+            )
+            parsed = json.loads(strip_jsonc(raw))
+            self.assertEqual(parsed["url"], "https://example.com/a/*b*/c")
+            self.assertEqual(parsed["quoted"], 'hello "//not a comment",}')
+            self.assertEqual(parsed["arr"], [1, 2])
 
 
 class TabbedPickerTests(unittest.TestCase):
