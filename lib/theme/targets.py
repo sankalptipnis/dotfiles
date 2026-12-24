@@ -178,6 +178,7 @@ class TargetResult:
     detail: str = ""
     warnings: Tuple[str, ...] = ()
     hints: Tuple[str, ...] = ()
+    inactive_reason: str = ""
 
 
 # ─── T3 Base Theme Resolution ────────────────────────────────────────────────
@@ -439,73 +440,135 @@ def _apply_shell(ctx: TargetContext, palette: Palette) -> TargetResult:
     )
 
 
-def _check_zed_active_theme(ctx: TargetContext) -> List[str]:
+def _detect_zed_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
+    """Return `(short_inactive_reason, parse_warnings)` for Zed."""
     settings_path = ctx.zed_settings_path
     if not settings_path.is_file():
-        return []
+        return "", []
     try:
         parsed = json.loads(strip_jsonc(settings_path.read_text(encoding="utf-8")))
     except Exception as exc:
-        return [f"Zed: could not parse {settings_path} ({exc})"]
+        return "", [f"Zed: could not parse {settings_path} ({exc})"]
     if not isinstance(parsed, dict):
-        return []
+        return "", []
     theme = parsed.get("theme")
     if isinstance(theme, str):
         if theme != "Dot Active":
-            return [f"Zed: {settings_path} uses theme {theme!r}, not 'Dot Active' (select 'Dot Active' in Zed)"]
-        return []
+            return f"using {theme!r} — select 'Dot Active' in Zed", []
+        return "", []
     if isinstance(theme, dict):
         mode = theme.get("mode", "system")
         if mode == "light":
-            return [
-                f"Zed: {settings_path} has theme.mode='light' "
-                "(bin/theme palettes are dark-only; switch Zed to 'Dot Active')"
-            ]
+            return "theme.mode is 'light' — switch Zed to 'Dot Active'", []
         dark = theme.get("dark")
         if dark != "Dot Active":
-            return [
-                f"Zed: {settings_path} uses dark theme {dark!r}, not 'Dot Active' "
-                "(select 'Dot Active' in Zed)"
-            ]
-        return []
-    return [f"Zed: {settings_path} does not set theme to 'Dot Active' (select 'Dot Active' in Zed)"]
+            return f"using {dark!r} — select 'Dot Active' in Zed", []
+        return "", []
+    return "theme not set to 'Dot Active' — select 'Dot Active' in Zed", []
 
 
-def _check_sublime_active_theme(ctx: TargetContext) -> List[str]:
+def _detect_sublime_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
+    """Return `(short_inactive_reason, parse_warnings)` for Sublime Text."""
     user_prefs = ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"
     if not user_prefs.is_file():
-        return []
+        return "", []
     try:
         parsed = json.loads(strip_jsonc(user_prefs.read_text(encoding="utf-8")))
     except Exception as exc:
-        return [f"Sublime: could not parse {user_prefs} ({exc})"]
+        return "", [f"Sublime: could not parse {user_prefs} ({exc})"]
     if isinstance(parsed, dict) and "color_scheme" in parsed:
         cs = parsed["color_scheme"]
         if isinstance(cs, str) and cs.endswith("dot-active.sublime-color-scheme"):
-            return []
-        return [
-            f"Sublime: {user_prefs} sets 'color_scheme' ({cs!r}), "
-            "which overrides Packages/Dot/Preferences.sublime-settings"
-        ]
+            return "", []
+        short_cs = (
+            Path(cs).stem
+            if isinstance(cs, str) and ("/" in cs or cs.endswith((".sublime-color-scheme", ".tmTheme")))
+            else cs
+        )
+        return f"User/Preferences.sublime-settings overrides color_scheme ({short_cs!r})", []
+    return "", []
+
+
+def _detect_vscode_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
+    """Return `(short_inactive_reason, parse_warnings)` for VS Code."""
+    settings_path = ctx.vscode_settings_path
+    if not settings_path.is_file():
+        return "", []
+    try:
+        parsed = json.loads(strip_jsonc(settings_path.read_text(encoding="utf-8")))
+    except Exception as exc:
+        return "", [f"VS Code: could not parse {settings_path} ({exc})"]
+    if not isinstance(parsed, dict):
+        return "", []
+    ct = parsed.get("workbench.colorTheme")
+    if ct != "Dot Active":
+        if ct is None:
+            return "workbench.colorTheme not set — select 'Dot Active' in VS Code", []
+        return f"using {ct!r} — select 'Dot Active' in VS Code", []
+    return "", []
+
+
+def _detect_t3_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
+    """Return `(short_inactive_reason, parse_warnings)` for T3 Code."""
+    if not ctx.t3_settings_path.is_file():
+        return "", []
+    try:
+        settings = json.loads(ctx.t3_settings_path.read_text(encoding="utf-8"))
+    except Exception:
+        return "", []
+    if isinstance(settings, dict) and settings.get("defaultTheme") != "dot-active":
+        dt = settings.get("defaultTheme")
+        return f"server defaultTheme is {dt!r} — select 'Dot Active' in T3 Settings -> Theme", []
+    return "", []
+
+
+def detect_inactive_apps(ctx: TargetContext) -> Dict[str, str]:
+    """Return `{app: short_reason}` for installed apps currently not using 'Dot Active'."""
+    inactive: Dict[str, str] = {}
+    if _is_zed_installed(ctx):
+        reason, _ = _detect_zed_inactive(ctx)
+        if reason:
+            inactive["zed"] = reason
+    if _is_sublime_installed(ctx):
+        reason, _ = _detect_sublime_inactive(ctx)
+        if reason:
+            inactive["sublime"] = reason
+    if _find_vscode(ctx) or _has_macos_app(ctx, "Visual Studio Code.app"):
+        reason, _ = _detect_vscode_inactive(ctx)
+        if reason:
+            inactive["vscode"] = reason
+    if ctx.t3_userdata_dir.is_dir():
+        reason, _ = _detect_t3_inactive(ctx)
+        if reason:
+            inactive["t3"] = reason
+    return inactive
+
+
+def _check_zed_active_theme(ctx: TargetContext) -> List[str]:
+    reason, parse_warns = _detect_zed_inactive(ctx)
+    if parse_warns:
+        return parse_warns
+    if reason:
+        return [f"Zed: {ctx.zed_settings_path} ({reason})"]
+    return []
+
+
+def _check_sublime_active_theme(ctx: TargetContext) -> List[str]:
+    reason, parse_warns = _detect_sublime_inactive(ctx)
+    if parse_warns:
+        return parse_warns
+    if reason:
+        user_prefs = ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"
+        return [f"Sublime: {user_prefs} overrides Packages/Dot/Preferences.sublime-settings ({reason})"]
     return []
 
 
 def _check_vscode_active_theme(ctx: TargetContext) -> List[str]:
-    settings_path = ctx.vscode_settings_path
-    if not settings_path.is_file():
-        return []
-    try:
-        parsed = json.loads(strip_jsonc(settings_path.read_text(encoding="utf-8")))
-    except Exception as exc:
-        return [f"VS Code: could not parse {settings_path} ({exc})"]
-    if not isinstance(parsed, dict):
-        return []
-    ct = parsed.get("workbench.colorTheme")
-    if ct != "Dot Active":
-        return [
-            f"VS Code: {settings_path} uses workbench.colorTheme={ct!r}, not 'Dot Active' "
-            "(select 'Dot Active' in VS Code)"
-        ]
+    reason, parse_warns = _detect_vscode_inactive(ctx)
+    if parse_warns:
+        return parse_warns
+    if reason:
+        return [f"VS Code: {ctx.vscode_settings_path} ({reason})"]
     return []
 
 
@@ -519,13 +582,14 @@ def _apply_zed(ctx: TargetContext, palette: Palette, *, include_hints: bool = Tr
         )
     content = render_zed(palette).encode("utf-8")
     changed = safe_atomic_write(ctx.zed_theme_path, content, repo_root=ctx.repo_root)
-    warnings = _check_zed_active_theme(ctx) if include_hints else []
+    inactive_reason, warnings = _detect_zed_inactive(ctx) if include_hints else ("", [])
     return TargetResult(
         app="zed",
         palette_id=palette.id,
         status="applied" if changed else "unchanged",
         detail=str(ctx.zed_theme_path),
         warnings=tuple(warnings),
+        inactive_reason=inactive_reason,
     )
 
 
@@ -542,13 +606,14 @@ def _apply_sublime(ctx: TargetContext, palette: Palette, *, include_hints: bool 
     # Write color scheme FIRST, then package Preferences referencing it
     c1 = safe_atomic_write(ctx.sublime_scheme_path, scheme_bytes, repo_root=ctx.repo_root)
     c2 = safe_atomic_write(ctx.sublime_prefs_path, prefs_bytes, repo_root=ctx.repo_root)
-    warnings = _check_sublime_active_theme(ctx) if include_hints else []
+    inactive_reason, warnings = _detect_sublime_inactive(ctx) if include_hints else ("", [])
     return TargetResult(
         app="sublime",
         palette_id=palette.id,
         status="applied" if (c1 or c2) else "unchanged",
         detail=str(ctx.sublime_scheme_path),
         warnings=tuple(warnings),
+        inactive_reason=inactive_reason,
     )
 
 
@@ -577,16 +642,7 @@ def _apply_t3(
         repo_root=ctx.repo_root,
     )
 
-    if include_hints and ctx.t3_settings_path.is_file():
-        try:
-            settings = json.loads(ctx.t3_settings_path.read_text(encoding="utf-8"))
-            if isinstance(settings, dict) and settings.get("defaultTheme") != "dot-active":
-                warnings.append(
-                    f"T3 Code: server defaultTheme is {settings.get('defaultTheme')!r}, not 'dot-active' "
-                    "(select 'Dot Active' in T3 Settings -> Theme)"
-                )
-        except Exception:
-            pass
+    inactive_reason, _ = _detect_t3_inactive(ctx) if include_hints else ("", [])
 
     return TargetResult(
         app="t3",
@@ -594,6 +650,7 @@ def _apply_t3(
         status="applied" if changed else "unchanged",
         detail=f"{ctx.t3_active_path} (base: {resolved_base_id})",
         warnings=tuple(warnings),
+        inactive_reason=inactive_reason,
     )
 
 
@@ -703,8 +760,8 @@ def _apply_vscode(ctx: TargetContext, palette: Palette, *, include_hints: bool =
     theme_path = ext_dir / "themes" / "dot-active.json"
     theme_bytes = render_vscode_theme(palette).encode("utf-8")
     changed = safe_atomic_write(theme_path, theme_bytes, repo_root=ctx.repo_root)
-    warnings = _check_vscode_active_theme(ctx) if include_hints else []
-    hints = ("VS Code (Reload Window)",) if (changed or installed_now) else ()
+    inactive_reason, warnings = _detect_vscode_inactive(ctx) if include_hints else ("", [])
+    hints = ("VS Code (Reload Window)",) if ((changed or installed_now) and not inactive_reason) else ()
     return TargetResult(
         app="vscode",
         palette_id=palette.id,
@@ -712,6 +769,7 @@ def _apply_vscode(ctx: TargetContext, palette: Palette, *, include_hints: bool =
         detail=str(theme_path),
         warnings=tuple(warnings),
         hints=hints,
+        inactive_reason=inactive_reason,
     )
 
 

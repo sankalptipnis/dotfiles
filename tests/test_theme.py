@@ -23,7 +23,7 @@ LIB_DIR = REPO_ROOT / "lib"
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
-from theme.cli import main as theme_main  # noqa: E402
+from theme.cli import _print_results, main as theme_main  # noqa: E402
 from theme.config import (  # noqa: E402
     VALID_APPS,
     ConfigError,
@@ -85,6 +85,7 @@ from theme.targets import (  # noqa: E402
     TargetContext,
     apply_effective,
     collect_status_diagnostics,
+    detect_inactive_apps,
     resolve_t3_base,
 )
 
@@ -648,15 +649,58 @@ class TargetsAndCLITests(unittest.TestCase):
             ctx.vscode_settings_path.write_text('{"workbench.colorTheme": "Default Dark Modern"}\n', encoding="utf-8")
             ctx.t3_settings_path.write_text('{"defaultTheme": "monokai"}\n', encoding="utf-8")
 
-            results = {r.app: r for r in apply_effective(ctx, eff, cat, apps=["zed", "sublime", "vscode", "t3"])}
-            self.assertTrue(any("One Dark" in w for w in results["zed"].warnings))
-            self.assertTrue(any("Mariana" in w for w in results["sublime"].warnings))
-            self.assertTrue(any("Default Dark Modern" in w for w in results["vscode"].warnings))
-            self.assertTrue(any("monokai" in w for w in results["t3"].warnings))
+            results_list = apply_effective(ctx, eff, cat, apps=["zed", "sublime", "vscode", "t3"])
+            results = {r.app: r for r in results_list}
+            self.assertIn("One Dark", results["zed"].inactive_reason)
+            self.assertIn("Mariana", results["sublime"].inactive_reason)
+            self.assertIn("Default Dark Modern", results["vscode"].inactive_reason)
+            self.assertIn("monokai", results["t3"].inactive_reason)
+            # Suppress misleading VS Code reload hint when VS Code isn't on Dot Active
+            self.assertEqual(results["vscode"].hints, ())
 
-            # Second apply (file already exists) still warns on T3 when defaultTheme != dot-active
+            # Compact CLI summary groups inactive apps cleanly (no false green Updated)
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                self.assertEqual(_print_results(results_list, home=ctx.home, catalog=cat, effective=eff), 0)
+            out_txt = buf.getvalue()
+            self.assertNotIn("Updated", out_txt)
+            self.assertIn("Inactive", out_txt)
+            self.assertIn("zed, sublime, vscode, t3", out_txt)
+            self.assertIn("using 'One Dark'", out_txt)
+            self.assertIn("overrides color_scheme ('Mariana')", out_txt)
+
+            # Picker renders `!` tab badge + impact-bar warning cleanly with exact frame width
+            inact_map = detect_inactive_apps(ctx)
+            self.assertEqual(set(inact_map.keys()), {"zed", "sublime", "vscode", "t3"})
+            f_main = render_picker_frame(
+                ordered_ids=cat.ordered_ids(),
+                catalog=cat,
+                tab_idx=0,
+                cursor=0,
+                main_palette_id="dracula",
+                exceptions={},
+                inactive_apps=inact_map,
+                size=(120, 32),
+            )
+            self.assertIn("sublime!", f_main)
+            self.assertIn("inactive: zed, sublime, vscode, t3", f_main)
+            f_sub = render_picker_frame(
+                ordered_ids=cat.ordered_ids(),
+                catalog=cat,
+                tab_idx=5,  # sublime
+                cursor=0,
+                main_palette_id="dracula",
+                exceptions={},
+                inactive_apps=inact_map,
+                size=(120, 32),
+            )
+            self.assertIn("Not on 'Dot Active'", f_sub)
+            for idx, ln in enumerate(f_sub[len("\x1b[H") :].split("\n")):
+                self.assertEqual(_vis_len(ln), 120, f"width mismatch row {idx}")
+
+            # Second apply (file already exists) still flags T3 when defaultTheme != dot-active
             r_t3_again = apply_effective(ctx, eff, cat, apps=["t3"])[0]
-            self.assertTrue(any("monokai" in w for w in r_t3_again.warnings))
+            self.assertIn("monokai", r_t3_again.inactive_reason)
 
             _rows, status_warns = collect_status_diagnostics(ctx, eff, cat)
             self.assertTrue(any("Zed:" in w for w in status_warns))
@@ -664,7 +708,7 @@ class TargetsAndCLITests(unittest.TestCase):
             self.assertTrue(any("VS Code:" in w for w in status_warns))
             self.assertTrue(any("T3 Code:" in w for w in status_warns))
 
-            # 2) Properly pointed at Dot Active -> zero warnings
+            # 2) Properly pointed at Dot Active -> zero warnings & empty inactive_reason
             ctx.zed_settings_path.write_text('{"theme": {"mode": "system", "dark": "Dot Active"}}\n', encoding="utf-8")
             user_prefs.write_text('{"font_size": 16}\n', encoding="utf-8")
             ctx.vscode_settings_path.write_text('{"workbench.colorTheme": "Dot Active"}\n', encoding="utf-8")
@@ -673,7 +717,9 @@ class TargetsAndCLITests(unittest.TestCase):
             results_ok = {r.app: r for r in apply_effective(ctx, eff, cat, apps=["zed", "sublime", "vscode", "t3"])}
             for app_name in ("zed", "sublime", "vscode", "t3"):
                 self.assertEqual(results_ok[app_name].warnings, (), f"unexpected warning for {app_name}")
+                self.assertEqual(results_ok[app_name].inactive_reason, "", f"unexpected inactive_reason for {app_name}")
 
+            self.assertEqual(detect_inactive_apps(ctx), {})
             _rows2, status_warns2 = collect_status_diagnostics(ctx, eff, cat)
             self.assertEqual(status_warns2, [])
 

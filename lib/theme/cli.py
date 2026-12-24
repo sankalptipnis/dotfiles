@@ -147,9 +147,15 @@ def _print_results(
     if verbose:
         applied_n = 0
         unchanged_n = 0
+        inactive_n = 0
         error_n = 0
         for r in results:
-            if r.status == "applied":
+            if r.status in ("applied", "unchanged") and r.inactive_reason:
+                inactive_n += 1
+                icon = _style("!", _YELLOW, _BOLD)
+                tag = _style("inactive ", _YELLOW, _BOLD)
+                detail_txt = f"{r.inactive_reason}  ({_short_path(r.detail, h)})"
+            elif r.status == "applied":
                 applied_n += 1
                 icon = _style("✓", _GREEN, _BOLD)
                 tag = _style("updated  ", _GREEN)
@@ -171,7 +177,7 @@ def _print_results(
             if catalog is not None and r.palette_id in catalog.palettes and _use_color():
                 swatch = _format_palette_swatches(catalog.palettes[r.palette_id], compact=True) + " "
 
-            app_col = _style(f"{r.app:<8}", _BOLD) if r.status in ("applied", "error") else _style(f"{r.app:<8}", _YELLOW)
+            app_col = _style(f"{r.app:<8}", _BOLD) if r.status in ("applied", "error") and not r.inactive_reason else _style(f"{r.app:<8}", _YELLOW)
             detail_col = _style(detail_txt, _RED) if r.status == "error" else _style(detail_txt, _DIM)
             print(f"  {icon} {app_col} {swatch}{r.palette_id:<28} {tag}  {detail_col}")
             if r.warnings:
@@ -184,14 +190,17 @@ def _print_results(
             parts.append(_style(f"{applied_n} updated", _GREEN))
         if unchanged_n:
             parts.append(_style(f"{unchanged_n} unchanged", _YELLOW))
+        if inactive_n:
+            parts.append(_style(f"{inactive_n} inactive", _YELLOW, _BOLD))
         if error_n:
             parts.append(_style(f"{error_n} error", _RED, _BOLD))
         if parts:
             print(f"\n  {', '.join(parts)}")
         return 1 if had_error else 0
 
-    # Compact, calm default summary with yellow ● and explicit reasons for unchanged apps
+    # Compact, calm default summary with yellow ● and explicit reasons for unchanged/inactive apps
     applied_apps: List[str] = []
+    inactive_rows: List[Tuple[str, str]] = []
     exc_items: List[Tuple[str, str]] = []
     same_groups: List[Tuple[str, List[str]]] = []
     skip_groups: List[Tuple[str, List[str]]] = []
@@ -207,7 +216,9 @@ def _print_results(
         groups.append((key, [app_name]))
 
     for r in results:
-        if r.status == "applied":
+        if r.status in ("applied", "unchanged") and r.inactive_reason:
+            inactive_rows.append((r.app, r.inactive_reason))
+        elif r.status == "applied":
             applied_apps.append(r.app)
         elif r.status in ("unchanged", "skipped"):
             cat, why = _unchanged_reason(r, effective=effective, multi_target=multi, home=h)
@@ -239,6 +250,17 @@ def _print_results(
         print(f"  {unch_dot} {unch_lbl}  {', '.join(apps_list)} {_style(f'({why})', _DIM)}")
     for why, apps_list in skip_groups:
         print(f"  {unch_dot} {unch_lbl}  {', '.join(apps_list)} {_style(f'({why})', _DIM)}")
+
+    if inactive_rows:
+        inact_names = ", ".join(a for a, _ in inactive_rows)
+        inact_note = _style("(not on 'Dot Active')", _DIM)
+        print(
+            f"  {_style('!', _YELLOW, _BOLD)} {_style('Inactive', _YELLOW, _BOLD)}   "
+            f"{inact_names} {inact_note}"
+        )
+        for app_name, reason in inactive_rows:
+            app_pad = f"{app_name:<8}"
+            print(f"      {_style(app_pad, _YELLOW)} {_style(reason, _DIM)}")
 
     for app_name, err_detail in error_rows:
         print(f"  {_style('✗', _RED, _BOLD)} {_style(app_name, _RED, _BOLD)}  {_style(err_detail, _RED)}")

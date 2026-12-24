@@ -35,6 +35,7 @@ from theme.targets import (
     LIVE_PREVIEW_APPS,
     TargetContext,
     apply_effective,
+    detect_inactive_apps,
     live_preview_paths_for_apps,
 )
 
@@ -492,17 +493,20 @@ def _render_tab_bar(
     pal: Palette,
     cols: int,
     staged_tabs: Optional[Mapping[Optional[str], str]] = None,
+    inactive_apps: Optional[Mapping[str, str]] = None,
 ) -> str:
     u = pal.ui
     s = pal.syntax
     bg = u["bg_surface"]
     staged = staged_tabs or {}
+    inactive = inactive_apps or {}
     parts: List[str] = []
     compact = cols < 112
 
     for idx, tab_app in enumerate(TABS):
         is_cur = idx == tab_idx
         is_staged = tab_app in staged
+        is_inactive = tab_app is not None and tab_app in inactive
         if tab_app is None:
             label = "+Main" if is_staged else "Main"
             has_exc = False
@@ -510,19 +514,20 @@ def _render_tab_bar(
             exc_pal = exceptions.get(tab_app)
             has_exc = exc_pal is not None
             prefix = "+" if is_staged else ""
+            suffix = "!" if is_inactive else ""
             if has_exc and not compact:
                 short_exc = exc_pal if len(exc_pal) <= 10 else exc_pal[:9] + "…"
-                label = f"{prefix}{tab_app}·{short_exc}"
+                label = f"{prefix}{tab_app}·{short_exc}{suffix}"
             elif has_exc:
-                label = f"{prefix}{tab_app}*"
+                label = f"{prefix}{tab_app}*{suffix}"
             else:
-                label = f"{prefix}{tab_app}"
+                label = f"{prefix}{tab_app}{suffix}"
 
         if is_cur:
             parts.append(f"{_bg(u['accent'])}{_fg(u['accent_fg'])}{_BOLD} ‹ {label} › {_RESET}{_bg(bg)}")
         elif is_staged:
             parts.append(f"{_fg(s['added'])}{_BOLD} {label} {_RESET}{_bg(bg)}")
-        elif has_exc:
+        elif is_inactive or has_exc:
             parts.append(f"{_fg(s['warning'])} {label} ")
         else:
             parts.append(f"{_fg(u['fg_muted'])} {label} ")
@@ -806,10 +811,12 @@ def _build_impact_line(
     exceptions: Mapping[str, str],
     pal: Palette,
     staged_tabs: Optional[Mapping[Optional[str], str]] = None,
+    inactive_apps: Optional[Mapping[str, str]] = None,
 ) -> str:
     u = pal.ui
     s = pal.syntax
     staged = staged_tabs or {}
+    inactive = inactive_apps or {}
     other_staged = [
         _format_staged_entry(k, v)
         for k, v in staged.items()
@@ -823,17 +830,29 @@ def _build_impact_line(
     )
 
     if tab_app is None:
+        inact_names = [a for a in VALID_APPS if a in inactive]
+        inact_suffix = (
+            f"  {_fg(s['warning'])}· ! inactive: {', '.join(inact_names)}"
+            if inact_names
+            else ""
+        )
         following_n = len(VALID_APPS) - len(exceptions)
         if not exceptions:
             base = f" {_fg(u['fg'])}Changes all {len(VALID_APPS)} apps"
-            tail = staged_suffix or f"  {_fg(u['fg_subtle'])}· {pal.description}"
+            tail = (staged_suffix + inact_suffix) or f"  {_fg(u['fg_subtle'])}· {pal.description}"
             return f"{base}{tail}"
         if following_n == 0:
             base = f" {_fg(s['warning'])}No apps follow main{_RESET}"
-            tail = staged_suffix or f" {_fg(u['fg_muted'])}· switch to an app tab or run 'theme follow --all'"
+            tail = (staged_suffix + inact_suffix) or f" {_fg(u['fg_muted'])}· switch to an app tab or run 'theme follow --all'"
             return f"{base}{tail}"
         exc_txt = ", ".join(f"{a} stays on {v}" for a, v in sorted(exceptions.items()))
-        return f" {_fg(u['fg'])}Changes {following_n} apps  {_fg(s['warning'])}· {exc_txt}{staged_suffix}"
+        return f" {_fg(u['fg'])}Changes {following_n} apps  {_fg(s['warning'])}· {exc_txt}{staged_suffix}{inact_suffix}"
+
+    if tab_app in inactive:
+        return (
+            f" {_fg(s['warning'])}{_BOLD}! Not on 'Dot Active'{_RESET} "
+            f"{_fg(u['fg_muted'])}— {inactive[tab_app]}{staged_suffix}"
+        )
 
     if selected_item == FOLLOW_MAIN_ROW:
         base = f" {_fg(u['accent'])}Makes {tab_app} follow main ({main_palette_id})"
@@ -858,6 +877,7 @@ def render_picker_frame(
     main_palette_id: str,
     exceptions: Mapping[str, str],
     staged_tabs: Optional[Mapping[Optional[str], str]] = None,
+    inactive_apps: Optional[Mapping[str, str]] = None,
     notice_msg: Optional[str] = None,
     show_help: bool = False,
     error_msg: Optional[str] = None,
@@ -903,6 +923,7 @@ def render_picker_frame(
         pal=pal,
         cols=cols,
         staged_tabs=staged,
+        inactive_apps=inactive_apps,
     )
 
     body_h = max(10, rows_total - 4)
@@ -960,6 +981,7 @@ def render_picker_frame(
             exceptions=exceptions,
             pal=pal,
             staged_tabs=staged,
+            inactive_apps=inactive_apps,
         )
     row_info = _fill(info_txt, cols, u["bg_chrome"])
 
@@ -1034,6 +1056,7 @@ def run_picker(
         )
 
         ordered_ids = catalog.ordered_ids()
+        inactive_apps = detect_inactive_apps(ctx)
         tab_idx = TABS.index(app) if app in TABS else 0
         draft_local = materialize_local(seed, local)
         draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
@@ -1200,6 +1223,7 @@ def run_picker(
                     main_palette_id=draft_eff.main_palette,
                     exceptions=draft_eff.exceptions,
                     staged_tabs=_compute_staged_tabs(draft_eff),
+                    inactive_apps=inactive_apps,
                     notice_msg=notice_msg,
                     show_help=show_help,
                     error_msg=error_msg,
