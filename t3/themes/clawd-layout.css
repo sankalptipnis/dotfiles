@@ -742,9 +742,12 @@ div:has(> div > [data-model-picker-effort]) {
   max-width: none !important;
   flex-direction: column !important;
   height: 294px !important;
-  min-height: 294px !important;
-  max-height: 294px !important;
+  min-height: 0 !important;
+  max-height: clamp(156px, 40dvh, 294px) !important;
   flex: none !important;
+  &:has([data-model-picker-provider=favorites] [aria-pressed=true]) {
+    height: 212px !important;
+  }
   & > [data-model-picker-sidebar] {
     width: 100% !important;
     height: 40px !important;
@@ -791,6 +794,10 @@ div:has(> div > [data-model-picker-effort]) {
       & svg {
         width: 17px !important;
         height: 17px !important;
+      }
+      & button[aria-pressed=true] {
+        background: color-mix(in srgb, var(--o) 12%, transparent) !important;
+        border-radius: 7px !important;
       }
     }
     & [data-model-picker-provider=favorites] svg {
@@ -848,7 +855,7 @@ div:has(> div > [data-model-picker-effort]) {
     flex: 1 1 auto !important;
     width: auto !important;
     min-width: max-content !important;
-    height: 26px !important;
+    height: 28px !important;
     justify-content: center !important;
     padding: 0 10px !important;
     white-space: nowrap;
@@ -883,15 +890,12 @@ div:has(> div > [data-model-picker-effort]) {
   display: flex !important;
   min-height: 44px !important;
   box-sizing: border-box !important;
-  flex-wrap: nowrap !important;
+  flex-wrap: wrap !important;
   align-items: center !important;
   gap: 6px !important;
   padding: 8px 10px !important;
-  & * {
-    flex-wrap: nowrap !important;
-    white-space: nowrap;
-  }
   & :is(button, [data-slot=button]) {
+    white-space: nowrap;
     font-size: 12.5px !important;
     height: 28px !important;
     padding: 0 8px !important;
