@@ -93,10 +93,6 @@ a[aria-label="T3 Code home"] ~ div:has([aria-label="Go back"]),
     stroke-width: 1.5;
   }
 }
-[data-slot=sidebar-footer] {
-  border-top: 1px solid var(--line) !important;
-  background: var(--sbg) !important;
-}
 [data-slot=sidebar] {
   font-size: 14px;
   & span.relative.flex.shrink-0 > span.absolute.rounded-full.place-items-center {
@@ -122,9 +118,7 @@ a[aria-label="T3 Code home"] ~ div:has([aria-label="Go back"]),
   align-items: center !important;
   column-gap: 6px !important;
   row-gap: 8px !important;
-  padding-bottom: 10px !important;
-  margin-bottom: 2px !important;
-  border-bottom: 1px solid var(--line) !important;
+  padding-bottom: 12px !important;
 }
 div:has(> div.shrink-0 > [aria-label="New thread"]) {
   display: contents !important;
