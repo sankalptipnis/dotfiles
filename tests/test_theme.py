@@ -76,6 +76,7 @@ from theme.renderers import (  # noqa: E402
     render_sublime_scheme,
     render_t3,
     render_tmtheme,
+    render_vscode_package_json,
     render_zed,
     synthetic_t3_default_base,
 )
@@ -618,6 +619,63 @@ class TargetsAndCLITests(unittest.TestCase):
                 with self.assertRaises(ThemeLockError):
                     with FileLock(ctx.lock_path, repo_root=repo):
                         pass
+
+    def test_active_theme_drift_warnings_on_apply_and_status(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            eff = resolve_effective(SelectionDoc(default="dracula"), SelectionDoc(), cat)
+
+            # Pretend Zed, Sublime, VS Code, and T3 are installed
+            ext_dir = ctx.home / ".vscode" / "extensions" / "dot.dot-theme-1.0.0"
+            (ext_dir / "themes").mkdir(parents=True)
+            (ext_dir / "package.json").write_text(render_vscode_package_json(), encoding="utf-8")
+            ctx.which = lambda n, _e=(): f"/fake/{n}" if n in ("zed", "subl", "code") else None
+            ctx.run_cmd = lambda argv: (
+                subprocess.CompletedProcess(argv, 0, str(ext_dir) + "\n", "")
+                if argv[:2] == ["/fake/code", "--locate-extension"]
+                else subprocess.CompletedProcess(argv, 1, "", "")
+            )
+            ctx.t3_userdata_dir.mkdir(parents=True)
+
+            # 1) Wrong active theme in every app -> warns on apply AND status
+            ctx.zed_settings_path.parent.mkdir(parents=True, exist_ok=True)
+            ctx.zed_settings_path.write_text('{"theme": {"mode": "system", "dark": "One Dark"}}\n', encoding="utf-8")
+            user_prefs = ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"
+            user_prefs.parent.mkdir(parents=True, exist_ok=True)
+            user_prefs.write_text('{"color_scheme": "Mariana.sublime-color-scheme"}\n', encoding="utf-8")
+            ctx.vscode_settings_path.parent.mkdir(parents=True, exist_ok=True)
+            ctx.vscode_settings_path.write_text('{"workbench.colorTheme": "Default Dark Modern"}\n', encoding="utf-8")
+            ctx.t3_settings_path.write_text('{"defaultTheme": "monokai"}\n', encoding="utf-8")
+
+            results = {r.app: r for r in apply_effective(ctx, eff, cat, apps=["zed", "sublime", "vscode", "t3"])}
+            self.assertTrue(any("One Dark" in w for w in results["zed"].warnings))
+            self.assertTrue(any("Mariana" in w for w in results["sublime"].warnings))
+            self.assertTrue(any("Default Dark Modern" in w for w in results["vscode"].warnings))
+            self.assertTrue(any("monokai" in w for w in results["t3"].warnings))
+
+            # Second apply (file already exists) still warns on T3 when defaultTheme != dot-active
+            r_t3_again = apply_effective(ctx, eff, cat, apps=["t3"])[0]
+            self.assertTrue(any("monokai" in w for w in r_t3_again.warnings))
+
+            _rows, status_warns = collect_status_diagnostics(ctx, eff, cat)
+            self.assertTrue(any("Zed:" in w for w in status_warns))
+            self.assertTrue(any("Sublime:" in w for w in status_warns))
+            self.assertTrue(any("VS Code:" in w for w in status_warns))
+            self.assertTrue(any("T3 Code:" in w for w in status_warns))
+
+            # 2) Properly pointed at Dot Active -> zero warnings
+            ctx.zed_settings_path.write_text('{"theme": {"mode": "system", "dark": "Dot Active"}}\n', encoding="utf-8")
+            user_prefs.write_text('{"font_size": 16}\n', encoding="utf-8")
+            ctx.vscode_settings_path.write_text('{"workbench.colorTheme": "Dot Active"}\n', encoding="utf-8")
+            ctx.t3_settings_path.write_text('{"defaultTheme": "dot-active"}\n', encoding="utf-8")
+
+            results_ok = {r.app: r for r in apply_effective(ctx, eff, cat, apps=["zed", "sublime", "vscode", "t3"])}
+            for app_name in ("zed", "sublime", "vscode", "t3"):
+                self.assertEqual(results_ok[app_name].warnings, (), f"unexpected warning for {app_name}")
+
+            _rows2, status_warns2 = collect_status_diagnostics(ctx, eff, cat)
+            self.assertEqual(status_warns2, [])
 
     def test_shell_palette_script_passes_bash_n(self) -> None:
         bash = shutil.which("bash")
