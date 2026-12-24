@@ -42,6 +42,7 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
 | `theme` / `theme pick [--app APP] [--no-live]` | Open the interactive tabbed switcher (optionally focused on one app tab). |
 | `theme list [--swatch \| --no-swatch]` | List built-in and private palettes with color swatches. |
 | `theme status` | Show `Main`, starter `Seed` (if different), `T3 UI` base, every target's mode/sync state, and diagnostics. |
+| `theme verify [file] [--app a[,b]] [--t3-new] [--clean-t3]` | Open `themes/showcase.py` (or a custom file) in new windows across installed editors (`sublime`, `vscode`, `zed`), Ghostty (`status` + `bat` + `delta` + ANSI `0..15`), and an async `Theme verify` thread in T3 Code's `sandbox` project (`--clean-t3` removes `sandbox`). |
 | `theme set <id>` | Change `Main` theme locally (preserves existing per-app exceptions). |
 | `theme set <id> --all` | Change `Main` theme locally **and** clear all per-app exceptions. |
 | `theme set <id> --app a[,b]` | Give specific app(s) their own theme. |

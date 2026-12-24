@@ -1481,5 +1481,156 @@ class TabbedPickerTests(unittest.TestCase):
             self.assertIn("Shell (apply_palette)", out_t3.getvalue())
 
 
+class VerifyCommandTests(unittest.TestCase):
+    def test_showcase_python_compiles_and_ghostty_script_passes_bash_n(self) -> None:
+        from theme.verify import build_ghostty_verify_script, default_showcase_path
+
+        showcase = default_showcase_path(REPO_ROOT)
+        self.assertTrue(showcase.is_file())
+        compile(showcase.read_text(encoding="utf-8"), str(showcase), "exec")
+
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            ctx.which = lambda name, _dirs=(): f"/usr/bin/{name}" if name in ("bat", "delta", "ghostty") else None
+            script = build_ghostty_verify_script(ctx, showcase)
+            self.assertIn("bat", script)
+            self.assertIn("delta", script)
+            self.assertIn("exec ", script)
+            bash = shutil.which("bash")
+            if bash:
+                res = subprocess.run([bash, "-n"], input=script, text=True, capture_output=True)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_verify_launches_new_windows_ghostty_and_t3_sandbox_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            ctx.t3_userdata_dir.mkdir(parents=True)
+            app_dir = Path(td) / "Applications"
+            (app_dir / "Ghostty.app").mkdir(parents=True, exist_ok=True)
+            ctx.app_dirs = (app_dir,)
+
+            spawned: List[List[str]] = []
+            ctx.spawn_cmd = lambda argv: spawned.append(list(argv))
+            ctx.which = (
+                lambda name, _dirs=(): f"/usr/local/bin/{name}"
+                if name in ("subl", "code", "zed", "ghostty", "bat", "delta", "t3")
+                else None
+            )
+
+            t3_calls: List[List[str]] = []
+            sandbox_registered = {"added": False}
+            threads_state: List[Dict[str, object]] = []
+
+            def _cp(rc: int, out: str = "", err: str = "") -> subprocess.CompletedProcess:
+                return subprocess.CompletedProcess([], rc, out, err)
+
+            def fake_run(argv: Sequence[str]) -> subprocess.CompletedProcess:
+                cmd = list(argv)
+                t3_calls.append(cmd)
+                if len(cmd) >= 3 and cmd[1:3] == ["theme", "show"]:
+                    return _cp(0, 'Environment theme: "global-theme".\nPublished themes: global-theme.\n')
+                if len(cmd) >= 3 and cmd[1:3] == ["thread", "list"]:
+                    if not sandbox_registered["added"]:
+                        return _cp(1, "", "No T3 Code project matches path.")
+                    return _cp(0, json.dumps(threads_state))
+                if len(cmd) >= 3 and cmd[1:3] == ["project", "add"]:
+                    sandbox_registered["added"] = True
+                    return _cp(0, "ok\n")
+                if len(cmd) >= 3 and cmd[1:3] == ["thread", "start"]:
+                    threads_state.append(
+                        {
+                            "threadId": "tid-verify-1",
+                            "title": "Theme verify",
+                            "link": "https://app.t3.codes/threads/env/tid-verify-1",
+                            "settled": False,
+                        }
+                    )
+                    return _cp(
+                        0,
+                        json.dumps({"threadId": "tid-verify-1", "link": "https://app.t3.codes/threads/env/tid-verify-1"}),
+                    )
+                if len(cmd) >= 3 and cmd[1:3] == ["project", "remove"]:
+                    sandbox_registered["added"] = False
+                    threads_state.clear()
+                    return _cp(0, "removed\n")
+                return _cp(0, "")
+
+            ctx.run_cmd = fake_run
+
+            # 1) First run: opens new windows for subl, code, zed, Ghostty + adds sandbox & starts async T3 thread
+            buf1 = io.StringIO()
+            with mock.patch("sys.stdout", buf1):
+                rc1 = theme_main(["verify"], ctx=ctx)
+            self.assertEqual(rc1, 0)
+            out1 = buf1.getvalue()
+            self.assertIn("started 'Theme verify' in sandbox (async)", out1)
+            self.assertIn("https://app.t3.codes/threads/env/tid-verify-1", out1)
+            self.assertTrue(any(c[:2] == ["/usr/local/bin/subl", "-n"] for c in spawned))
+            self.assertTrue(any(c[:2] == ["/usr/local/bin/code", "-n"] for c in spawned))
+            self.assertTrue(any(c[:2] == ["/usr/local/bin/zed", "-n"] for c in spawned))
+            self.assertTrue(any(c[:3] == ["open", "-na", "Ghostty.app"] for c in spawned))
+            self.assertTrue(any("--title" in c and "sandbox" in c for c in t3_calls))
+            # Must be async (never passes --wait)
+            start_cmds = [c for c in t3_calls if len(c) >= 3 and c[1:3] == ["thread", "start"]]
+            self.assertEqual(len(start_cmds), 1)
+            self.assertNotIn("--wait", start_cmds[0])
+
+            # 2) Second run with default showcase reuses existing T3 thread (no duplicate thread start)
+            spawned.clear()
+            buf2 = io.StringIO()
+            with mock.patch("sys.stdout", buf2):
+                rc2 = theme_main(["verify", "--app", "t3"], ctx=ctx)
+            self.assertEqual(rc2, 0)
+            self.assertIn("reusing 'Theme verify' in sandbox", buf2.getvalue())
+            self.assertEqual(len([c for c in t3_calls if len(c) >= 3 and c[1:3] == ["thread", "start"]]), 1)
+
+            # 3) --t3-new forces a fresh async thread start
+            buf3 = io.StringIO()
+            with mock.patch("sys.stdout", buf3):
+                rc3 = theme_main(["verify", "--app", "t3", "--t3-new"], ctx=ctx)
+            self.assertEqual(rc3, 0)
+            self.assertEqual(len([c for c in t3_calls if len(c) >= 3 and c[1:3] == ["thread", "start"]]), 2)
+
+            # 4) --clean-t3 removes sandbox project cleanly
+            buf4 = io.StringIO()
+            with mock.patch("sys.stdout", buf4):
+                rc4 = theme_main(["verify", "--clean-t3"], ctx=ctx)
+            self.assertEqual(rc4, 0)
+            self.assertIn("Removed T3 'sandbox' project", buf4.getvalue())
+            self.assertFalse(sandbox_registered["added"])
+
+    def test_verify_inline_bat_delta_when_ghostty_missing_and_missing_file_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            ctx.os_name = "linux"
+            ctx.which = lambda name, _dirs=(): f"/usr/bin/{name}" if name in ("bat", "delta") else None
+            ran: List[List[str]] = []
+
+            def fake_run(argv: Sequence[str]) -> subprocess.CompletedProcess:
+                ran.append(list(argv))
+                if "bat" in argv[0]:
+                    return subprocess.CompletedProcess(list(argv), 0, "1 | print('bat ok')\n", "")
+                if "delta" in argv[0]:
+                    return subprocess.CompletedProcess(list(argv), 0, "+ delta ok\n", "")
+                return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+            ctx.run_cmd = fake_run
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                rc = theme_main(["verify", "--app", "ghostty,bat,shell"], ctx=ctx)
+            self.assertEqual(rc, 0)
+            out = buf.getvalue()
+            self.assertIn("not installed", out)
+            self.assertIn("print('bat ok')", out)
+            self.assertIn("+ delta ok", out)
+
+            # Non-existent custom file fails cleanly with exit 1
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err):
+                rc_bad = theme_main(["verify", str(Path(td) / "nope.py")], ctx=ctx)
+            self.assertEqual(rc_bad, 1)
+            self.assertIn("verify file not found", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

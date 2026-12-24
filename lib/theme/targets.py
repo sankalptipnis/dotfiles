@@ -51,6 +51,7 @@ LIVE_PREVIEW_APPS = frozenset({"zed", "sublime", "t3"})
 
 WhichFn = Callable[[str, Tuple[Path, ...]], Optional[str]]
 RunCmdFn = Callable[[Sequence[str]], subprocess.CompletedProcess]
+SpawnCmdFn = Callable[[Sequence[str]], None]
 
 
 def _default_which(name: str, extra_dirs: Tuple[Path, ...] = ()) -> Optional[str]:
@@ -74,6 +75,16 @@ def _default_run_cmd(argv: Sequence[str]) -> subprocess.CompletedProcess:
     )
 
 
+def _default_spawn_cmd(argv: Sequence[str]) -> None:
+    subprocess.Popen(
+        list(argv),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
 @dataclass
 class TargetContext:
     repo_root: Path
@@ -84,6 +95,7 @@ class TargetContext:
     os_name: str  # "macos" or "linux"
     which: WhichFn = _default_which
     run_cmd: RunCmdFn = _default_run_cmd
+    spawn_cmd: SpawnCmdFn = _default_spawn_cmd
     app_dirs: Tuple[Path, ...] = ()
 
     @classmethod
@@ -309,14 +321,36 @@ def _find_ghostty(ctx: TargetContext) -> Optional[str]:
     return ctx.which("ghostty", _common_bin_dirs(ctx, *app_bins))
 
 
+def _find_zed(ctx: TargetContext) -> Optional[str]:
+    app_bins = tuple(d / "Zed.app" / "Contents" / "MacOS" for d in ctx.app_dirs)
+    dirs = _common_bin_dirs(ctx, *app_bins)
+    found = ctx.which("zed", dirs) or ctx.which("zeditor", dirs)
+    if found:
+        return found
+    for bdir in app_bins:
+        cand = bdir / "cli"
+        if cand.is_file() and os.access(str(cand), os.X_OK):
+            return str(cand)
+    return None
+
+
+def _find_sublime(ctx: TargetContext) -> Optional[str]:
+    app_bins = tuple(d / "Sublime Text.app" / "Contents" / "SharedSupport" / "bin" for d in ctx.app_dirs)
+    extra = app_bins + ((Path("/opt/sublime_text"),) if ctx.os_name != "macos" else ())
+    dirs = _common_bin_dirs(ctx, *extra)
+    return ctx.which("subl", dirs) or ctx.which("sublime_text", dirs)
+
+
+def _find_t3(ctx: TargetContext) -> Optional[str]:
+    return ctx.which("t3", _common_bin_dirs(ctx))
+
+
 def _is_ghostty_installed(ctx: TargetContext) -> bool:
     return bool(_find_ghostty(ctx) or _has_macos_app(ctx, "Ghostty.app"))
 
 
 def _is_zed_installed(ctx: TargetContext) -> bool:
-    app_bins = tuple(d / "Zed.app" / "Contents" / "MacOS" for d in ctx.app_dirs)
-    dirs = _common_bin_dirs(ctx, *app_bins)
-    if ctx.which("zed", dirs) or ctx.which("zeditor", dirs):
+    if _find_zed(ctx):
         return True
     if _has_macos_app(ctx, "Zed.app"):
         return True
@@ -324,10 +358,7 @@ def _is_zed_installed(ctx: TargetContext) -> bool:
 
 
 def _is_sublime_installed(ctx: TargetContext) -> bool:
-    app_bins = tuple(d / "Sublime Text.app" / "Contents" / "SharedSupport" / "bin" for d in ctx.app_dirs)
-    extra = app_bins + ((Path("/opt/sublime_text"),) if ctx.os_name != "macos" else ())
-    dirs = _common_bin_dirs(ctx, *extra)
-    if ctx.which("subl", dirs) or ctx.which("sublime_text", dirs):
+    if _find_sublime(ctx):
         return True
     if _has_macos_app(ctx, "Sublime Text.app"):
         return True

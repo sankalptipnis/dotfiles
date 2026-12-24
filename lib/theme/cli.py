@@ -365,6 +365,25 @@ def _cmd_pick(ctx: TargetContext, app: Optional[str], no_live: bool) -> int:
     return run_picker(ctx, app=app, no_live=no_live)
 
 
+def _cmd_verify(
+    ctx: TargetContext,
+    file_path: Optional[str],
+    apps: Optional[Tuple[str, ...]],
+    *,
+    t3_new: bool,
+    clean_t3: bool,
+) -> int:
+    from theme.verify import run_verify
+
+    return run_verify(
+        ctx,
+        file_path=Path(file_path) if file_path else None,
+        apps=apps,
+        t3_new=t3_new,
+        clean_t3=clean_t3,
+    )
+
+
 # ─── Argument Parser ─────────────────────────────────────────────────────────
 
 _HELP_EPILOG = f"""\
@@ -381,6 +400,8 @@ examples:
   theme pick --app t3                Open interactive switcher directly on the T3 Code tab
   theme list                         List all built-in and private palettes with color swatches
   theme status                       Show main theme, per-app exceptions, and sync state
+  theme verify                       Open showcase file in Sublime, VS Code, Zed, Ghostty (bat/delta) & T3 sandbox
+  theme verify --clean-t3            Remove the T3 Code 'sandbox' verification project & threads
   theme set dark-modern              Change the main theme (keeps existing app exceptions)
   theme set dark-modern --all        Change the main theme AND clear all app exceptions
   theme set classic --app shell      Keep shell on 'classic' while other apps follow main
@@ -400,7 +421,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(
         dest="cmd",
-        metavar="{pick,set,follow,reset,seed,apply,list,status,t3-base}",
+        metavar="{pick,set,follow,reset,seed,apply,list,status,verify,t3-base}",
     )
 
     p_pick = sub.add_parser("pick", help="Open interactive full-window theme switcher (default)")
@@ -433,6 +454,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="Show main theme, per-app exceptions, T3 UI base, and diagnostics")
 
+    p_verify = sub.add_parser(
+        "verify",
+        help="Open showcase file in new windows across installed apps (plus bat/delta & T3 sandbox)",
+    )
+    p_verify.add_argument("file", nargs="?", help="Optional file to open (defaults to themes/showcase.py)")
+    p_verify.add_argument("--app", action="append", metavar="APP[,APP...]", help="Verify only specific app(s)")
+    p_verify.add_argument("--t3-new", action="store_true", help="Start a fresh 'Theme verify' thread in T3 sandbox")
+    p_verify.add_argument("--clean-t3", action="store_true", help="Remove the T3 Code 'sandbox' project and threads")
+
     p_t3 = sub.add_parser("t3-base", help="Set T3 Code UI base theme JSON (or 'default') locally")
     p_t3.add_argument("base", help="T3 theme ID in t3/themes/ or ~/.t3/userdata/themes/, or 'default'")
 
@@ -460,6 +490,14 @@ def main(
             return _cmd_list(ctx, show_swatch=show_swatch)
         if cmd == "status":
             return _cmd_status(ctx)
+        if cmd == "verify":
+            return _cmd_verify(
+                ctx,
+                file_path=args.file,
+                apps=_parse_app_args(args.app),
+                t3_new=args.t3_new,
+                clean_t3=args.clean_t3,
+            )
         if cmd == "apply":
             return _cmd_apply(
                 ctx,
