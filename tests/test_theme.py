@@ -199,6 +199,8 @@ class PaletteCatalogTests(unittest.TestCase):
                 {
                     "classic",
                     "dark-modern",
+                    "dark-plus-syntax",
+                    "monokai-dark-soda",
                     "monokai-night",
                     "monokai-pro",
                     "monokai-pro-spectrum",
@@ -206,6 +208,7 @@ class PaletteCatalogTests(unittest.TestCase):
                     "catppuccin-mocha-transparent",
                     "blume",
                     "dracula",
+                    "panda-syntax",
                 },
             )
             self.assertEqual(cat.warnings, ())

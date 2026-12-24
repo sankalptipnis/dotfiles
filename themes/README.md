@@ -5,7 +5,7 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
 ```text
   Inputs (Git + private)          Machine selection (local)            Generated outputs (installed apps only)
   ──────────────────────          ─────────────────────────            ───────────────────────────────────────
-  themes/palettes/*.toml (9) ─┐                                    ┌─► T3 Code   ~/.t3/userdata/themes/dot-active.json
+  themes/palettes/*.toml (12) ─┐                                   ┌─► T3 Code   ~/.t3/userdata/themes/dot-active.json
   ~/.config/dot/palettes/    ─┼─► ~/.config/dot/theme.toml ──► bin/theme ─► VS Code   ~/.vscode/extensions/dot.dot-theme-*/themes/dot-active.json
   t3/themes/t3-clawd-custom  ─┘   (seed: themes/active.toml)       ├─► Sublime   Packages/Dot/dot-active.sublime-color-scheme
                                                                    ├─► Zed       ~/.config/zed/themes/dot-active.json
