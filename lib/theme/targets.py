@@ -412,6 +412,20 @@ def _read_jsonc_dict(path: Path, label: str) -> Tuple[Optional[Dict[str, Any]], 
 
 def _detect_app_inactive(ctx: TargetContext, app: str) -> Tuple[str, List[str]]:
     """Return `(short_inactive_reason, parse_warnings)` for `app`."""
+    if app == "bat":
+        if not _find_delta(ctx) or not ctx.delta_gitconfig_path.is_file():
+            return "", []
+        git_bin = ctx.which("git", _common_bin_dirs(ctx))
+        if not git_bin:
+            return "", []
+        res = ctx.run_cmd([git_bin, "config", "--global", "--includes", "--get", "delta.syntax-theme"])
+        val = (res.stdout or "").strip() if res.returncode == 0 else ""
+        if val == "global-theme":
+            return "", []
+        if not val:
+            return "delta.syntax-theme not set in Git config — include ~/.config/dot/delta.gitconfig", []
+        return f"delta.syntax-theme is {val!r} — include ~/.config/dot/delta.gitconfig", []
+
     if app == "zed":
         parsed, warns = _read_jsonc_dict(ctx.zed_settings_path, "Zed")
         if parsed is None:
@@ -477,7 +491,7 @@ def detect_inactive_apps(
     """Return `{app: short_reason}` for installed apps currently not configured for 'Global Theme'."""
     inst = installed if installed is not None else detect_installed_apps(ctx)
     inactive: Dict[str, str] = {}
-    for app in ("zed", "sublime", "vscode", "t3"):
+    for app in ("bat", "zed", "sublime", "vscode", "t3"):
         if not inst.get(app):
             continue
         reason, _ = _detect_app_inactive(ctx, app)
@@ -757,7 +771,7 @@ def _write_managed_file(
     return safe_atomic_write(path, content.encode("utf-8"), repo_root=repo_root)
 
 
-def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
+def _apply_bat(ctx: TargetContext, palette: Palette, *, include_hints: bool = True) -> TargetResult:
     bat_bin = _find_bat(ctx)
     if not bat_bin:
         return TargetResult(app="bat", palette_id=palette.id, status="skipped", detail="not installed")
@@ -867,12 +881,16 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
                         warnings.append(f"removed stale {ctx.delta_gitconfig_path} so git diff stays healthy")
 
     any_change = tm_changed or rebuilt or cfg_changed or delta_changed
+    inactive_reason = ""
+    if include_hints:
+        inactive_reason, _ = _detect_app_inactive(ctx, "bat")
     return TargetResult(
         app="bat",
         palette_id=palette.id,
         status="applied" if any_change else "unchanged",
         detail=str(tmtheme_path),
         warnings=tuple(warnings),
+        inactive_reason=inactive_reason,
     )
 
 
@@ -891,7 +909,7 @@ def apply_single_target(
         if app == "shell":
             return _apply_shell(ctx, palette)
         if app == "bat":
-            return _apply_bat(ctx, palette)
+            return _apply_bat(ctx, palette, include_hints=include_hints)
         if app in ("zed", "sublime", "t3"):
             return _apply_artifact_target(ctx, app, palette, t3_base=t3_base, include_hints=include_hints)
         if app == "vscode":
@@ -967,6 +985,7 @@ def collect_status_diagnostics(
 
     # Active-theme drift checks (installed apps only, single source of truth)
     drift_labels = {
+        "bat": ("delta", ctx.delta_gitconfig_path),
         "zed": ("Zed", ctx.zed_settings_path),
         "sublime": ("Sublime", ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"),
         "vscode": ("VS Code", ctx.vscode_settings_path),

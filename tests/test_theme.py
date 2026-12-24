@@ -748,6 +748,25 @@ class TargetsAndCLITests(unittest.TestCase):
             _rows2, status_warns2 = collect_status_diagnostics(ctx, eff, cat)
             self.assertEqual(status_warns2, [])
 
+            # 3) delta.syntax-theme drift detection on `bat` target
+            ctx.delta_gitconfig_path.parent.mkdir(parents=True, exist_ok=True)
+            ctx.delta_gitconfig_path.write_text("# Managed by bin/theme\n[delta]\n\tsyntax-theme = global-theme\n", encoding="utf-8")
+            ctx.which = lambda name, _dirs=(): f"/usr/bin/{name}" if name in ("bat", "delta", "git") else None
+            git_calls: List[List[str]] = []
+
+            def _fake_git(argv: Sequence[str], rc: int, out: str) -> subprocess.CompletedProcess:
+                git_calls.append(list(argv))
+                return subprocess.CompletedProcess(list(argv), rc, out, "")
+
+            ctx.run_cmd = lambda argv: _fake_git(argv, 1, "")
+            delta_inact = detect_inactive_apps(ctx)
+            self.assertIn("bat", delta_inact)
+            self.assertIn("delta.gitconfig", delta_inact["bat"])
+            self.assertIn("--includes", git_calls[-1])
+
+            ctx.run_cmd = lambda argv: _fake_git(argv, 0, "global-theme\n")
+            self.assertNotIn("bat", detect_inactive_apps(ctx))
+
     def test_shell_palette_script_passes_bash_n(self) -> None:
         bash = shutil.which("bash")
         if not bash:
