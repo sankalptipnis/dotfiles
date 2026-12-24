@@ -4,6 +4,9 @@
 font-family = FiraCode Nerd Font
 font-size = 14
 font-thicken = true
+font-feature = -calt
+font-feature = -liga
+font-feature = -dlig
 
 # ─── Colors (keep palette 0..15 aligned with shell/.palette.sh) ──────────────
 background = #020202

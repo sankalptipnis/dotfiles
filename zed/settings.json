@@ -2,7 +2,8 @@
   "buffer_font_family": "FiraCode Nerd Font",
   "buffer_font_size": 16,
   "buffer_font_features": {
-    "calt": true
+    "calt": false,
+    "liga": false
   },
   "ui_font_size": 15,
   "theme": {
@@ -25,6 +26,10 @@
   "terminal": {
     "font_family": "FiraCode Nerd Font",
     "font_size": 14,
+    "font_features": {
+      "calt": false,
+      "liga": false
+    },
     "copy_on_select": false
   },
   "languages": {

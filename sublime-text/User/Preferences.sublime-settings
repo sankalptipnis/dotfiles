@@ -6,6 +6,7 @@
 	"theme": "Adaptive.sublime-theme",
 	"font_face": "FiraCode Nerd Font",
 	"font_size": 16,
+	"font_options": ["no_liga", "no_clig", "no_calt"],
 	"hardware_acceleration": "opengl",
 	"trim_trailing_white_space_on_save": "all",
 	"ensure_newline_at_eof_on_save": true,
