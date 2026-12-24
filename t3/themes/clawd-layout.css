@@ -474,6 +474,7 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) + div:has(> :is([data-slot=b
       width: 13px !important;
       height: 13px !important;
       opacity: 0.7;
+      filter: saturate(0.45);
     }
     & > div:nth-child(n + 4):not(:has([role=status], [aria-live])) {
       display: none !important;
@@ -486,7 +487,7 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) + div:has(> :is([data-slot=b
 [data-sidebar-row] .text-info-foreground:has(> span[aria-hidden]) {
   font-size: 0 !important;
   gap: 0 !important;
-  color: color-mix(in srgb, var(--o4) 80%, transparent) !important;
+  color: var(--o) !important;
   font-variant-numeric: tabular-nums;
   & > :not(span[aria-hidden]) {
     display: none !important;
