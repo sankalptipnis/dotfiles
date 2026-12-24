@@ -35,6 +35,7 @@ from theme.targets import (
     _find_vscode,
     _find_zed,
     _has_macos_app,
+    _read_jsonc_dict,
     detect_installed_apps,
 )
 
@@ -232,6 +233,45 @@ def _extract_thread_link(stdout: str) -> Tuple[str, str]:
     return "", ""
 
 
+def _resolve_t3_provider_model(ctx: TargetContext) -> Optional[Tuple[str, str]]:
+    """Pick `(provider_instance_id, model)` from T3 `settings.json` favorites or project defaults."""
+    parsed, _warns = _read_jsonc_dict(ctx.t3_settings_path, "T3 Code")
+    if parsed is None:
+        return None
+
+    instances = parsed.get("providerInstances")
+    disabled: set = set()
+    if isinstance(instances, dict):
+        for inst_id, cfg in instances.items():
+            if isinstance(cfg, dict) and cfg.get("enabled") is False:
+                disabled.add(inst_id)
+
+    favorites = parsed.get("favorites")
+    if isinstance(favorites, list):
+        for fav in favorites:
+            if not isinstance(fav, dict):
+                continue
+            prov = fav.get("instanceId") or fav.get("provider")
+            model = fav.get("model")
+            if isinstance(prov, str) and prov and isinstance(model, str) and model and prov not in disabled:
+                return prov, model
+
+    overrides = parsed.get("projectSettingsOverrides")
+    if isinstance(overrides, dict):
+        for cfg in overrides.values():
+            if not isinstance(cfg, dict):
+                continue
+            sel = cfg.get("defaultModelSelection")
+            if not isinstance(sel, dict):
+                continue
+            prov = sel.get("instanceId") or sel.get("provider")
+            model = sel.get("model")
+            if isinstance(prov, str) and prov and isinstance(model, str) and model and prov not in disabled:
+                return prov, model
+
+    return None
+
+
 def _verify_t3(
     ctx: TargetContext,
     target_file: Path,
@@ -307,19 +347,21 @@ def _verify_t3(
         )
 
     prompt = _build_t3_verify_prompt(target_file)
-    start_res = ctx.run_cmd(
-        [
-            t3_bin,
-            "thread",
-            "start",
-            *base_args,
-            "--title",
-            T3_VERIFY_THREAD_TITLE,
-            "--json",
-            str(sdir),
-            prompt,
-        ]
-    )
+    start_cmd = [
+        t3_bin,
+        "thread",
+        "start",
+        *base_args,
+        "--title",
+        T3_VERIFY_THREAD_TITLE,
+        "--json",
+    ]
+    prov_model = _resolve_t3_provider_model(ctx)
+    if prov_model is not None:
+        start_cmd.extend(["--provider", prov_model[0], "--model", prov_model[1]])
+    start_cmd.extend([str(sdir), prompt])
+
+    start_res = ctx.run_cmd(start_cmd)
     if start_res.returncode != 0:
         err = (start_res.stderr or start_res.stdout or "failed starting thread").strip()
         return VerifyStep(

@@ -1505,6 +1505,16 @@ class VerifyCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             ctx.t3_userdata_dir.mkdir(parents=True)
+            ctx.t3_settings_path.write_text(
+                json.dumps(
+                    {
+                        "defaultTheme": "global-theme",
+                        "favorites": [{"provider": "antigravity", "model": "gemini-4-neon"}],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
             app_dir = Path(td) / "Applications"
             (app_dir / "Ghostty.app").mkdir(parents=True, exist_ok=True)
             ctx.app_dirs = (app_dir,)
@@ -1570,10 +1580,14 @@ class VerifyCommandTests(unittest.TestCase):
             self.assertTrue(any(c[:2] == ["/usr/local/bin/zed", "-n"] for c in spawned))
             self.assertTrue(any(c[:3] == ["open", "-na", "Ghostty.app"] for c in spawned))
             self.assertTrue(any("--title" in c and "sandbox" in c for c in t3_calls))
-            # Must be async (never passes --wait)
+            # Must be async (never passes --wait) and include resolved --provider/--model
             start_cmds = [c for c in t3_calls if len(c) >= 3 and c[1:3] == ["thread", "start"]]
             self.assertEqual(len(start_cmds), 1)
             self.assertNotIn("--wait", start_cmds[0])
+            self.assertIn("--provider", start_cmds[0])
+            self.assertIn("antigravity", start_cmds[0])
+            self.assertIn("--model", start_cmds[0])
+            self.assertIn("gemini-4-neon", start_cmds[0])
 
             # 2) Second run with default showcase reuses existing T3 thread (no duplicate thread start)
             spawned.clear()
