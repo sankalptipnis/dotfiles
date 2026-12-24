@@ -444,11 +444,12 @@ def run_picker(
         prev_wakeup_fd: Optional[int] = None
 
         show_help = False
-        error_msg: Optional[str] = (
+        malformed_msg: Optional[str] = (
             f"Malformed {short_path(local_config_path(ctx.xdg_config_home), ctx.home)} — fix it or run 'theme reset' before saving"
             if local.malformed
             else None
         )
+        error_msg: Optional[str] = None
         notice_msg: Optional[str] = None
         pending_preview_at: Optional[float] = None
         osc_touched = False
@@ -604,7 +605,7 @@ def run_picker(
                     no_live=no_live,
                     notice_msg=notice_msg,
                     show_help=show_help,
-                    error_msg=error_msg,
+                    error_msg=error_msg or malformed_msg,
                 )
                 _safe_write_tty(out_stream, frame)
 
@@ -634,7 +635,7 @@ def run_picker(
                     show_help = False
                     continue
 
-                error_msg = None if not local.malformed else error_msg
+                error_msg = None
                 notice_msg = None
                 items = _items_for_tab(ordered_ids, TABS[tab_idx])
                 prev_cursor = cursor
@@ -784,6 +785,19 @@ def run_picker(
             else r
             for r in results
         ]
+        # Ensure T3+shell reload hint fires even when T3 was already written during live preview
+        by_app = {r.app: r for r in results}
+        sh_res = by_app.get("shell")
+        t3_res = by_app.get("t3")
+        if (
+            sh_res is not None
+            and sh_res.status == "applied"
+            and t3_res is not None
+            and t3_res.status == "applied"
+            and "Shell (apply_palette)" not in sh_res.hints
+        ):
+            idx = results.index(sh_res)
+            results[idx] = replace(sh_res, hints=sh_res.hints + ("Shell (apply_palette)",))
 
         # Reconcile terminal OSC to the effective committed terminal palette
         final_osc = detect_osc_mode(env_map, apply_apps)

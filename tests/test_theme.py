@@ -706,11 +706,26 @@ class TargetsAndCLITests(unittest.TestCase):
             r_t3_again = apply_effective(ctx, eff, cat, apps=["t3"])[0]
             self.assertIn("monokai", r_t3_again.inactive_reason)
 
-            _rows, status_warns = collect_status_diagnostics(ctx, eff, cat)
+            status_rows, status_warns = collect_status_diagnostics(ctx, eff, cat)
+            row_states = {app_name: st for app_name, _pid, _src, st in status_rows}
+            for app_name in ("zed", "sublime", "vscode", "t3"):
+                self.assertEqual(row_states[app_name], "inactive")
             self.assertTrue(any("Zed:" in w for w in status_warns))
             self.assertTrue(any("Sublime:" in w for w in status_warns))
             self.assertTrue(any("VS Code:" in w for w in status_warns))
             self.assertTrue(any("T3 Code:" in w for w in status_warns))
+            # Sublime note does not duplicate User/Preferences.sublime-settings
+            sub_warns = [w for w in status_warns if w.startswith("Sublime:")]
+            self.assertEqual(sub_warns[0].count("User/Preferences.sublime-settings"), 1)
+
+            # Unset Zed theme.dark and T3 defaultTheme never leak Python 'None'
+            ctx.zed_settings_path.write_text('{"theme": {"mode": "system"}}\n', encoding="utf-8")
+            ctx.t3_settings_path.write_text('{}\n', encoding="utf-8")
+            unset_inact = detect_inactive_apps(ctx)
+            self.assertIn("theme.dark not set", unset_inact["zed"])
+            self.assertNotIn("None", unset_inact["zed"])
+            self.assertIn("unset", unset_inact["t3"])
+            self.assertNotIn("None", unset_inact["t3"])
 
             # 2) Properly pointed at Global Theme -> zero warnings & empty inactive_reason
             ctx.zed_settings_path.write_text('{"theme": {"mode": "system", "dark": "Global Theme"}}\n', encoding="utf-8")
@@ -1446,6 +1461,24 @@ class TabbedPickerTests(unittest.TestCase):
             self.assertNotEqual(ctx.zed_theme_path.read_bytes(), orig_zed)
             tx.rollback()
             self.assertTrue(ctx.t3_active_path.is_symlink())
+
+            # 7) Interactive commit after live-previewing T3 still emits Shell (apply_palette) hint
+            ctx.t3_active_path.unlink()
+            lpath.unlink(missing_ok=True)
+            apply_effective(ctx, resolve_effective(seed, SelectionDoc(), cat), cat, apps=["shell", "t3"])
+            keys_t3 = iter(["down", None, "enter"])
+            ticks_t3 = iter([0.0, 0.0, 0.5, 0.5, 1.0])
+            out_t3 = io.StringIO()
+            with mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(ticks_t3, 5.0)):
+                with mock.patch("sys.stdout", out_t3):
+                    rc_t3 = run_picker(
+                        ctx,
+                        stdout=io.StringIO(),
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: next(keys_t3, "cancel"),
+                    )
+            self.assertEqual(rc_t3, 0)
+            self.assertIn("Shell (apply_palette)", out_t3.getvalue())
 
 
 if __name__ == "__main__":

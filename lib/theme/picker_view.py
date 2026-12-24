@@ -218,9 +218,9 @@ def _build_terminal_preview(pal: Palette) -> List[str]:
     mu = _fg(u["fg_muted"])
     fg = _fg(u["fg"])
     return [
-        f" {_fg(a['c6'])}{_BOLD}host{_RESET} {_fg(a['c4'])}~/dotfiles{_RESET} {_fg(a['c5'])}on main{_RESET} {_fg(a['c2'])}❯{_RESET} {fg}theme status",
-        f" {_fg(a['c2'])}✓{_RESET} {fg}ghostty  {_fg(a['c2'])}✓{_RESET} {fg}zed  {_fg(a['c2'])}✓{_RESET} {fg}sublime  {_fg(a['c2'])}✓{_RESET} {fg}vscode  {_fg(a['c2'])}✓{_RESET} {fg}t3  {_fg(a['c3'])}●{_RESET} {mu}bat/delta",
-        f" {_fg(s['property'])}\"default\"{_fg(s['punctuation'])}: {_fg(s['string'])}\"{pal.id}\"{_fg(s['punctuation'])},  {_fg(s['property'])}\"t3_base\"{_fg(s['punctuation'])}: {_fg(s['string'])}\"t3-clawd-custom\"{_fg(s['punctuation'])},  {_fg(s['property'])}\"synced\"{_fg(s['punctuation'])}: {_fg(s['constant'])}true",
+        f" {_fg(a['c6'])}{_BOLD}host{_RESET} {_fg(a['c4'])}~/project{_RESET} {_fg(a['c5'])}on main{_RESET} {_fg(a['c2'])}❯{_RESET} {fg}eza -la --git",
+        f" {_fg(a['c4'])}drwxr-xr-x{_RESET}  {mu}4.2K  {_fg(a['c4'])}lib/{_RESET}  {_fg(a['c3'])}● 3 modified{_RESET}  {_fg(a['c2'])}+42{_RESET} {_fg(a['c1'])}-8{_RESET}  {_fg(a['c1'])}✗ 0 errors",
+        f" {_fg(s['property'])}\"default\"{_fg(s['punctuation'])}: {_fg(s['string'])}\"{pal.id}\"{_fg(s['punctuation'])},  {_fg(s['property'])}\"ansi\"{_fg(s['punctuation'])}: {_fg(s['number'])}16{_fg(s['punctuation'])},  {_fg(s['property'])}\"ready\"{_fg(s['punctuation'])}: {_fg(s['constant'])}true",
     ]
 
 

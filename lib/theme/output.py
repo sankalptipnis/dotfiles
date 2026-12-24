@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple, Union
 
 from theme.config import EffectiveSelection
 from theme.palettes import Palette, PaletteCatalog, hex_to_rgb
@@ -35,7 +35,7 @@ def style(text: str, *codes: str, stream=None) -> str:
     return "".join(codes) + text + RST
 
 
-def short_path(path: Path | str, home: Path) -> str:
+def short_path(path: Union[Path, str], home: Path) -> str:
     p_str = str(path)
     h_str = str(home)
     if p_str == h_str:

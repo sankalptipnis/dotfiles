@@ -6,13 +6,12 @@ import argparse
 import difflib
 import sys
 from pathlib import Path
-from typing import Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from theme.config import (
     VALID_APPS,
     VALID_APP_SET,
     ConfigError,
-    EffectiveSelection,
     SelectionDoc,
     load_state,
     local_config_path,
@@ -152,7 +151,7 @@ def _cmd_status(ctx: TargetContext) -> int:
     t3_pal = catalog.palettes[effective.per_app["t3"]]
     res_base_id, _base_data, origin, _bw = resolve_t3_base(ctx, effective.t3_base, t3_pal)
     t3_pad = "      " if _use_color() else ""
-    print(f"  T3 UI   {t3_pad}{_style(res_base_id, _CYAN)} {_style(f'({effective.t3_base_source}, {origin})', _DIM)}")
+    print(f"  T3 UI   {t3_pad}{_style(res_base_id, _CYAN)}  {_style(f'({effective.t3_base_source}, {origin})', _DIM)}")
 
     print("")
     print(_style("Targets", _BOLD))
@@ -166,6 +165,8 @@ def _cmd_status(ctx: TargetContext) -> int:
         src_col = _style(f"{src_txt:<16}", _YELLOW if src == "exception" else _DIM)
         if state == "synced":
             st_col = _style("✓ synced", _GREEN)
+        elif state == "inactive":
+            st_col = _style("! inactive", _YELLOW, _BOLD)
         elif state.startswith("missing"):
             st_col = _style(f"○ {state}", _YELLOW)
         elif state.startswith("drifted"):
@@ -376,7 +377,7 @@ how it works:
   3. `themes/active.toml` is the repo starter seed for fresh machines (`theme seed` updates it).
 
 examples:
-  theme                              Open interactive switcher (↑/↓ palette, ←/→ app, Space select, Enter apply)
+  theme                              Open interactive switcher (↑/↓ palette, ←/→ app, Space stage, Bksp unstage, Enter apply)
   theme pick --app t3                Open interactive switcher directly on the T3 Code tab
   theme list                         List all built-in and private palettes with color swatches
   theme status                       Show main theme, per-app exceptions, and sync state

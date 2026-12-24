@@ -392,7 +392,11 @@ def _detect_app_inactive(ctx: TargetContext, app: str) -> Tuple[str, List[str]]:
             if theme.get("mode", "system") == "light":
                 return "theme.mode is 'light' — switch Zed to 'Global Theme'", []
             dark = theme.get("dark")
-            return ("" if dark == "Global Theme" else f"using {dark!r} — select 'Global Theme' in Zed"), []
+            if dark == "Global Theme":
+                return "", []
+            if dark is None:
+                return "theme.dark not set — select 'Global Theme' in Zed", []
+            return f"using {dark!r} — select 'Global Theme' in Zed", []
         return "theme not set to 'Global Theme' — select 'Global Theme' in Zed", []
 
     if app == "sublime":
@@ -427,7 +431,8 @@ def _detect_app_inactive(ctx: TargetContext, app: str) -> Tuple[str, List[str]]:
             return "", []
         dt = parsed.get("defaultTheme")
         if dt != "global-theme":
-            return f"server defaultTheme is {dt!r} — run 't3 theme set global-theme' (client UI may differ)", []
+            state_desc = "unset" if dt is None else repr(dt)
+            return f"server defaultTheme is {state_desc} — run 't3 theme set global-theme' (client UI may differ)", []
         return "", []
 
     return "", []
@@ -929,11 +934,34 @@ def collect_status_diagnostics(
     rows: List[Tuple[str, str, str, str]] = []
     warnings: List[str] = list(effective.warnings)
 
+    # Active-theme drift checks (installed apps only, single source of truth)
+    drift_labels = {
+        "zed": ("Zed", ctx.zed_settings_path),
+        "sublime": ("Sublime", ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"),
+        "vscode": ("VS Code", ctx.vscode_settings_path),
+        "t3": ("T3 Code", ctx.t3_settings_path),
+    }
+    inactive_reasons: Dict[str, str] = {}
+    drift_warnings: List[str] = []
+    for app, (label, path) in drift_labels.items():
+        if not installed.get(app):
+            continue
+        reason, parse_warns = _detect_app_inactive(ctx, app)
+        drift_warnings.extend(parse_warns)
+        if reason:
+            inactive_reasons[app] = reason
+            if path.name in reason:
+                drift_warnings.append(f"{label}: {reason}")
+            else:
+                drift_warnings.append(f"{label}: {reason} ({path})")
+
     for app in VALID_APPS:
         pid = effective.per_app[app]
         src = effective.per_app_source[app]
         pal = catalog.palettes[pid]
         state = _probe_target_state(ctx, app, pal, effective.t3_base, warnings)
+        if state == "synced" and app in inactive_reasons:
+            state = "inactive"
         rows.append((app, pid, src, state))
 
     # Ghostty macOS competing config check
@@ -949,20 +977,7 @@ def collect_status_diagnostics(
         if xdg_alt.exists():
             warnings.append(f"Ghostty: {xdg_alt} exists alongside ~/.config/ghostty/config")
 
-    # Active-theme drift checks (installed apps only, single source of truth)
-    drift_labels = {
-        "zed": ("Zed", ctx.zed_settings_path),
-        "sublime": ("Sublime", ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"),
-        "vscode": ("VS Code", ctx.vscode_settings_path),
-        "t3": ("T3 Code", ctx.t3_settings_path),
-    }
-    for app, (label, path) in drift_labels.items():
-        if not installed.get(app):
-            continue
-        reason, parse_warns = _detect_app_inactive(ctx, app)
-        warnings.extend(parse_warns)
-        if reason:
-            warnings.append(f"{label}: {path} ({reason})")
+    warnings.extend(drift_warnings)
 
     # T3-specific folder hygiene checks (32-theme cap, legacy symlink / active drift)
     if installed["t3"] and ctx.t3_themes_dir.is_dir():
