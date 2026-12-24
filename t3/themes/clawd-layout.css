@@ -499,15 +499,15 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) + div:has(> :is([data-slot=b
   transition: color 0.15s, background-color 0.15s, text-decoration-color 0.15s;
 }
 h1 [data-draft-project-trigger] {
-  color: var(--pk, var(--o)) !important;
+  color: var(--o) !important;
   font-weight: 500 !important;
   text-decoration: underline dotted 2px !important;
-  text-decoration-color: color-mix(in srgb, var(--pk, var(--o)) 45%, transparent) !important;
+  text-decoration-color: color-mix(in srgb, var(--o) 45%, transparent) !important;
   text-underline-offset: 0.14em !important;
   &:hover,
   &[data-popup-open] {
     text-decoration-style: solid !important;
-    text-decoration-color: var(--pk, var(--o)) !important;
+    text-decoration-color: var(--o) !important;
   }
 }
 p > [data-draft-project-trigger] {

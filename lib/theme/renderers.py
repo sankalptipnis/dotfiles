@@ -703,6 +703,22 @@ def _lookup_palette_color(palette: Palette, ref: Tuple[str, str]) -> str:
     return palette.ansi[key]
 
 
+def _minify_t3_css(css: str) -> str:
+    """Safely minify base CSS at compose time without touching quoted strings or calc(+/-)."""
+    parts = re.split(r"(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')", css)
+    out: List[str] = []
+    for idx, part in enumerate(parts):
+        if idx % 2 == 1:
+            out.append(part)
+        else:
+            s = re.sub(r"\s+", " ", part)
+            s = re.sub(r"\s*([{};:,>~])\s*", r"\1", s)
+            s = s.replace(" !important", "!important")
+            s = s.replace(";}", "}")
+            out.append(s)
+    return "".join(out).strip()
+
+
 def _validate_t3_css(css: str) -> None:
     if len(css) > T3_MAX_CSS_CHARS:
         raise RenderError(
@@ -787,11 +803,11 @@ def render_t3(
     canvas_hex = raw_canvas.upper() if isinstance(raw_canvas, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", raw_canvas) else "#191919"
     needs_border = contrast_ratio(palette.ui["bg"], canvas_hex) < T3_CODEBLOCK_MIN_CONTRAST
 
-    # Strip any prior dot-theme block before appending fresh rules
+    # Strip any prior dot-theme block, minify base CSS for compact output, and append fresh rules
     base_css_raw = base_data.get("css", "")
     if not isinstance(base_css_raw, str):
         raise RenderError(f"t3_base '{base_id}': 'css' must be a string")
-    cleaned_base_css = _DOT_BLOCK_RE.sub("", base_css_raw).rstrip()
+    cleaned_base_css = _minify_t3_css(_DOT_BLOCK_RE.sub("", base_css_raw))
     injected_css = _build_t3_injected_css(palette, needs_codeblock_border=needs_border)
     composed_css = f"{cleaned_base_css}\n{injected_css}" if cleaned_base_css else injected_css
     _validate_t3_css(composed_css)
