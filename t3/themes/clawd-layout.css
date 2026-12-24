@@ -43,6 +43,9 @@ svg.lucide {
 }
 [data-thread-details-card] {
   border-radius: 12px !important;
+  & section {
+    border-top-color: rgba(255, 255, 255, 0.1) !important;
+  }
 }
 ::-webkit-scrollbar {
   width: 10px;
