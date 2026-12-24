@@ -703,16 +703,25 @@ def _lookup_palette_color(palette: Palette, ref: Tuple[str, str]) -> str:
     return palette.ansi[key]
 
 
+_CSS_TOKEN_RE = re.compile(
+    r"(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|url\([^)'\"]*\))|(/\*[\s\S]*?\*/)"
+)
+_CSS_PROTECT_RE = re.compile(r"(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|url\([^)'\"]*\))")
+
+
 def _minify_t3_css(css: str) -> str:
-    """Safely minify base CSS at compose time without touching quoted strings or calc(+/-)."""
-    parts = re.split(r"(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')", css)
+    """Safely minify base CSS at compose time without breaking selectors, strings, url(), or calc(+/-)."""
+    no_comments = _CSS_TOKEN_RE.sub(lambda m: m.group(1) if m.group(1) is not None else "", css)
+    parts = _CSS_PROTECT_RE.split(no_comments)
     out: List[str] = []
     for idx, part in enumerate(parts):
         if idx % 2 == 1:
             out.append(part)
         else:
             s = re.sub(r"\s+", " ", part)
-            s = re.sub(r"\s*([{};:,>~])\s*", r"\1", s)
+            # Never strip whitespace BEFORE `:` — in selectors (`a :has(...)`, `& :is(...)`) it is the descendant combinator.
+            s = re.sub(r"\s*([{};,>~])\s*", r"\1", s)
+            s = re.sub(r":\s+", ":", s)
             s = s.replace(" !important", "!important")
             s = s.replace(";}", "}")
             out.append(s)

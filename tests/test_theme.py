@@ -328,6 +328,11 @@ class T3TwoLayerCompositionTests(unittest.TestCase):
                 self.assertEqual(parsed.get("variants"), base_data.get("variants"))
                 self.assertIn("calc(100vw - 24px)", parsed["css"])
                 self.assertIn("calc(env(safe-area-inset-bottom) + 1.25rem)", parsed["css"])
+                # Descendant combinators before pseudo-classes (:has / :is) must survive minification
+                self.assertIn('[data-slot=sidebar] :has(>div>div.shrink-0>[aria-label="New thread"])', parsed["css"])
+                self.assertIn('[data-slot=sidebar] :is([aria-label="Go back"],[aria-label="Go forward"])', parsed["css"])
+                self.assertIn("& :is(.tabular-nums,time)", parsed["css"])
+                self.assertIn("[data-chat-composer-form] :is(button[type=submit],button.isolate.rounded-full)", parsed["css"])
                 self.assertEqual(parsed["colors"]["codeBackground"], pal.ui["bg"])
                 self.assertEqual(parsed["colors"]["codeForeground"], pal.ui["fg"])
                 self.assertEqual(parsed["colors"]["terminalBackground"], pal.ui["bg"])
