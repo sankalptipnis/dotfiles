@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -55,10 +56,12 @@ from theme.palettes import (  # noqa: E402
 from theme.picker import (  # noqa: E402
     FOLLOW_MAIN_ROW,
     PreviewTransaction,
+    _clip_ansi,
     _vis_len,
     build_osc_palette_seq,
     detect_osc_mode,
     parse_key_bytes,
+    read_key,
     render_picker_frame,
     run_picker,
 )
@@ -1209,8 +1212,6 @@ class TabbedPickerTests(unittest.TestCase):
             self.assertTrue(any("t3-clawd-custom.json" in w for w in warns_clawd))
 
     def test_uninstalled_apps_skipped_and_unchanged_reasons_displayed(self) -> None:
-        from theme.cli import _print_results
-
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td, installed_apps=False)
             cat = load_catalog(repo, ctx.xdg_config_home)
@@ -1295,6 +1296,156 @@ class TabbedPickerTests(unittest.TestCase):
                     if show_help:
                         self.assertIn("Quick Guide", frame)
                         self.assertIn("Space", frame)
+                        self.assertIn("Backspace", frame)
+
+            # Tiny terminal (40x10) fits exact bounds without inflating to 56x16
+            tiny = render_picker_frame(
+                ordered_ids=ordered,
+                catalog=cat,
+                tab_idx=0,
+                cursor=0,
+                main_palette_id="dracula",
+                exceptions={},
+                size=(40, 10),
+            )
+            tiny_lines = tiny[len("\x1b[H") :].split("\n")
+            self.assertEqual(len(tiny_lines), 10)
+            for idx, ln in enumerate(tiny_lines):
+                self.assertEqual(_vis_len(ln), 40, f"tiny width mismatch row {idx}")
+            self.assertIn("resize", tiny.lower())
+
+            # _clip_ansi resets SGR before ellipsis so styles never bleed into padding
+            clipped = _clip_ansi("\x1b[48;2;255;0;0mabcdefghij", 6)
+            self.assertEqual(_vis_len(clipped), 6)
+            self.assertIn("\x1b[0m…", clipped)
+
+            # Active tab stays visible even with 7 long exceptions at 96 cols
+            many_exc = {a: "catppuccin-mocha-transparent" for a in VALID_APPS}
+            f_t3 = render_picker_frame(
+                ordered_ids=ordered,
+                catalog=cat,
+                tab_idx=7,  # t3
+                cursor=0,
+                main_palette_id="dracula",
+                exceptions=many_exc,
+                size=(96, 26),
+            )
+            self.assertIn("‹ t3", f_t3)
+
+    def test_wakeup_pipe_backspace_unstage_failed_save_and_summary_accuracy(self) -> None:
+        # 1) Wakeup pipe unblocks read_key immediately on signal (PEP 475 fix)
+        in_r, in_w = os.pipe()
+        wk_r, wk_w = os.pipe()
+        try:
+            os.set_blocking(wk_r, False)
+            os.set_blocking(wk_w, False)
+            os.write(wk_w, b"\x02")
+            t0 = time.monotonic()
+            res_k = read_key(in_r, 5.0, wakeup_fd=wk_r)
+            elapsed = time.monotonic() - t0
+            self.assertIsNone(res_k)
+            self.assertLess(elapsed, 0.5)
+        finally:
+            for fd_x in (in_r, in_w, wk_r, wk_w):
+                os.close(fd_x)
+
+        self.assertEqual(parse_key_bytes(b"\x7f"), "unstage")
+        self.assertEqual(parse_key_bytes(b"\x08"), "unstage")
+
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            ctx.t3_userdata_dir.mkdir(parents=True)
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            seed = load_shared_config(shared_config_path(repo))
+            eff0 = resolve_effective(seed, SelectionDoc(), cat, local_exists=False)
+            apply_effective(ctx, eff0, cat, apps=["zed", "t3"])
+            orig_zed = ctx.zed_theme_path.read_bytes()
+
+            # 2) No-op Enter on fresh machine following seed does NOT create theme.toml
+            with mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(
+                    run_picker(
+                        ctx,
+                        stdout=io.StringIO(),
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: "enter",
+                    ),
+                    0,
+                )
+            self.assertFalse(local_config_path(ctx.xdg_config_home).exists())
+
+            # 3) Backspace unstages current tab while preserving other staged tabs,
+            #    and completion summary reports the actual changed tab (`zed`), not unchanged `t3`
+            seq = iter([
+                "tab:4", "down", "select",     # stage zed -> blume
+                "tab:7", "end", "select",      # stage t3 -> last
+                "unstage",                     # Backspace: unstage t3 back to follow main
+                "enter",                       # Enter while focused on unchanged t3 -> commits zed=blume
+            ])
+            cap = io.StringIO()
+            with mock.patch("sys.stdout", cap):
+                self.assertEqual(
+                    run_picker(
+                        ctx,
+                        stdout=io.StringIO(),
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: next(seq, "cancel"),
+                    ),
+                    0,
+                )
+            d_after, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(d_after.apps_dict(), {"zed": "blume"})
+            self.assertIn("zed", cap.getvalue())
+            self.assertNotIn("t3 → follows main", cap.getvalue())
+
+            # 4) Failed save_local_config rolls back live preview files AND terminal OSC
+            apply_effective(ctx, eff0, cat, apps=["zed"])
+            orig_zed2 = ctx.zed_theme_path.read_bytes()
+            keys_fail = iter(["tab:4", "down", None, "enter"])
+            ticks_fail = iter([0.0, 0.0, 0.5, 0.5, 1.0])
+            tty_out = io.StringIO()
+            err_buf = io.StringIO()
+            with mock.patch("theme.picker.save_local_config", side_effect=ThemeIOError("disk full")):
+                with mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(ticks_fail, 5.0)):
+                    with mock.patch("sys.stderr", err_buf):
+                        rc = run_picker(
+                            ctx,
+                            stdout=tty_out,
+                            env={"TERM": "xterm-256color"},
+                            read_key_fn=lambda _fd, _to: next(keys_fail, "cancel"),
+                        )
+            self.assertEqual(rc, 1)
+            self.assertIn("disk full", err_buf.getvalue())
+            self.assertEqual(ctx.zed_theme_path.read_bytes(), orig_zed2)
+
+            # 5) Malformed theme.toml blocks Enter in picker without overwriting file
+            lpath = local_config_path(ctx.xdg_config_home)
+            lpath.write_text("default = [corrupt\n", encoding="utf-8")
+            keys_mal = iter(["enter", "cancel"])
+            with mock.patch("sys.stdout", io.StringIO()):
+                rc_mal = run_picker(
+                    ctx,
+                    stdout=io.StringIO(),
+                    env={"TERM": "xterm-256color"},
+                    read_key_fn=lambda _fd, _to: next(keys_mal, "cancel"),
+                )
+            self.assertEqual(rc_mal, 0)
+            self.assertEqual(lpath.read_text(encoding="utf-8"), "default = [corrupt\n")
+
+            # 6) Symlinked preview target returns error without poisoning other targets or rollback
+            ctx.t3_active_path.unlink(missing_ok=True)
+            ctx.t3_active_path.symlink_to("/tmp/not-a-theme")
+            tx = PreviewTransaction(ctx=ctx, live_apps=("zed", "t3"))
+            tx.capture_initial()
+            errs = tx.preview_effective(
+                resolve_effective(seed, SelectionDoc(default="blume"), cat, local_exists=True),
+                catalog=cat,
+                target_apps=("zed", "t3"),
+            )
+            self.assertTrue(any("t3 preview unavailable" in e for e in errs))
+            self.assertNotEqual(ctx.zed_theme_path.read_bytes(), orig_zed)
+            tx.rollback()
+            self.assertTrue(ctx.t3_active_path.is_symlink())
 
 
 if __name__ == "__main__":

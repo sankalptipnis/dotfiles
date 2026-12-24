@@ -30,7 +30,8 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
 ### Interactive Switcher (`theme` / `theme pick`)
 - **`↑ / ↓` (`j / k`, `PgUp / PgDn`, `g / G`)** — Browse palettes with debounced live preview (`zed`, `sublime`, `t3`, and local terminal OSC where applicable).
 - **`← / →` (`h / l`, `Tab`, `0–7`)** — Switch between **`Main`** (`0`) and any individual app tab (`1–7`). App tabs include Row 0 **`↩ Follow main (<main>)`** to drop an exception.
-- **`Space`** — Stage the active tab's selection and **stay open** to edit more tabs (staged tabs show `+` in green and keep their live preview across tab switches).
+- **`Space`** — Stage the active tab's selection (`+`) and **stay open** to edit more tabs (staged tabs keep their live preview across tab switches while `*` stays on the saved choice).
+- **`Backspace`** — Unstage the current tab back to its saved (`*`) choice without losing other staged tabs.
 - **`Enter`** — Save all staged choices **plus** the active tab to `~/.config/dot/theme.toml`, apply to installed targets, and exit.
 - **`Esc` / `q` / `Ctrl-C`** — Cancel everything: leaves `~/.config/dot/theme.toml` untouched and rolls back every live-previewed file and terminal OSC color.
 - **`?`** — Quick guide overlay.
@@ -56,7 +57,8 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
   - `(own theme: <id>)` — kept on a per-app exception
   - `(already on <id>)` — already matched the target palette
   - `(not installed)` — skipped because the app isn't installed on this machine
-- Cyan **`→ Reload`** — OS-aware reload hints (`Cmd+Shift+,` on macOS, `Ctrl+Shift+,` on Linux) shown only when an installed app changed and couldn't auto-reload.
+- Yellow **`! Inactive`** — installed apps whose `global-theme` file was written, but the app itself isn't currently configured for **`Global Theme`** (also shown as a `!` tab badge inside `theme`).
+- Cyan **`→ Reload`** — OS-aware reload hints (`Cmd+Shift+,` on macOS, `Ctrl+Shift+,` on Linux, `Shell (apply_palette)` when T3 reloads alongside `shell`) shown only when needed.
 
 ---
 
@@ -69,8 +71,8 @@ Every app's Git-tracked config points once at **`Global Theme`** / **`global-the
 | **`ghostty`** | `~/.config/ghostty/themes/global-theme` (included by `ghostty/config`) | `ghostty` binary or `Ghostty.app` | Auto-reloads via `SIGUSR2` on Ghostty 1.2+; otherwise prints reload shortcut |
 | **`shell`** | `~/.config/dot/palette.sh` (sourced by `shell/.palette.sh`) | Always available | Live OSC 4 in picker & new shells; run `apply_palette` in existing shells |
 | **`bat`** | `~/.config/bat/themes/global-theme.tmTheme`, `~/.cache/bat/themes.bin`, `~/.config/bat/config`, `~/.config/dot/delta.gitconfig` | `bat` / `batcat` binary (`delta` wired independently if present) | Rebuilds `bat cache --build` automatically; takes effect immediately |
-| **`zed`** | `~/.config/zed/themes/global-theme.json` | `zed` / `zeditor` binary, `Zed.app`, `~/.local/zed.app`, or Flatpak `dev.zed.Zed` | Live-reloads immediately |
-| **`sublime`** | `Packages/Dot/global-theme.sublime-color-scheme` + `Packages/Dot/Preferences.sublime-settings` | `subl` / `sublime_text`, `Sublime Text.app`, `/opt/sublime_text`, or Flatpak | Live-reloads immediately *(unless `Packages/User/Preferences.sublime-settings` hardcodes `color_scheme`; `theme status` checks this)* |
+| **`zed`** | `~/.config/zed/themes/global-theme.json` | `zed` / `zeditor` binary, `Zed.app`, or `~/.local/zed.app` | Live-reloads immediately |
+| **`sublime`** | `Packages/Dot/global-theme.sublime-color-scheme` + `Packages/Dot/Preferences.sublime-settings` | `subl` / `sublime_text`, `Sublime Text.app`, or `/opt/sublime_text` | Live-reloads immediately *(unless `Packages/User/Preferences.sublime-settings` hardcodes `color_scheme`; flagged as `! Inactive`)* |
 | **`vscode`** | Installs local VSIX `dot.dot-theme` once, then updates `themes/global-theme.json` in place | `code` CLI (reports `code CLI not in PATH` if `.app` exists without CLI) | Best-effort `_watch: true`; run `Developer: Reload Window` if needed |
 | **`t3`** | `~/.t3/userdata/themes/global-theme.json` (regular file, `O_NOFOLLOW`-safe) | `${T3CODE_HOME:-~/.t3}/userdata` directory | Live-reloads immediately via T3 server folder watcher |
 
@@ -104,11 +106,11 @@ Each machine running T3 Code runs a **server (environment)** that serves one or 
 ### How `bin/theme` Composes `global-theme.json`
 - **`bin/theme` only writes `~/.t3/userdata/themes/global-theme.json`** — it never edits `settings.json`, never runs `t3 theme set`, and never touches other theme files.
 - **Stay on `Global Theme` in T3 Code** (set once via `t3 theme set global-theme` or Settings → Theme) so every palette switch live-reloads automatically.
-- **Two-layer composition:** `bin/theme` starts from a complete, standalone dark T3 theme — by default [`t3/themes/t3-clawd-custom.json`](../t3/themes/t3-clawd-custom.json) (whose 8 layout CSS sections are mirrored in human-readable [`t3/themes/clawd-layout.css`](../t3/themes/clawd-layout.css)), or another base selected via `theme t3-base <id>` — leaves its entire UI, light variant, and layout CSS intact, and **only** injects:
+- **Two-layer composition:** `bin/theme` starts from a complete, standalone dark T3 theme — by default [`t3/themes/t3-clawd-custom.json`](../t3/themes/t3-clawd-custom.json) (whose 8 layout CSS sections are mirrored in human-readable [`t3/themes/clawd-layout.css`](../t3/themes/clawd-layout.css)), or another base selected via `theme t3-base <id>` — leaves its entire dark UI and layout CSS intact (compose-time minified), and **only** injects:
   1. The **6 embedded color keys** (`codeBackground`, `codeForeground`, `terminalBackground`, `terminalForeground`, `terminalCursor`, `terminalSelection`).
   2. The **3 dark diff override variables** (`--diffs-addition/deletion/modified-color-override`).
   3. A regenerated **`syntax.dark`** token table (forward-compatible for native published-theme syntax support).
-  4. A delimited **`/* >>> bin/theme:global-theme <<< */` CSS block** remapping Shiki chat code-block & diff token colors (plus a subtle code-block border when `ui.bg` vs. base canvas contrast `< 1.06`).
+  4. A delimited **`/* dot-theme:start */` … `/* dot-theme:end */` CSS block** remapping Shiki chat code-block & diff token colors (plus a subtle code-block border when `ui.bg` vs. base canvas contrast `< 1.06`).
 - **Editing T3 Clawd UI/layout:** Always edit [`t3/themes/t3-clawd-custom.json`](../t3/themes/t3-clawd-custom.json) (and keep [`t3/themes/clawd-layout.css`](../t3/themes/clawd-layout.css) in sync — verified by `tests/test_theme.py`), then run **`bin/theme apply --app t3`**. **Never** hand-edit `~/.t3/userdata/themes/global-theme.json`, because `bin/theme` overwrites it on every run.
 - **Note on Shadow DOM viewers:** Chat markdown code blocks recolor live via Shiki CSS rules; T3's `@pierre/diffs` files/diff viewer renders inside Shadow DOM where `codeBackground` updates live via CSS custom properties while syntax tokens await native published `syntax` loading in T3 Nightly.
 
