@@ -253,7 +253,7 @@ def _print_results(
 
     if inactive_rows:
         inact_names = ", ".join(a for a, _ in inactive_rows)
-        inact_note = _style("(not on 'Dot Active')", _DIM)
+        inact_note = _style("(not on 'Global Theme')", _DIM)
         print(
             f"  {_style('!', _YELLOW, _BOLD)} {_style('Inactive', _YELLOW, _BOLD)}   "
             f"{inact_names} {inact_note}"

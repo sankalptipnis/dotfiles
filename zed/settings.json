@@ -9,7 +9,7 @@
   "theme": {
     "mode": "system",
     "light": "One Light",
-    "dark": "Dot Active"
+    "dark": "Global Theme"
   },
   "autosave": "on_focus_change",
   "ensure_final_newline_on_save": true,

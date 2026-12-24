@@ -326,7 +326,7 @@ class T3TwoLayerCompositionTests(unittest.TestCase):
                 self.assertLessEqual(len(rendered.encode("utf-8")), T3_BETA_WARN_BYTES)
 
                 parsed = json.loads(rendered)
-                self.assertEqual(parsed["name"], "Dot Active")
+                self.assertEqual(parsed["name"], "Global Theme")
                 self.assertEqual(parsed["colors"]["canvas"], "#191919")
                 self.assertEqual(parsed["colors"]["sidebar"], "#1F1F1F")
                 self.assertEqual(parsed["colors"]["accent"], "#D97757")
@@ -377,7 +377,7 @@ class T3TwoLayerCompositionTests(unittest.TestCase):
                 self.assertIn(key, getattr(pal, tbl))
 
     def test_t3_base_validation_and_default_synthetic_base(self) -> None:
-        for bad in ("dot-active", "system", "light", "dark", "../evil", "a" * 49, "BadCase"):
+        for bad in ("global-theme", "system", "light", "dark", "../evil", "a" * 49, "BadCase"):
             with self.assertRaises(ConfigError):
                 validate_t3_base_id(bad)
 
@@ -432,24 +432,24 @@ class TargetsAndCLITests(unittest.TestCase):
             self.assertIn("PALETTE=(", sh)
 
             tm = plistlib.loads(render_tmtheme(pal))
-            self.assertEqual(tm["name"], "Dot Active")
+            self.assertEqual(tm["name"], "Global Theme")
 
             zed = json.loads(render_zed(pal))
             self.assertNotIn("players", zed)
             self.assertIn("players", zed["themes"][0]["style"])
-            self.assertEqual(zed["themes"][0]["name"], "Dot Active")
+            self.assertEqual(zed["themes"][0]["name"], "Global Theme")
 
             sub_scheme = json.loads(render_sublime_scheme(pal))
-            self.assertEqual(sub_scheme["name"], "Dot Active")
+            self.assertEqual(sub_scheme["name"], "Global Theme")
             sub_prefs = json.loads(render_sublime_prefs())
-            self.assertEqual(sub_prefs["color_scheme"], "Packages/Dot/dot-active.sublime-color-scheme")
+            self.assertEqual(sub_prefs["color_scheme"], "Packages/Dot/global-theme.sublime-color-scheme")
 
             vsix = build_vscode_vsix(pal)
             with zipfile.ZipFile(io.BytesIO(vsix), "r") as zf:
                 names = set(zf.namelist())
                 self.assertEqual(
                     names,
-                    {"[Content_Types].xml", "extension.vsixmanifest", "extension/package.json", "extension/themes/dot-active.json"},
+                    {"[Content_Types].xml", "extension.vsixmanifest", "extension/package.json", "extension/themes/global-theme.json"},
                 )
                 pkg = json.loads(zf.read("extension/package.json"))
                 self.assertTrue(pkg["contributes"]["themes"][0]["_watch"])
@@ -466,7 +466,7 @@ class TargetsAndCLITests(unittest.TestCase):
 
             bat_cfg_file.write_text("--style=plain\n", encoding="utf-8")
             ctx.delta_gitconfig_path.parent.mkdir(parents=True)
-            ctx.delta_gitconfig_path.write_text(f"{BAT_MANAGED_HEADER}\n[delta]\n\tsyntax-theme = dot-active\n", encoding="utf-8")
+            ctx.delta_gitconfig_path.write_text(f"{BAT_MANAGED_HEADER}\n[delta]\n\tsyntax-theme = global-theme\n", encoding="utf-8")
 
             def fake_run(argv):
                 cmd = argv[0]
@@ -478,7 +478,7 @@ class TargetsAndCLITests(unittest.TestCase):
                     if argv[1:] == ["--cache-dir"]:
                         return subprocess.CompletedProcess(argv, 0, str(bat_cache_dir) + "\n", "")
                     if argv[1:] == ["--list-themes"]:
-                        return subprocess.CompletedProcess(argv, 0, "Monokai Extended\ndot-active\n", "")
+                        return subprocess.CompletedProcess(argv, 0, "Monokai Extended\nglobal-theme\n", "")
                     if argv[1:] == ["cache", "--build"]:
                         (bat_cache_dir / "themes.bin").write_bytes(b"cache")
                         return subprocess.CompletedProcess(argv, 0, "", "")
@@ -500,14 +500,14 @@ class TargetsAndCLITests(unittest.TestCase):
 
             def fake_run_ok(argv):
                 if argv[0] == "/fake/delta":
-                    return subprocess.CompletedProcess(argv, 0, "dark\tDracula\ndark\tdot-active\n", "")
+                    return subprocess.CompletedProcess(argv, 0, "dark\tDracula\ndark\tglobal-theme\n", "")
                 return fake_run(argv)
 
             ctx.run_cmd = fake_run_ok
             res2 = apply_effective(ctx, eff, cat, apps=["bat"])[0]
             self.assertEqual(res2.status, "applied")
             self.assertTrue(ctx.delta_gitconfig_path.is_file())
-            self.assertIn("syntax-theme = dot-active", ctx.delta_gitconfig_path.read_text(encoding="utf-8"))
+            self.assertIn("syntax-theme = global-theme", ctx.delta_gitconfig_path.read_text(encoding="utf-8"))
 
     def test_vscode_install_and_inplace_update(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -529,7 +529,7 @@ class TargetsAndCLITests(unittest.TestCase):
                         ext_dir.mkdir(parents=True, exist_ok=True)
                         (ext_dir / "themes").mkdir(exist_ok=True)
                         (ext_dir / "package.json").write_bytes(zf.read("extension/package.json"))
-                        (ext_dir / "themes" / "dot-active.json").write_bytes(zf.read("extension/themes/dot-active.json"))
+                        (ext_dir / "themes" / "global-theme.json").write_bytes(zf.read("extension/themes/global-theme.json"))
                     installed["done"] = True
                     return subprocess.CompletedProcess(argv, 0, "installed\n", "")
                 return subprocess.CompletedProcess(argv, 1, "", "unexpected")
@@ -547,7 +547,7 @@ class TargetsAndCLITests(unittest.TestCase):
             r2 = apply_effective(ctx, eff2, cat, apps=["vscode"])[0]
             self.assertEqual(r2.status, "applied")
             self.assertEqual(install_calls["count"], 1)
-            theme_data = json.loads((ext_dir / "themes" / "dot-active.json").read_text(encoding="utf-8"))
+            theme_data = json.loads((ext_dir / "themes" / "global-theme.json").read_text(encoding="utf-8"))
             self.assertEqual(theme_data["colors"]["editor.background"], cat.palettes["dracula"].ui["bg"])
 
     def test_ghostty_sigusr2_gated_on_version_1_2(self) -> None:
@@ -655,7 +655,7 @@ class TargetsAndCLITests(unittest.TestCase):
             self.assertIn("Mariana", results["sublime"].inactive_reason)
             self.assertIn("Default Dark Modern", results["vscode"].inactive_reason)
             self.assertIn("monokai", results["t3"].inactive_reason)
-            # Suppress misleading VS Code reload hint when VS Code isn't on Dot Active
+            # Suppress misleading VS Code reload hint when VS Code isn't on Global Theme
             self.assertEqual(results["vscode"].hints, ())
 
             # Compact CLI summary groups inactive apps cleanly (no false green Updated)
@@ -694,11 +694,11 @@ class TargetsAndCLITests(unittest.TestCase):
                 inactive_apps=inact_map,
                 size=(120, 32),
             )
-            self.assertIn("Not on 'Dot Active'", f_sub)
+            self.assertIn("Not on 'Global Theme'", f_sub)
             for idx, ln in enumerate(f_sub[len("\x1b[H") :].split("\n")):
                 self.assertEqual(_vis_len(ln), 120, f"width mismatch row {idx}")
 
-            # Second apply (file already exists) still flags T3 when defaultTheme != dot-active
+            # Second apply (file already exists) still flags T3 when defaultTheme != global-theme
             r_t3_again = apply_effective(ctx, eff, cat, apps=["t3"])[0]
             self.assertIn("monokai", r_t3_again.inactive_reason)
 
@@ -708,11 +708,11 @@ class TargetsAndCLITests(unittest.TestCase):
             self.assertTrue(any("VS Code:" in w for w in status_warns))
             self.assertTrue(any("T3 Code:" in w for w in status_warns))
 
-            # 2) Properly pointed at Dot Active -> zero warnings & empty inactive_reason
-            ctx.zed_settings_path.write_text('{"theme": {"mode": "system", "dark": "Dot Active"}}\n', encoding="utf-8")
+            # 2) Properly pointed at Global Theme -> zero warnings & empty inactive_reason
+            ctx.zed_settings_path.write_text('{"theme": {"mode": "system", "dark": "Global Theme"}}\n', encoding="utf-8")
             user_prefs.write_text('{"font_size": 16}\n', encoding="utf-8")
-            ctx.vscode_settings_path.write_text('{"workbench.colorTheme": "Dot Active"}\n', encoding="utf-8")
-            ctx.t3_settings_path.write_text('{"defaultTheme": "dot-active"}\n', encoding="utf-8")
+            ctx.vscode_settings_path.write_text('{"workbench.colorTheme": "Global Theme"}\n', encoding="utf-8")
+            ctx.t3_settings_path.write_text('{"defaultTheme": "global-theme"}\n', encoding="utf-8")
 
             results_ok = {r.app: r for r in apply_effective(ctx, eff, cat, apps=["zed", "sublime", "vscode", "t3"])}
             for app_name in ("zed", "sublime", "vscode", "t3"):
@@ -1067,11 +1067,11 @@ class TabbedPickerTests(unittest.TestCase):
             self.assertIn("t3", cap_out.getvalue())
             self.assertNotIn("unchanged", cap_out.getvalue())
 
-            # T3 status: leftover t3-clawd-custom.json is quiet when defaultTheme == dot-active,
+            # T3 status: leftover t3-clawd-custom.json is quiet when defaultTheme == global-theme,
             # but warns when defaultTheme == t3-clawd-custom
             ctx.t3_themes_dir.mkdir(parents=True, exist_ok=True)
             (ctx.t3_themes_dir / "t3-clawd-custom.json").write_text('{"name":"old"}\n', encoding="utf-8")
-            ctx.t3_settings_path.write_text('{"defaultTheme":"dot-active"}\n', encoding="utf-8")
+            ctx.t3_settings_path.write_text('{"defaultTheme":"global-theme"}\n', encoding="utf-8")
             eff_now = resolve_effective(seed, d_multi, cat, local_exists=True)
             _, warns_dot = collect_status_diagnostics(ctx, eff_now, cat)
             self.assertFalse(any("t3-clawd-custom.json" in w for w in warns_dot))

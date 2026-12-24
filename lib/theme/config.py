@@ -22,7 +22,7 @@ VALID_APPS: Tuple[str, ...] = (
 VALID_APP_SET = frozenset(VALID_APPS)
 FALLBACK_PALETTE_ID = "monokai-pro"
 DEFAULT_T3_BASE = "t3-clawd-custom"
-RESERVED_T3_BASE_IDS = frozenset({"dot-active", "system", "light", "dark"})
+RESERVED_T3_BASE_IDS = frozenset({"global-theme", "dot-active", "system", "light", "dark"})
 
 SEED_TOP_KEYS = frozenset({"default", "t3_base"})
 LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "apps"})

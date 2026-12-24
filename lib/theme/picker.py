@@ -461,7 +461,7 @@ def _build_diff_preview(pal: Palette, inner_w: int) -> List[str]:
             del_bg,
         ),
         _fill(
-            f" {_fg(s['added'])}86 +     tmp = mkstemp(prefix={st}\".dot-active.\"{_fg(s['added'])}, suffix={st}\".tmp\"{_fg(s['added'])})",
+            f" {_fg(s['added'])}86 +     tmp = mkstemp(prefix={st}\".global-theme.\"{_fg(s['added'])}, suffix={st}\".tmp\"{_fg(s['added'])})",
             inner_w,
             add_bg,
         ),
@@ -850,7 +850,7 @@ def _build_impact_line(
 
     if tab_app in inactive:
         return (
-            f" {_fg(s['warning'])}{_BOLD}! Not on 'Dot Active'{_RESET} "
+            f" {_fg(s['warning'])}{_BOLD}! Not on 'Global Theme'{_RESET} "
             f"{_fg(u['fg_muted'])}— {inactive[tab_app]}{staged_suffix}"
         )
 

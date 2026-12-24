@@ -56,4 +56,4 @@ keybind = super+right=text:\x05
 keybind = super+backspace=text:\x15
 
 # ─── Dynamic Theme Override (`bin/theme`) ────────────────────────────────────
-config-file = ?~/.config/ghostty/themes/dot-active
+config-file = ?~/.config/ghostty/themes/global-theme

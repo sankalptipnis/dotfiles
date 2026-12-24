@@ -103,7 +103,7 @@ def safe_atomic_write(
     if allow_repo_path is None:
         ensure_not_under_repo(path, repo_root)
 
-    fd, tmp_name = tempfile.mkstemp(prefix=".dot-active.", suffix=".tmp", dir=str(path.parent))
+    fd, tmp_name = tempfile.mkstemp(prefix=".global-theme.", suffix=".tmp", dir=str(path.parent))
     tmp_path = Path(tmp_name)
     try:
         try:

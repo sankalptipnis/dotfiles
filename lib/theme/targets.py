@@ -110,7 +110,7 @@ class TargetContext:
 
     @property
     def ghostty_theme_path(self) -> Path:
-        return self.xdg_config_home / "ghostty" / "themes" / "dot-active"
+        return self.xdg_config_home / "ghostty" / "themes" / "global-theme"
 
     @property
     def shell_palette_path(self) -> Path:
@@ -123,7 +123,7 @@ class TargetContext:
 
     @property
     def zed_theme_path(self) -> Path:
-        return self.xdg_config_home / "zed" / "themes" / "dot-active.json"
+        return self.xdg_config_home / "zed" / "themes" / "global-theme.json"
 
     @property
     def zed_settings_path(self) -> Path:
@@ -147,7 +147,7 @@ class TargetContext:
 
     @property
     def sublime_scheme_path(self) -> Path:
-        return self.sublime_dot_dir / "dot-active.sublime-color-scheme"
+        return self.sublime_dot_dir / "global-theme.sublime-color-scheme"
 
     @property
     def sublime_prefs_path(self) -> Path:
@@ -163,7 +163,7 @@ class TargetContext:
 
     @property
     def t3_active_path(self) -> Path:
-        return self.t3_themes_dir / "dot-active.json"
+        return self.t3_themes_dir / "global-theme.json"
 
     @property
     def t3_settings_path(self) -> Path:
@@ -245,9 +245,9 @@ def resolve_t3_base(
 
         local_cand = ctx.t3_themes_dir / f"{bid}.json"
         if local_cand.exists() or local_cand.is_symlink():
-            # Reject if alias resolves to dot-active.json itself
+            # Reject if alias resolves to global-theme.json itself
             if os.path.realpath(str(local_cand)) == os.path.realpath(str(ctx.t3_active_path)):
-                raise ValueError("t3_base cannot resolve to dot-active.json")
+                raise ValueError("t3_base cannot resolve to global-theme.json")
             return _load_t3_base_file(local_cand, ctx.t3_themes_dir), "local"
         return None
 
@@ -453,18 +453,18 @@ def _detect_zed_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
         return "", []
     theme = parsed.get("theme")
     if isinstance(theme, str):
-        if theme != "Dot Active":
-            return f"using {theme!r} — select 'Dot Active' in Zed", []
+        if theme != "Global Theme":
+            return f"using {theme!r} — select 'Global Theme' in Zed", []
         return "", []
     if isinstance(theme, dict):
         mode = theme.get("mode", "system")
         if mode == "light":
-            return "theme.mode is 'light' — switch Zed to 'Dot Active'", []
+            return "theme.mode is 'light' — switch Zed to 'Global Theme'", []
         dark = theme.get("dark")
-        if dark != "Dot Active":
-            return f"using {dark!r} — select 'Dot Active' in Zed", []
+        if dark != "Global Theme":
+            return f"using {dark!r} — select 'Global Theme' in Zed", []
         return "", []
-    return "theme not set to 'Dot Active' — select 'Dot Active' in Zed", []
+    return "theme not set to 'Global Theme' — select 'Global Theme' in Zed", []
 
 
 def _detect_sublime_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
@@ -478,7 +478,7 @@ def _detect_sublime_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
         return "", [f"Sublime: could not parse {user_prefs} ({exc})"]
     if isinstance(parsed, dict) and "color_scheme" in parsed:
         cs = parsed["color_scheme"]
-        if isinstance(cs, str) and cs.endswith("dot-active.sublime-color-scheme"):
+        if isinstance(cs, str) and cs.endswith("global-theme.sublime-color-scheme"):
             return "", []
         short_cs = (
             Path(cs).stem
@@ -501,10 +501,10 @@ def _detect_vscode_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
     if not isinstance(parsed, dict):
         return "", []
     ct = parsed.get("workbench.colorTheme")
-    if ct != "Dot Active":
+    if ct != "Global Theme":
         if ct is None:
-            return "workbench.colorTheme not set — select 'Dot Active' in VS Code", []
-        return f"using {ct!r} — select 'Dot Active' in VS Code", []
+            return "workbench.colorTheme not set — select 'Global Theme' in VS Code", []
+        return f"using {ct!r} — select 'Global Theme' in VS Code", []
     return "", []
 
 
@@ -516,14 +516,14 @@ def _detect_t3_inactive(ctx: TargetContext) -> Tuple[str, List[str]]:
         settings = json.loads(ctx.t3_settings_path.read_text(encoding="utf-8"))
     except Exception:
         return "", []
-    if isinstance(settings, dict) and settings.get("defaultTheme") != "dot-active":
+    if isinstance(settings, dict) and settings.get("defaultTheme") != "global-theme":
         dt = settings.get("defaultTheme")
-        return f"server defaultTheme is {dt!r} — select 'Dot Active' in T3 Settings -> Theme", []
+        return f"server defaultTheme is {dt!r} — select 'Global Theme' in T3 Settings -> Theme", []
     return "", []
 
 
 def detect_inactive_apps(ctx: TargetContext) -> Dict[str, str]:
-    """Return `{app: short_reason}` for installed apps currently not using 'Dot Active'."""
+    """Return `{app: short_reason}` for installed apps currently not using 'Global Theme'."""
     inactive: Dict[str, str] = {}
     if _is_zed_installed(ctx):
         reason, _ = _detect_zed_inactive(ctx)
@@ -757,7 +757,7 @@ def _apply_vscode(ctx: TargetContext, palette: Palette, *, include_hints: bool =
             detail=f"located extension at {ext_dir} does not match expected {VSCODE_EXTENSION_ID} manifest",
         )
 
-    theme_path = ext_dir / "themes" / "dot-active.json"
+    theme_path = ext_dir / "themes" / "global-theme.json"
     theme_bytes = render_vscode_theme(palette).encode("utf-8")
     changed = safe_atomic_write(theme_path, theme_bytes, repo_root=ctx.repo_root)
     inactive_reason, warnings = _detect_vscode_inactive(ctx) if include_hints else ("", [])
@@ -826,7 +826,7 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
         else None
     )
 
-    tmtheme_path = bat_config_dir / "themes" / "dot-active.tmTheme"
+    tmtheme_path = bat_config_dir / "themes" / "global-theme.tmTheme"
     tmtheme_bytes = render_tmtheme(palette)
     tm_changed = safe_atomic_write(tmtheme_path, tmtheme_bytes, repo_root=ctx.repo_root)
 
@@ -844,7 +844,7 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
                 cache_stale = True
 
     bat_themes = _bat_list_themes(ctx, bat_bin)
-    needs_rebuild = tm_changed or cache_stale or bat_themes is None or "dot-active" not in bat_themes
+    needs_rebuild = tm_changed or cache_stale or bat_themes is None or "global-theme" not in bat_themes
     rebuilt = False
     if needs_rebuild:
         build_res = ctx.run_cmd([bat_bin, "cache", "--build"])
@@ -859,8 +859,8 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
         bat_themes = _bat_list_themes(ctx, bat_bin)
 
     cfg_changed = False
-    if bat_themes is not None and "dot-active" in bat_themes:
-        bat_cfg_text = f'{BAT_MANAGED_HEADER}\n--theme="dot-active"\n'
+    if bat_themes is not None and "global-theme" in bat_themes:
+        bat_cfg_text = f'{BAT_MANAGED_HEADER}\n--theme="global-theme"\n'
         can_write_bat_cfg = True
         if bat_config_file.exists() or bat_config_file.is_symlink():
             assert_not_symlink_or_nonregular(bat_config_file)
@@ -869,7 +869,7 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
                 can_write_bat_cfg = False
                 warnings.append(
                     f"skipped writing unmanaged {bat_config_file} "
-                    f"(add '--theme=\"dot-active\"' manually or prepend '{BAT_MANAGED_HEADER}')"
+                    f"(add '--theme=\"global-theme\"' manually or prepend '{BAT_MANAGED_HEADER}')"
                 )
         if can_write_bat_cfg:
             cfg_changed = safe_atomic_write(
@@ -878,18 +878,18 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
                 repo_root=ctx.repo_root,
             )
     else:
-        warnings.append("bat --list-themes does not include 'dot-active'; skipped writing bat config")
+        warnings.append("bat --list-themes does not include 'global-theme'; skipped writing bat config")
 
     # Independently gate git-delta config on `delta --list-syntax-themes`
     delta_changed = False
     delta_bin = _find_delta(ctx)
     if delta_bin:
         delta_themes = _delta_list_themes(ctx, delta_bin)
-        if delta_themes is not None and "dot-active" in delta_themes:
+        if delta_themes is not None and "global-theme" in delta_themes:
             delta_text = (
                 f"{BAT_MANAGED_HEADER}\n"
                 "[delta]\n"
-                "\tsyntax-theme = dot-active\n"
+                "\tsyntax-theme = global-theme\n"
                 "\tdark = true\n"
             )
             delta_changed = safe_atomic_write(
@@ -899,7 +899,7 @@ def _apply_bat(ctx: TargetContext, palette: Palette) -> TargetResult:
             )
         else:
             warnings.append(
-                "delta --list-syntax-themes does not include 'dot-active' (possible bat/delta syntect mismatch)"
+                "delta --list-syntax-themes does not include 'global-theme' (possible bat/delta syntect mismatch)"
             )
             if ctx.delta_gitconfig_path.is_file() and not ctx.delta_gitconfig_path.is_symlink():
                 existing_delta = ctx.delta_gitconfig_path.read_text(encoding="utf-8", errors="replace")
@@ -1037,10 +1037,10 @@ def collect_status_diagnostics(
                     raw_dt = settings.get("defaultTheme")
                     if isinstance(raw_dt, str):
                         server_default_theme = raw_dt
-                    if server_default_theme != "dot-active":
+                    if server_default_theme != "global-theme":
                         warnings.append(
                             f"T3 Code: server defaultTheme is {server_default_theme!r} "
-                            "(per-device UI choice may differ; select 'Dot Active' in Settings -> Theme)"
+                            "(per-device UI choice may differ; select 'Global Theme' in Settings -> Theme)"
                         )
             except Exception:
                 pass
@@ -1114,7 +1114,7 @@ def _probe_target_state(
             return "missing (VSIX not installed)"
         if not _vscode_manifest_matches(ext_dir, render_vscode_package_json()):
             return "drifted (manifest)"
-        return _bytes_state(ext_dir / "themes" / "dot-active.json", render_vscode_theme(palette).encode("utf-8"))
+        return _bytes_state(ext_dir / "themes" / "global-theme.json", render_vscode_theme(palette).encode("utf-8"))
     if app == "bat":
         bat_bin = _find_bat(ctx)
         if not bat_bin:
@@ -1122,12 +1122,12 @@ def _probe_target_state(
         cfg_dir_res = ctx.run_cmd([bat_bin, "--config-dir"])
         if cfg_dir_res.returncode != 0 or not cfg_dir_res.stdout.strip():
             return "error (bat --config-dir)"
-        tm_path = Path(cfg_dir_res.stdout.strip()) / "themes" / "dot-active.tmTheme"
+        tm_path = Path(cfg_dir_res.stdout.strip()) / "themes" / "global-theme.tmTheme"
         st = _bytes_state(tm_path, render_tmtheme(palette))
         if st != "synced":
             return st
         bat_themes = _bat_list_themes(ctx, bat_bin)
-        if bat_themes is None or "dot-active" not in bat_themes:
+        if bat_themes is None or "global-theme" not in bat_themes:
             return "drifted (cache rebuild needed; run 'theme apply --app bat')"
         return "synced"
     return "unknown"
