@@ -471,6 +471,9 @@ class TargetsAndCLITests(unittest.TestCase):
             self.assertIn("players", zed["themes"][0]["style"])
 
             vsc = json.loads(render_vscode_theme(pal))
+            self.assertTrue(vsc["semanticHighlighting"])
+            self.assertEqual(vsc["semanticTokenColors"]["function"], pal.syntax["function"])
+            self.assertEqual(vsc["semanticTokenColors"]["variable"], pal.syntax["variable"])
             self.assertEqual(vsc["colors"]["statusBar.noFolderBackground"], pal.ui["bg_chrome"])
             self.assertEqual(vsc["colors"]["statusBar.debuggingBackground"], pal.ui["accent"])
             self.assertEqual(vsc["colors"]["titleBar.inactiveBackground"], pal.ui["bg_chrome"])
