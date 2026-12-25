@@ -3,7 +3,7 @@
 # ─── Typography ──────────────────────────────────────────────────────────────
 font-family = FiraCode Nerd Font
 font-size = 14
-font-thicken = true
+font-thicken = false
 font-feature = -calt
 font-feature = -liga
 font-feature = -dlig
