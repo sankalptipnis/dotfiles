@@ -120,8 +120,26 @@ Each machine running T3 Code runs a **server (environment)** that serves one or 
 ## 5. Palettes & Schema
 
 ### Built-In vs. Private Overlay
-- **Built-in (`themes/palettes/*.toml`, 12 tracked in Git):** `blume`, `catppuccin-mocha-transparent`, `classic`, `dark-modern`, `dark-plus-syntax`, `dracula`, `monokai-dark-soda`, `monokai-night`, `monokai-pro`, `monokai-pro-spectrum`, `monokai-sublime`, `panda-syntax`.
+- **Built-in (`themes/palettes/*.toml`, 12 tracked in Git):** See the provenance table below.
 - **Private local overlay (`${XDG_CONFIG_HOME:-~/.config}/dot/palettes/*.toml`, never in Git):** Licensed or personal palettes (e.g., Dracula Pro, Van Helsing, Nosferatu variants). Private IDs work everywhere locally and are blocked from `theme seed` so tracked `themes/active.toml` never breaks on another machine.
+
+### Palette Provenance & Intentional Deviations
+All 12 built-in palettes are cross-referenced against their upstream sources and guarded by automated contrast (`fg/bg ≥ 4.5`, `accent_fg/accent ≥ 3.0`, `syntax.* ≥ 3.0`) and elevation (`bg < bg_surface < bg_hover`) tests in [`tests/test_theme.py`](../tests/test_theme.py).
+
+| Palette | Upstream Source | Changes Made From Upstream |
+| :--- | :--- | :--- |
+| **`blume`** | [SunkenInTime/t3-themes (`blume.json`)](https://github.com/SunkenInTime/t3-themes/blob/main/themes/blume.json) · [t3themes.com](https://t3themes.com/themes/blume) | Converted OKLCH UI tokens to `#RRGGBB` hex (exact match on UI & syntax); added matched 16-slot ANSI palette *(upstream has no ANSI table)*. |
+| **`catppuccin-mocha-transparent`** | [catppuccin/palette (`mocha`)](https://github.com/catppuccin/palette) | Replaced Mocha's blue-tinted `#1E1E2E` base with pure neutral matte charcoal (`#1A1A1A` / `#141414`), set Catppuccin pink (`#F5C2E7`) as primary accent, kept `variable`/`parameter`/`property` calm neutral `#E7E7E7`, and built matched neutral+accent 16-slot ANSI. |
+| **`classic`** | Original local iTerm2 "Default Login Shell" profile (`shell/.palette.sh`) | Verbatim 16 ANSI slots + `#020202` bg / `#DBDBDB` fg / `#FF9200` amber cursor; syntax mapped directly from the same softened-pastel ANSI slots. |
+| **`dark-modern`** | [microsoft/vscode (`dark_modern.json` + `dark_plus.json`)](https://github.com/microsoft/vscode/tree/main/extensions/theme-defaults/themes) | Verbatim UI, syntax, and VS Code default ANSI colors *(single `keyword` slot maps all keywords to `#C586C0`; declaration `storage` `#569CD6` split queued)*. |
+| **`dark-plus-syntax`** | [tcd/dark-plus-syntax (`dark-plus-syntax-color-theme.json`)](https://github.com/tcd/dark-plus-syntax/blob/master/dist/theme/dark-plus-syntax-color-theme.json) | Verbatim UI & syntax; darkened `ansi.c0` (`#808080` → `#252526`) so ANSI black is dark, and changed `ansi.c11` (`#CE9178` → `#DCDCAA`) for a true bright yellow brighter than `c3` (`#D7BA7D`). |
+| **`dracula`** | [dracula/dracula-theme](https://github.com/dracula/dracula-theme) | Verbatim UI, syntax, and official 16 ANSI colors. |
+| **`monokai-dark-soda`** | [AdamCaviness/vs-code-theme-monokai-dark-soda](https://github.com/AdamCaviness/vs-code-theme-monokai-dark-soda/blob/master/themes/monokai-dark-soda-color-theme.json) | Verbatim core UI & syntax; adjusted `bg_surface` (`#2E2E2E`) < `bg_hover` (`#3A3A3A`) for proper elevation, replaced low-contrast diff-background hexes (`#D3201F`/`#BF3904`) with `#F92672`/`#FD971F` (≥ 3:1 foreground contrast), and added matched 16-slot ANSI *(upstream omits `terminal.ansi*`)*. |
+| **`monokai-night`** | [fabiospampinato/vscode-monokai-night (`default.json`)](https://github.com/fabiospampinato/vscode-monokai-night/blob/master/themes/default.json) | Verbatim UI, syntax, and all 16 official ANSI colors. |
+| **`monokai-pro`** | [Monokai Pro](https://monokai.pro) + [iTerm2-Color-Schemes (`Monokai Pro.itermcolors`)](https://github.com/mbadolato/iTerm2-Color-Schemes/blob/master/schemes/Monokai%20Pro.itermcolors) | Verbatim UI, syntax, and all 16 official ANSI colors. |
+| **`monokai-pro-spectrum`** | [Monokai Pro (Filter Spectrum)](https://monokai.pro) + [iTerm2-Color-Schemes (`Monokai Pro Spectrum.itermcolors`)](https://github.com/mbadolato/iTerm2-Color-Schemes/blob/master/schemes/Monokai%20Pro%20Spectrum.itermcolors) | Verbatim UI, syntax, and all 16 official ANSI colors. |
+| **`monokai-sublime`** | [jonschlinkert/sublime-monokai-extended (`Monokai Extended.tmTheme`)](https://github.com/jonschlinkert/sublime-monokai-extended) | Verbatim `#222222` UI & syntax; added 16-slot ANSI following Monokai Pro's mapping *(upstream `.tmTheme` has no ANSI table)*. |
+| **`panda-syntax`** | [tinkertrain/panda-syntax-vscode (`Panda.json`)](https://github.com/tinkertrain/panda-syntax-vscode/blob/master/dist/Panda.json) | Verbatim UI & syntax; changed `ansi.c6`/`c14` from lavender (`#B084EB`/`#BCAAFE`) → mint cyan (`#19F9D8`/`#6BFBE4`) so terminal cyan renders as cyan. |
 
 ### Palette TOML Schema
 Every palette defines four tables with uppercase 6-digit `#RRGGBB` hex values:
