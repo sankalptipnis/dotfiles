@@ -52,6 +52,7 @@ from theme.palettes import (  # noqa: E402
     contrast_ratio,
     load_catalog,
     parse_palette_file,
+    relative_luminance,
 )
 from theme.picker import (  # noqa: E402
     FOLLOW_MAIN_ROW,
@@ -218,6 +219,33 @@ class PaletteCatalogTests(unittest.TestCase):
                 },
             )
             self.assertEqual(cat.warnings, ())
+
+            # Guardrails across all tracked repo palettes: elevation order + readable contrast
+            for pid in sorted(cat.repo_ids):
+                pal = cat.palettes[pid]
+                u, s = pal.ui, pal.syntax
+                self.assertLess(
+                    relative_luminance(u["bg"]),
+                    relative_luminance(u["bg_surface"]),
+                    f"{pid}: bg_surface must be lighter than bg",
+                )
+                self.assertLess(
+                    relative_luminance(u["bg_surface"]),
+                    relative_luminance(u["bg_hover"]),
+                    f"{pid}: bg_hover must be lighter than bg_surface",
+                )
+                self.assertGreaterEqual(contrast_ratio(u["fg"], u["bg"]), 4.5, f"{pid}: fg/bg contrast")
+                self.assertGreaterEqual(
+                    contrast_ratio(u["accent_fg"], u["accent"]), 3.0, f"{pid}: accent_fg/accent contrast"
+                )
+                for tok, hx in s.items():
+                    if tok in ("comment", "punctuation"):
+                        continue
+                    self.assertGreaterEqual(
+                        contrast_ratio(hx, u["bg"]),
+                        3.0,
+                        f"{pid}: syntax.{tok} ({hx}) contrast on bg ({u['bg']})",
+                    )
 
             priv_dir = ctx.xdg_config_home / "dot" / "palettes"
             _write_fake_palette(priv_dir, "nosferatu", bg="#17191B")
