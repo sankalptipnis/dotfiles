@@ -9,13 +9,13 @@ apt = [
   # Modern CLI & search
   "eza", "tree", "ripgrep", "fd-find", "bat", "fzf", "zoxide",
   # Git & dev
-  "git", "git-delta", "gh", "lazygit", "neovim", "jq", "tealdeer", "shellcheck",
+  "git", "git-delta", "lazygit", "neovim", "jq", "tealdeer", "shellcheck",
   "hyperfine", "tokei", "moreutils", "nodejs", "npm",
   # System, disk, archives & bootstrap tools
   "btop", "gdu", "duf", "rsync", "openssh-client", "restic", "7zip", "xz-utils",
   "curl", "unzip", "bsdextrautils",
-  # Media, docs & yazi preview helpers (CLI)
-  "ffmpeg", "imagemagick", "pandoc", "poppler-utils", "yt-dlp", "resvg", "chafa",
+  # Media, docs & yazi preview helpers (CLI; yt-dlp installed via `uv tool` below)
+  "ffmpeg", "imagemagick", "pandoc", "poppler-utils", "resvg", "chafa",
 ]
 
 # ─── Desktop / GUI APT Packages (Installed by `linux-desktop`) ────────────────
@@ -36,7 +36,19 @@ fd = "/usr/bin/fdfind"
 bat = "/usr/bin/batcat"
 
 # ─── Signed DEB822 Third-Party APT Repositories ──────────────────────────────
-# Note: Vendor keys are ASCII-armored and dearmored to binary .gpg keyrings by `./dot`.
+# Note: ASCII-armored vendor keys are dearmored to binary .gpg keyrings by `./dot`;
+# binary .gpg keyrings (e.g. github-cli) are written verbatim.
+[[deb822_repos]]
+name = "github-cli"
+key_url = "https://cli.github.com/packages/githubcli-archive-keyring.gpg"
+keyring = "/etc/apt/keyrings/githubcli-archive-keyring.gpg"
+sources_file = "/etc/apt/sources.list.d/github-cli.sources"
+uris = "https://cli.github.com/packages"
+suites = "stable"
+components = "main"
+architectures = "amd64"
+packages = ["gh"]
+
 [[deb822_repos]]
 name = "1password"
 key_url = "https://downloads.1password.com/linux/keys/1password.asc"
@@ -121,6 +133,11 @@ binaries = ["topgrade"]
 name = "uv"
 check_bin = "uv"
 command = "curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh"
+
+[[installers]]
+name = "yt-dlp"
+check_bin = "yt-dlp"
+command = 'PATH="$HOME/.local/bin:$PATH" uv tool install "yt-dlp[default]"'
 
 [[installers]]
 name = "zed"
