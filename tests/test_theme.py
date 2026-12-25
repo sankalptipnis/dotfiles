@@ -6,6 +6,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -1700,6 +1701,92 @@ class VerifyCommandTests(unittest.TestCase):
                 rc_bad = theme_main(["verify", str(Path(td) / "nope.py")], ctx=ctx)
             self.assertEqual(rc_bad, 1)
             self.assertIn("verify file not found", err.getvalue())
+
+
+class GalleryIndexTests(unittest.TestCase):
+    def test_index_generates_self_contained_html_and_opens_browser(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            # Add a private palette to confirm live catalog discovery
+            priv_dir = ctx.xdg_config_home / "dot" / "palettes"
+            priv_dir.mkdir(parents=True, exist_ok=True)
+            sample = (repo / "themes" / "palettes" / "dracula.toml").read_text(encoding="utf-8")
+            (priv_dir / "custom-priv.toml").write_text(
+                sample.replace('id = "dracula"', 'id = "custom-priv"').replace('name = "Dracula"', 'name = "Custom Priv"'),
+                encoding="utf-8",
+            )
+
+            spawned: List[List[str]] = []
+            ctx.spawn_cmd = lambda argv: spawned.append(list(argv))
+
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                rc = theme_main(["index"], ctx=ctx)
+            self.assertEqual(rc, 0)
+
+            out_file = ctx.xdg_state_home / "dot" / "theme-index.html"
+            self.assertTrue(out_file.is_file())
+            self.assertEqual(spawned, [["open", str(out_file)]])
+            self.assertIn("Opened in browser", buf.getvalue())
+
+            content = out_file.read_text(encoding="utf-8")
+            self.assertNotIn("<iframe", content)
+            m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', content, re.S)
+            self.assertIsNotNone(m)
+            data = json.loads(m.group(1))
+            pal_ids = [p["id"] for p in data["palettes"]]
+            self.assertIn("custom-priv", pal_ids)
+            self.assertIn("dark-modern", pal_ids)
+            lang_ids = [l["id"] for l in data["langs"]]
+            self.assertEqual(
+                lang_ids,
+                ["python", "bash", "markdown", "latex", "lua", "html", "css", "json", "toml", "shell"],
+            )
+            self.assertIn("vscode_pylance", data["tokens"]["python"])
+            # Active main theme is marked and pre-selected
+            active_entries = [p for p in data["palettes"] if p["active"]]
+            self.assertEqual(len(active_entries), 1)
+            self.assertEqual(data["initialTheme"], active_entries[0]["id"])
+
+    def test_index_custom_out_theme_no_open_and_safety_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            spawned: List[List[str]] = []
+            ctx.spawn_cmd = lambda argv: spawned.append(list(argv))
+
+            custom_out = Path(td) / "my-gallery.html"
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                rc = theme_main(["index", "--out", str(custom_out), "--theme", "dark-modern", "--no-open"], ctx=ctx)
+            self.assertEqual(rc, 0)
+            self.assertEqual(spawned, [])
+            self.assertTrue(custom_out.is_file())
+            self.assertIn('"initialTheme":"dark-modern"', custom_out.read_text(encoding="utf-8"))
+
+            # Unknown palette fails cleanly with exit 1
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err):
+                rc_bad = theme_main(["index", "--theme", "no-such-palette", "--no-open"], ctx=ctx)
+            self.assertEqual(rc_bad, 1)
+            self.assertIn("unknown palette", err.getvalue())
+
+            # Refuses to write inside repo root
+            err2 = io.StringIO()
+            with mock.patch("sys.stderr", err2):
+                rc_repo = theme_main(["index", "--out", str(repo / "themes" / "oops.html"), "--no-open"], ctx=ctx)
+            self.assertEqual(rc_repo, 1)
+            self.assertIn("refusing to write", err2.getvalue())
+
+    def test_index_linux_xdg_open_missing_warns_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            ctx.os_name = "linux"
+            ctx.which = lambda _name, _dirs=(): None
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                rc = theme_main(["index"], ctx=ctx)
+            self.assertEqual(rc, 0)
+            self.assertIn("xdg-open not found", buf.getvalue())
 
 
 if __name__ == "__main__":
