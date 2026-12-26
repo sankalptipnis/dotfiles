@@ -383,6 +383,9 @@ def detect_installed_apps(ctx: TargetContext) -> Dict[str, bool]:
 
 
 def _ghostty_supports_sigusr2(ctx: TargetContext) -> bool:
+    """Return True only on Linux Ghostty >= 1.2 (SIGUSR2 config reload is Linux-only)."""
+    if ctx.os_name != "linux":
+        return False
     gbin = _find_ghostty(ctx)
     if not gbin:
         return False

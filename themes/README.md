@@ -70,7 +70,7 @@ Every app's Git-tracked config points once at **`Global Theme`** / **`global-the
 
 | Target | Generated output(s) | Install detection (macOS / Linux) | Reload behavior |
 | :--- | :--- | :--- | :--- |
-| **`ghostty`** | `~/.config/ghostty/themes/global-theme` (included by `ghostty/config`) | `ghostty` binary or `Ghostty.app` | Auto-reloads via `SIGUSR2` on Ghostty 1.2+; otherwise prints reload shortcut |
+| **`ghostty`** | `~/.config/ghostty/themes/global-theme` (included by `ghostty/config`) | `ghostty` binary or `Ghostty.app` | Auto-reloads via `SIGUSR2` on Linux (Ghostty 1.2+); prints `Cmd+Shift+,` reload hint on macOS |
 | **`shell`** | `~/.config/dot/palette.sh` (sourced by `shell/.palette.sh`) | Always available | Live OSC 4 in picker & new shells; run `apply_palette` in existing shells |
 | **`bat`** | `~/.config/bat/themes/global-theme.tmTheme`, `~/.cache/bat/themes.bin`, `~/.config/bat/config`, `~/.config/dot/delta.gitconfig` | `bat` / `batcat` binary (`delta` wired independently if present) | Rebuilds `bat cache --build` automatically; takes effect immediately |
 | **`zed`** | `~/.config/zed/themes/global-theme.json` | `zed` / `zeditor` binary, `Zed.app`, or `~/.local/zed.app` | Live-reloads immediately |

@@ -591,7 +591,7 @@ class TargetsAndCLITests(unittest.TestCase):
             theme_data = json.loads((ext_dir / "themes" / "global-theme.json").read_text(encoding="utf-8"))
             self.assertEqual(theme_data["colors"]["editor.background"], cat.palettes["dracula"].ui["bg"])
 
-    def test_ghostty_sigusr2_gated_on_version_1_2(self) -> None:
+    def test_ghostty_sigusr2_linux_only_and_gated_on_version_1_2(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             pkill_calls: list = []
@@ -609,17 +609,30 @@ class TargetsAndCLITests(unittest.TestCase):
             ctx.which = lambda n, _e=(): f"/fake/{n}" if n in ("ghostty", "pkill") else None
             cat = load_catalog(repo, ctx.xdg_config_home)
 
+            # macOS Ghostty 1.4.0 never uses SIGUSR2 and always shows Cmd+Shift+, hint
+            ctx.os_name = "macos"
+            ctx.run_cmd = make_runner("1.4.0")
+            eff_mac = resolve_effective(SelectionDoc(default="monokai-pro"), SelectionDoc(), cat)
+            r_mac = apply_effective(ctx, eff_mac, cat, apps=["ghostty"])[0]
+            self.assertEqual(r_mac.status, "applied")
+            self.assertEqual(pkill_calls, [])
+            self.assertTrue(any("Cmd+Shift+," in h for h in r_mac.hints))
+
+            # Linux Ghostty < 1.2 shows Ctrl+Shift+, hint without SIGUSR2
+            ctx.os_name = "linux"
             ctx.run_cmd = make_runner("1.1.3")
-            eff1 = resolve_effective(SelectionDoc(default="monokai-pro"), SelectionDoc(), cat)
+            eff1 = resolve_effective(SelectionDoc(default="dracula"), SelectionDoc(), cat)
             r1 = apply_effective(ctx, eff1, cat, apps=["ghostty"])[0]
             self.assertEqual(r1.status, "applied")
             self.assertEqual(pkill_calls, [])
-            self.assertTrue(any("Cmd+Shift+," in h for h in r1.hints))
+            self.assertTrue(any("Ctrl+Shift+," in h for h in r1.hints))
 
+            # Linux Ghostty >= 1.2 auto-reloads via SIGUSR2
             ctx.run_cmd = make_runner("1.2.0")
-            eff2 = resolve_effective(SelectionDoc(default="dracula"), SelectionDoc(), cat)
+            eff2 = resolve_effective(SelectionDoc(default="blume"), SelectionDoc(), cat)
             r2 = apply_effective(ctx, eff2, cat, apps=["ghostty"])[0]
             self.assertEqual(r2.status, "applied")
+            self.assertEqual(r2.hints, ())
             self.assertEqual(pkill_calls, [["/fake/pkill", "-USR2", "-x", "-U", str(os.getuid()), "ghostty"]])
 
     def test_sublime_jsonc_status_and_safety_guards(self) -> None:
