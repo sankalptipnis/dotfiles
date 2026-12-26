@@ -40,8 +40,11 @@ Create these only on machines that need them:
 7. **BetterTouchTool:** Import `btt/triggers/Default.bttpreset` (trackpad gestures only — keep window snapping and mouse hooks disabled so Hammerspoon and LinearMouse own them).
 8. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).
 9. **FileVault & Privacy/TCC:** Verify FileVault is enabled, grant **App Management** permission to **Ghostty** (so `brew`, `topgrade`, and `./dot` can install/upgrade `/Applications/*.app` bundles from Ghostty), and grant **Screen Recording / Accessibility** permissions to CleanShot X, AltTab, LinearMouse, and AeroSpace (if enabled).
-10. **Manual App Installs (not in Homebrew / MAS):**
-   - **Amphetamine Enhancer** — DMG download (enables closed-lid awake on battery for Amphetamine).
+10. **First-Run App Notes:**
+   - **Zed:** Close the first-run Welcome tab (`Cmd+W`) without clicking a theme card so symlinked `zed/settings.json` stays on `"Global Theme"`.
+   - **OrbStack:** Open once after install to finish initial setup.
+11. **Manual App Installs (not in Homebrew / MAS):**
+   - **Amphetamine Enhancer** — DMG download (enables closed-lid awake on battery via PowerProtect; note PowerProtect installs `/etc/sudoers.d/amphetamine_PowerProtect` — run `sudo chmod 0440 /etc/sudoers.d/amphetamine_PowerProtect` if you want `visudo -c` warning-free).
    - **Z-Library** — manual desktop app download (optional).
    - **LearnHarness** — manual app install/transfer (optional).
 
@@ -55,7 +58,8 @@ Create these only on machines that need them:
    ./setup_toshy.py install
    ```
 3. **GNOME Extensions:** Verify `tilingshell@ferrarodomenico.com`, `clipboard-indicator@tudmotu.com`, and `focused-window-dbus@flexagoon.com` are enabled, and `tiling-assistant@ubuntu.com` is disabled.
-4. **Updates:** Run `topgrade` to update `apt`, Flatpak, `uv`, and standalone `~/.local/bin` binaries (`yq`, `yazi`/`ya`, `lazydocker`, `vicinae`) via `bin/update-linux-binaries`.
+4. **Zed:** Close the first-run Welcome tab (`Ctrl+W`) without clicking a theme card so symlinked `zed/settings.json` stays on `"Global Theme"`.
+5. **Updates:** Run `topgrade` to update `apt`, Flatpak, `uv`, and standalone `~/.local/bin` binaries (`yq`, `yazi`/`ya`, `lazydocker`, `vicinae`) via `bin/update-linux-binaries`.
 
 ## 6. Post-OS-Upgrade Checklist (macOS & Ubuntu)
 
