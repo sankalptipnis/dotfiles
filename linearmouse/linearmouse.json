@@ -12,7 +12,7 @@
       },
       "scrolling": {
         "reverse": {
-          "vertical": true
+          "vertical": false
         }
       },
       "buttons": {

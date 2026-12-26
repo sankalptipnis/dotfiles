@@ -36,8 +36,8 @@ KeyRepeat = 2
 ApplePressAndHoldEnabled = false
 # Enable Tab navigation across all UI controls
 AppleKeyboardUIMode = 2
-# Natural scrolling ON for trackpad (LinearMouse flips external mouse only)
-"com.apple.swipescrolldirection" = true
+# Non-natural (traditional) scrolling across trackpad and external mouse
+"com.apple.swipescrolldirection" = false
 # Spring-loaded folders (0.3s balance between fast and accidental)
 "com.apple.springing.enabled" = true
 "com.apple.springing.delay" = 0.3
