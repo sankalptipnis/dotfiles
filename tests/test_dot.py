@@ -6,6 +6,7 @@ import base64
 import errno
 import hashlib
 import io
+import json
 import os
 import stat
 import subprocess
@@ -523,6 +524,89 @@ class PackageParserAndLogicTests(_IsolatedEnvTestCase):
             code_ch = VscodeExtHandler().probe(ctx, m.modules["vscode-ext"])
         self.assertEqual(mas_ch[0].status, SKIPPED)
         self.assertEqual(code_ch[0].status, SKIPPED)
+
+    def test_vscode_ext_ignores_transitive_dependencies(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            ext_dir = home / ".vscode" / "extensions"
+            # Declared extension `ms-python.python` depends on `ms-python.debugpy`, which packs `pub.subdep`
+            (ext_dir / "ms-python.python-2026.1").mkdir(parents=True)
+            (ext_dir / "ms-python.python-2026.1" / "package.json").write_text(
+                json.dumps(
+                    {
+                        "publisher": "ms-python",
+                        "name": "python",
+                        "extensionDependencies": ["ms-python.debugpy"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (ext_dir / "ms-python.debugpy-1.0").mkdir(parents=True)
+            (ext_dir / "ms-python.debugpy-1.0" / "package.json").write_text(
+                json.dumps(
+                    {
+                        "publisher": "ms-python",
+                        "name": "debugpy",
+                        "extensionPack": ["pub.subdep", "ms-python.python"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # Stale version directory with an old dependency should be ignored via extensions.json
+            (ext_dir / "ms-python.python-2020.0").mkdir(parents=True)
+            (ext_dir / "ms-python.python-2020.0" / "package.json").write_text(
+                json.dumps(
+                    {
+                        "publisher": "ms-python",
+                        "name": "python",
+                        "extensionDependencies": ["old.stale-dep"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (ext_dir / "extensions.json").write_text(
+                json.dumps(
+                    [
+                        {"relativeLocation": "ms-python.python-2026.1"},
+                        {"relativeLocation": "ms-python.debugpy-1.0"},
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            codefile = home / "Codefile"
+            codefile.write_text("ms-python.python\n", encoding="utf-8")
+            spec = ModuleSpec(
+                name="vscode-ext",
+                os="both",
+                kind="vscode_ext",
+                description="test",
+                file="Codefile",
+            )
+            ctx = Context(repo_root=home, current_os="macos", arch="arm64", home=home)
+            installed_out = "\n".join(
+                [
+                    "ms-python.python",
+                    "ms-python.debugpy",
+                    "pub.subdep",
+                    "old.stale-dep",
+                    "dot.dot-theme",
+                    "stray.extra",
+                ]
+            )
+            with mock.patch("dot.packages.find_vscode_bin", return_value="/usr/bin/code"), mock.patch(
+                "dot.packages.run_cmd",
+                return_value=subprocess.CompletedProcess([], 0, stdout=installed_out + "\n", stderr=""),
+            ):
+                changes = VscodeExtHandler().probe(ctx, spec)
+
+            by_item = {c.item: c.status for c in changes}
+            self.assertEqual(by_item.get("ms-python.python"), SYNCED)
+            self.assertNotIn("ms-python.debugpy", by_item)
+            self.assertNotIn("pub.subdep", by_item)
+            self.assertNotIn("dot.dot-theme", by_item)
+            self.assertEqual(by_item.get("old.stale-dep"), UNTRACKED)
+            self.assertEqual(by_item.get("stray.extra"), UNTRACKED)
 
 
 # ─── macOS Helpers ───────────────────────────────────────────────────────────

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 from dot.config import ConfigError, Context, ModuleSpec, default_homebrew_prefix
 from dot.engine import (
@@ -262,6 +263,69 @@ class MasHandler(ModuleHandler):
 MANAGED_LOCAL_EXTENSIONS = frozenset({"dot.dot-theme"})
 
 
+def _vscode_required_dependencies(extensions_dir: Path, declared_lower: Set[str]) -> Set[str]:
+    """Return lowercased IDs of installed extensions transitively required by declared extensions."""
+    if not declared_lower or not extensions_dir.is_dir():
+        return set()
+
+    pkg_paths: List[Path] = []
+    index_path = extensions_dir / "extensions.json"
+    if index_path.is_file():
+        try:
+            entries = json.loads(index_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            entries = None
+        if isinstance(entries, list):
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                rel = entry.get("relativeLocation")
+                if isinstance(rel, str) and rel:
+                    p = extensions_dir / rel / "package.json"
+                    if p.is_file():
+                        pkg_paths.append(p)
+    if not pkg_paths:
+        try:
+            for child in extensions_dir.iterdir():
+                if child.is_dir():
+                    p = child / "package.json"
+                    if p.is_file():
+                        pkg_paths.append(p)
+        except OSError:
+            return set()
+
+    graph: Dict[str, Set[str]] = {}
+    for p in pkg_paths:
+        try:
+            meta = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(meta, dict):
+            continue
+        pub = meta.get("publisher")
+        name = meta.get("name")
+        if not isinstance(pub, str) or not isinstance(name, str) or not pub or not name:
+            continue
+        eid = f"{pub}.{name}".lower()
+        deps = graph.setdefault(eid, set())
+        for field in ("extensionDependencies", "extensionPack"):
+            raw = meta.get(field)
+            if isinstance(raw, list):
+                for dep in raw:
+                    if isinstance(dep, str) and dep.strip():
+                        deps.add(dep.strip().lower())
+
+    visited: Set[str] = set(declared_lower)
+    queue: List[str] = list(declared_lower)
+    while queue:
+        cur = queue.pop()
+        for dep in graph.get(cur, ()):
+            if dep not in visited:
+                visited.add(dep)
+                queue.append(dep)
+    return visited - declared_lower
+
+
 def find_vscode_bin(ctx: Context) -> Optional[str]:
     extra: Tuple[Path, ...] = (
         Path("/Applications/Visual Studio Code.app/Contents/Resources/app/bin"),
@@ -292,13 +356,18 @@ class VscodeExtHandler(ModuleHandler):
         res = run_cmd([code_bin, "--list-extensions"], ctx, check=True)
         installed_lower = {x.lower(): x for x in stdout_lines(res)}
         decl_lower = {x.lower() for x in declared}
+        required_deps = _vscode_required_dependencies(ctx.home / ".vscode" / "extensions", decl_lower)
 
         changes: List[Change] = []
         for ext in declared:
             st = SYNCED if ext.lower() in installed_lower else MISSING
             changes.append(Change(spec.name, ext, st, payload=_VscodeExtAction(ext)))
         for lower_id, orig_id in sorted(installed_lower.items()):
-            if lower_id not in decl_lower and lower_id not in MANAGED_LOCAL_EXTENSIONS:
+            if (
+                lower_id not in decl_lower
+                and lower_id not in MANAGED_LOCAL_EXTENSIONS
+                and lower_id not in required_deps
+            ):
                 changes.append(Change(spec.name, orig_id, UNTRACKED))
         return changes
 
