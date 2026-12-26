@@ -39,7 +39,7 @@ Create these only on machines that need them:
 6. **Hammerspoon:** Grant Accessibility permissions in **System Settings → Privacy & Security → Accessibility**.
 7. **BetterTouchTool:** Import `btt/triggers/Default.bttpreset` (trackpad gestures only — keep window snapping and mouse hooks disabled so Hammerspoon and LinearMouse own them).
 8. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).
-9. **FileVault & Privacy/TCC:** Verify FileVault is enabled, grant **App Management** permission to **Ghostty** (so `brew`, `topgrade`, and `./dot` can install/upgrade `/Applications/*.app` bundles from Ghostty), and grant **Screen Recording / Accessibility** permissions to CleanShot X, AltTab, LinearMouse, and AeroSpace (if enabled).
+9. **FileVault & Privacy/TCC:** Verify FileVault is enabled, grant **App Management** and **Full Disk Access** to **Ghostty** (so `brew`, `topgrade`, `dot`, `restic`, `mole`, and `fd`/`rg` work cleanly without TCC blocks), and grant **Screen Recording / Accessibility** permissions to CleanShot X, AltTab, LinearMouse, and AeroSpace (if enabled).
 10. **First-Run App Notes:**
    - **Zed:** Close the first-run Welcome tab (`Cmd+W`) without clicking a theme card so symlinked `zed/settings.json` stays on `"Global Theme"`.
    - **OrbStack:** Open once after install to finish initial setup.

@@ -140,11 +140,6 @@ ShowCategory = 0
 SortColumn = "CPUUsage"
 SortDirection = 0
 
-[user."com.apple.TextEdit"]
-RichText = 0
-PlainTextEncoding = 4
-PlainTextEncodingForWrite = 4
-
 [user."com.apple.Terminal"]
 StringEncodings = ["4"]
 
