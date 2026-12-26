@@ -608,6 +608,39 @@ class PackageParserAndLogicTests(_IsolatedEnvTestCase):
             self.assertEqual(by_item.get("old.stale-dep"), UNTRACKED)
             self.assertEqual(by_item.get("stray.extra"), UNTRACKED)
 
+    def test_vscode_cleanup_handles_cascade_and_dep_order(self) -> None:
+        from dot.cleanup import plan_vscode_cleanup
+
+        ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=REPO_ROOT)
+        m = load_manifest(REPO_ROOT, "macos")
+        fake_changes = [
+            Change("vscode-ext", "a.base", UNTRACKED),
+            Change("vscode-ext", "b.depends-on-a", UNTRACKED),
+            Change("vscode-ext", "c.pack", UNTRACKED),
+            Change("vscode-ext", "d.cascaded", UNTRACKED),
+        ]
+        installed = {"a.base", "b.depends-on-a", "c.pack", "d.cascaded"}
+
+        def fake_uninstall(cmd, _ctx, **_kw):
+            ext = cmd[-1]
+            if ext not in installed:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=f"Extension '{ext}' is not installed.")
+            if ext == "a.base" and "b.depends-on-a" in installed:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="b.depends-on-a depends on this.")
+            installed.remove(ext)
+            if ext == "c.pack":
+                installed.discard("d.cascaded")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with mock.patch("dot.cleanup.find_vscode_bin", return_value="/usr/bin/code"), mock.patch.object(
+            VscodeExtHandler, "probe", return_value=fake_changes
+        ), mock.patch("dot.cleanup.run_cmd", side_effect=fake_uninstall):
+            act = plan_vscode_cleanup(ctx, m)
+            self.assertIsNotNone(act)
+            assert act is not None
+            self.assertEqual(act.run(), 0)
+            self.assertEqual(installed, set())
+
 
 # ─── macOS Helpers ───────────────────────────────────────────────────────────
 

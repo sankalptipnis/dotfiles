@@ -121,14 +121,30 @@ def plan_vscode_cleanup(ctx: Context, manifest: Manifest) -> Optional[CleanupAct
         return None
 
     def _run() -> int:
-        errors = 0
-        for ext in extras:
-            r = run_cmd([code_bin, "--uninstall-extension", ext], ctx)
-            if r.returncode != 0:
+        pending = list(extras)
+        last_errors: Dict[str, str] = {}
+        while pending:
+            next_pending: List[str] = []
+            progressed = False
+            for ext in pending:
+                r = run_cmd([code_bin, "--uninstall-extension", ext], ctx)
+                if r.returncode == 0:
+                    progressed = True
+                    last_errors.pop(ext, None)
+                    continue
                 detail = (r.stderr or r.stdout or f"rc={r.returncode}").strip()
-                print(f"Failed uninstalling {ext}: {detail}", file=sys.stderr)
-                errors += 1
-        return errors
+                if "is not installed" in detail.lower():
+                    progressed = True
+                    last_errors.pop(ext, None)
+                    continue
+                next_pending.append(ext)
+                last_errors[ext] = detail
+            if not progressed:
+                for ext in next_pending:
+                    print(f"Failed uninstalling {ext}: {last_errors[ext]}", file=sys.stderr)
+                return len(next_pending)
+            pending = next_pending
+        return 0
 
     return CleanupAction(kind="vscode-ext", items=tuple(extras), run=_run)
 
