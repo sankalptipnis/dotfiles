@@ -36,10 +36,21 @@ Create these only on machines that need them:
 3. **Tailscale (standalone app):** Approve the one-time **Add VPN Configurations** and **Network Extension** prompts in **System Settings → Login Items & Extensions**, then sign in.
 4. **Default File Handlers (`duti`):** Run `./dot apply duti` interactively at your desk and click **Use ...** on the macOS Finder confirmation prompts (excluded from default `./dot apply` so unattended runs aren't interrupted).
 5. **Raycast:** Sign in / import settings, remap **Caps Lock → Hyper Key** (`Ctrl+Opt+Cmd` with **"Include Shift" OFF** so `Caps Lock` triggers Hammerspoon `hyper` and `Shift + Caps Lock` triggers `ultra`), and bind Spotlight shortcut (`Cmd+Space`) to Raycast.
-6. **Hammerspoon:** Grant Accessibility permissions in **System Settings → Privacy & Security → Accessibility**.
-7. **BetterTouchTool:** Import `btt/triggers/Default.bttpreset` (trackpad gestures only — keep window snapping and mouse hooks disabled so Hammerspoon and LinearMouse own them).
-8. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).
-9. **FileVault & Privacy/TCC:** Verify FileVault is enabled, grant **App Management** and **Full Disk Access** to **Ghostty** (so `brew`, `topgrade`, `dot`, `restic`, `mole`, and `fd`/`rg` work cleanly without TCC blocks), and grant **Screen Recording / Accessibility** permissions to CleanShot X, AltTab, LinearMouse, and AeroSpace (if enabled).
+6. **BetterTouchTool:** Import `btt/triggers/Default.bttpreset` (trackpad gestures only — keep window snapping and mouse hooks disabled so Hammerspoon and LinearMouse own them).
+7. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).
+8. **FileVault & Privacy/TCC Permissions (System Settings → Privacy & Security):** Verify **FileVault** is ON, then grant permissions in one pass:
+   - **App Management:** `Ghostty`, `Latest` *(+ `T3 Code (Nightly)` optional if running Brew cask updates from T3 Code)*
+   - **Full Disk Access:** `Ghostty` *(prevents TCC blocks for `restic`, `mole`, `fd`/`rg`, `defaults`)*
+   - **Accessibility:** `Hammerspoon`, `Raycast`, `AltTab`, `DockDoor`, `LinearMouse`, `AeroSpace` *(if enabled)*, `BetterTouchTool`, `Thaw` *(+ `BetterDisplay` if using display hotkeys)*
+   - **Screen & System Audio Recording:** `CleanShot X`, `AltTab`, `DockDoor`, `Thaw`, `SoundSource` *(ARK audio backend)*; `Zoom`, `Google Chrome`, `WhatsApp` *(on first screen share)*
+   - **Input Monitoring:** `Raycast` *(for Caps Lock Hyper Key)*, `BetterTouchTool`, `LinearMouse` *(if prompted)*
+   - **Local Network:** `Airflow`, `Tailscale`, `Google Chrome`, `Firefox`, `OrbStack`, `T3 Code (Nightly)`
+   - **Calendars:** `Dato`, `Notion Calendar`
+   - **Camera & Microphone:** `Zoom`, `WhatsApp`, `Google Chrome`, `Firefox`, `ChatGPT` *(on first call/voice use)*
+9. **Login Items & Extensions (System Settings → General → Login Items & Extensions):**
+   - **Network Extensions / VPN:** `Tailscale`, `AdGuard`, `AdGuard VPN`
+   - **Quick Look Extensions:** Open `Syntax Highlight`, `QLMarkdown`, and `QuickLook Video` once each, then enable all 3 under **Quick Look**
+   - **File Provider / Background Items:** `Google Drive`, `OrbStack`, `SoundSource` *(ARK — no Reduced Security/kext needed)*, `1Password`
 10. **First-Run App Notes:**
    - **Zed:** Close the first-run Welcome tab (`Cmd+W`) without clicking a theme card so symlinked `zed/settings.json` stays on `"Global Theme"`.
    - **OrbStack:** Open once after install to finish initial setup.
