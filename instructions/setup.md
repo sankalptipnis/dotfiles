@@ -36,14 +36,14 @@ Create these only on machines that need them:
 3. **Tailscale (standalone app):** Approve the one-time **Add VPN Configurations** and **Network Extension** prompts in **System Settings → Login Items & Extensions**, then sign in.
 4. **Default File Handlers (`duti`):** Run `./dot apply duti` interactively at your desk and click **Use ...** on the macOS Finder confirmation prompts (excluded from default `./dot apply` so unattended runs aren't interrupted).
 5. **Raycast:** Sign in / import settings, remap **Caps Lock → Hyper Key** (`Ctrl+Opt+Cmd` with **"Include Shift" OFF** so `Caps Lock` triggers Hammerspoon `hyper` and `Shift + Caps Lock` triggers `ultra`), and bind Spotlight shortcut (`Cmd+Space`) to Raycast.
-6. **BetterTouchTool:** Import `btt/triggers/Default.bttpreset` (trackpad gestures only — keep window snapping and mouse hooks disabled so Hammerspoon and LinearMouse own them).
+6. **Multitouch:** Activate license and configure trackpad gestures (`4 Finger Tap` → Middle Click; `3 Finger Click` → `Cmd+Shift+L` macOS Search With Google Service, zero clipboard leak).
 7. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).
 8. **FileVault & Privacy/TCC Permissions (System Settings → Privacy & Security):** Verify **FileVault** is ON, then grant permissions in one pass:
    - **App Management:** `Ghostty`, `Latest` *(+ `T3 Code (Nightly)` optional if running Brew cask updates from T3 Code)*
    - **Full Disk Access:** `Ghostty` *(prevents TCC blocks for `restic`, `mole`, `fd`/`rg`, `defaults`)*
-   - **Accessibility:** `Hammerspoon`, `Raycast`, `AltTab`, `DockDoor`, `LinearMouse`, `AeroSpace` *(if enabled)*, `BetterTouchTool`, `Thaw` *(+ `BetterDisplay` if using display hotkeys)*
+   - **Accessibility:** `Hammerspoon`, `Raycast`, `AltTab`, `DockDoor`, `LinearMouse`, `Multitouch`, `AeroSpace` *(if enabled)*, `Thaw` *(+ `BetterDisplay` if using display hotkeys)*
    - **Screen & System Audio Recording:** `CleanShot X`, `AltTab`, `DockDoor`, `Thaw`, `SoundSource` *(ARK audio backend)*; `Zoom`, `Google Chrome`, `WhatsApp` *(on first screen share)*
-   - **Input Monitoring:** `Raycast` *(for Caps Lock Hyper Key)*, `BetterTouchTool`, `LinearMouse` *(if prompted)*
+   - **Input Monitoring:** `Raycast` *(for Caps Lock Hyper Key)*, `LinearMouse` *(if prompted)*
    - **Local Network:** `Airflow`, `Tailscale`, `Google Chrome`, `Firefox`, `OrbStack`, `T3 Code (Nightly)`
    - **Calendars:** `Dato`, `Notion Calendar`
    - **Camera & Microphone:** `Zoom`, `WhatsApp`, `Google Chrome`, `Firefox`, `ChatGPT` *(on first call/voice use)*

@@ -134,10 +134,10 @@ cask 'mimestream'
 cask 'nikitabobko/tap/aerospace', trusted: true
 cask 'alt-tab'
 cask 'betterdisplay'
-cask 'bettertouchtool'
 cask 'dockdoor'
 cask 'hammerspoon'
 cask 'linearmouse'
+cask 'multitouch'
 cask 'thaw'
 
 # Utilities & PDF
