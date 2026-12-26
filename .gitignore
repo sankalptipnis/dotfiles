@@ -9,6 +9,7 @@ __pycache__/
 *.py[cod]
 
 # Sublime Text generated cache
+sublime-text/User/GitSavvy/
 sublime-text/User/Package Control.cache/
 sublime-text/User/Package Control.ca-certs/
 sublime-text/User/Package Control.ca-list
