@@ -410,8 +410,31 @@ def _add_plan_args(subparser: argparse.ArgumentParser) -> None:
     subparser.add_argument("--test", action="store_true", help="Use *.test manifests (VM/CI smoke test)")
 
 
+_HELP_EPILOG = """\
+quick health check:
+  dot doctor               Host & security health (CLT, FileVault, sudoers, op)
+  dot diff                 Check all symlinks, packages & OS settings for drift
+  theme status             Check all 7 theme targets (run `theme` to switch)
+
+examples:
+  dot list                 Show all modules, groups, and OS applicability
+  dot diff links           Preview symlink drift only (read-only)
+  dot diff -p              Show unified diffs for file conflicts
+  dot apply                Converge all applicable modules (with confirmation)
+  dot apply links          Apply symlink modules only
+  dot apply duti           Opt-in (macOS): apply default file handlers
+  dot cleanup              Opt-in: remove untracked Brew/VS Code items or old logs
+  dot unlink               Safely remove repo-owned symlinks
+"""
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="./dot", description="Declarative cross-OS dotfiles & machine setup engine.")
+    p = argparse.ArgumentParser(
+        prog="dot",
+        description="Declarative cross-OS (macOS & Ubuntu) dotfiles, packages, and machine setup engine.",
+        epilog=_HELP_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     sub = p.add_subparsers(dest="command")
 
     sub.add_parser("list", help="Show all modules, groups, and OS applicability")
@@ -437,14 +460,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None, repo_root: Optional[str] = None) -> int:
     if hasattr(os, "geteuid") and os.geteuid() == 0:
-        print("Error: ./dot refuses to run as root (it primes scoped sudo automatically when needed).", file=sys.stderr)
+        print("Error: dot refuses to run as root (it primes scoped sudo automatically when needed).", file=sys.stderr)
         return 2
 
     parser = build_parser()
     args = parser.parse_args(argv)
     if not args.command:
         parser.print_help()
-        return 2
+        return 0
 
     root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]
     ctx = Context(

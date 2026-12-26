@@ -1484,6 +1484,24 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
                 ],
             )
 
+    def test_bin_dot_symlink_and_no_arg_help_returns_zero(self) -> None:
+        from dot.cli import main as dot_main
+
+        bin_dot = REPO_ROOT / "bin" / "dot"
+        self.assertTrue(bin_dot.is_symlink())
+        self.assertEqual(os.readlink(str(bin_dot)), "../dot")
+        self.assertEqual(bin_dot.resolve(), (REPO_ROOT / "dot").resolve())
+        self.assertTrue(os.access(str(bin_dot), os.X_OK))
+
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            rc = dot_main([])
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn("usage: dot", out)
+        self.assertIn("quick health check:", out)
+        self.assertIn("dot doctor", out)
+
 
 if __name__ == "__main__":
     unittest.main()
