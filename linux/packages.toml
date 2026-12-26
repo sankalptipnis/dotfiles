@@ -177,7 +177,9 @@ disable = [
 version = "v3.5.1"
 families = [
   "FiraCode",
+  "Hack",
   "JetBrainsMono",
+  "Meslo",
 ]
 
 # ─── Interactive Desktop Setup (Run Manually on Wayland Desktop) ─────────────

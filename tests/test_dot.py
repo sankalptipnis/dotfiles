@@ -672,6 +672,7 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
         self.assertIn("ghostty", cfg["apt_desktop"])
         self.assertIn("libopengl0", cfg["apt_desktop"])
         self.assertIn("focused-window-dbus@flexagoon.com", cfg["gnome_extensions"]["enable"])
+        self.assertEqual(cfg["nerd_fonts"]["families"], ["FiraCode", "Hack", "JetBrainsMono", "Meslo"])
         gh_repo = next(r for r in cfg["deb822_repos"] if r["name"] == "github-cli")
         self.assertEqual(gh_repo["packages"], ["gh"])
         self.assertEqual(gh_repo["sources_file"], "/etc/apt/sources.list.d/github-cli.sources")
