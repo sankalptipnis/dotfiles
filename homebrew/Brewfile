@@ -3,6 +3,7 @@
 
 # ─── Taps ────────────────────────────────────────────────────────────────────
 tap 'nikitabobko/tap'
+tap 'openai/tools'
 
 # ─── Cross-OS CLI Utilities & Runtimes ───────────────────────────────────────
 
@@ -73,12 +74,13 @@ brew 'yt-dlp'
 
 # ─── macOS-Only CLI Utilities ────────────────────────────────────────────────
 
-# macOS management
+# macOS management & virtualization
 brew 'dockutil'
 brew 'duti'
 brew 'macmon'
 brew 'mas'
 brew 'mole'
+brew 'openai/tools/tart'
 
 # LaTeX / PDF helpers
 brew 'ghostscript'
