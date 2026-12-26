@@ -434,6 +434,47 @@ class PackageParserAndLogicTests(_IsolatedEnvTestCase):
             self.assertEqual(by_item["brew:extra-cli"], UNTRACKED)
             self.assertEqual(by_item["cask:extra-app"], UNTRACKED)
 
+    def test_brew_apply_trusts_third_party_taps_and_sets_noninteractive(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            bf = repo / "Brewfile"
+            bf.write_text(
+                "tap 'homebrew/core'\ntap 'nikitabobko/tap'\ntap 'openai/tools'\nbrew 'openai/tools/tart'\n",
+                encoding="utf-8",
+            )
+            ctx = Context(repo_root=repo, current_os="macos", arch="arm64", home=repo)
+            spec = ModuleSpec(name="brew", os="macos", kind="brew", description="", file="Brewfile")
+
+            calls: List[Tuple[List[str], Optional[Dict[str, str]]]] = []
+
+            def fake_run(cmd, _ctx, **kwargs):
+                calls.append((list(cmd), kwargs.get("env")))
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/brew"):
+                with mock.patch("dot.packages.run_cmd", side_effect=fake_run):
+                    res = BrewHandler().apply(ctx, spec, [Change("brew", "brew:openai/tools/tart", MISSING)])
+
+            self.assertTrue(res.ok)
+            self.assertEqual(res.warnings, [])
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][0], ["/opt/homebrew/bin/brew", "trust", "--tap", "nikitabobko/tap", "openai/tools"])
+            self.assertEqual(calls[0][1]["NONINTERACTIVE"], "1")
+            self.assertEqual(calls[1][0], ["/opt/homebrew/bin/brew", "bundle", "install", f"--file={bf}", "--no-upgrade"])
+            self.assertEqual(calls[1][1]["NONINTERACTIVE"], "1")
+
+            # Older Homebrew without `brew trust` degrades cleanly without warning
+            def fake_run_old(cmd, _ctx, **kwargs):
+                if len(cmd) > 1 and cmd[1] == "trust":
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Error: Unknown command: brew trust\n")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/brew"):
+                with mock.patch("dot.packages.run_cmd", side_effect=fake_run_old):
+                    res_old = BrewHandler().apply(ctx, spec, [Change("brew", "brew:openai/tools/tart", MISSING)])
+            self.assertTrue(res_old.ok)
+            self.assertEqual(res_old.warnings, [])
+
     def test_mas_apply_uses_sudo_for_mas_install(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)

@@ -26,7 +26,7 @@ from dot.engine import (
 )
 from dot.releases import http_get_bytes
 
-BREW_ENV: Dict[str, str] = {"HOMEBREW_NO_AUTO_UPDATE": "1"}
+BREW_ENV: Dict[str, str] = {"HOMEBREW_NO_AUTO_UPDATE": "1", "NONINTERACTIVE": "1"}
 
 _BREW_LINE_RE = re.compile(r"""^(tap|brew|cask)\s+(['"])([^'"]+)\2(?:\s*,\s*.*)?$""")
 _MAS_LINE_RE = re.compile(r"""^mas\s+(['"])([^'"]+)\1\s*,\s*id:\s*(\d+)\s*$""")
@@ -185,12 +185,22 @@ class BrewHandler(ModuleHandler):
             if not brew_bin:
                 return ModuleResult(module=spec.name, ok=False, errors=["brew still not found after install"])
 
+        warnings: List[str] = []
+        declared = parse_brewfile(bf_path)
+        third_party_taps = [t for t in declared["tap"] if not t.lower().startswith("homebrew/")]
+        if third_party_taps:
+            trust_res = run_cmd([brew_bin, "trust", "--tap", *third_party_taps], ctx, env=BREW_ENV)
+            if trust_res.returncode != 0 and "unknown command" not in (trust_res.stderr or "").lower():
+                detail = (trust_res.stderr or trust_res.stdout or "").strip()
+                warnings.append(f"brew trust --tap failed (rc={trust_res.returncode}): {detail}")
+
         res = run_cmd([brew_bin, "bundle", "install", f"--file={bf_path}", "--no-upgrade"], ctx, capture=False, env=BREW_ENV)
         errors = [] if res.returncode == 0 else [f"brew bundle install failed (rc={res.returncode})"]
         return ModuleResult(
             module=spec.name,
             ok=not errors,
             applied=(0 if errors else len(changes)),
+            warnings=warnings,
             errors=errors,
             reprobe_downstream=True,
         )
