@@ -41,7 +41,7 @@ Create these only on machines that need them:
 8. **FileVault & Privacy/TCC Permissions (System Settings → Privacy & Security):** Verify **FileVault** is ON, then grant permissions in one pass:
    - **App Management:** `Ghostty`, `Latest` *(+ `T3 Code (Nightly)` optional if running Brew cask updates from T3 Code)*
    - **Full Disk Access:** `Ghostty` *(prevents TCC blocks for `restic`, `mole`, `fd`/`rg`, `defaults`)*
-   - **Accessibility:** `Hammerspoon`, `Raycast`, `AltTab`, `DockDoor`, `LinearMouse`, `Multitouch`, `AeroSpace` *(if enabled)*, `Thaw` *(+ `BetterDisplay` if using display hotkeys)*
+   - **System & App Protection Override *(Accessibility on older macOS)*:** `Hammerspoon`, `Raycast`, `AltTab`, `DockDoor`, `LinearMouse`, `Multitouch`, `AeroSpace` *(if enabled)*, `Thaw`, `CleanShot X`, `SoundSource`, `1Password`, `Google Drive` *(+ `BetterDisplay` if using display hotkeys, `Claude` if prompted)*
    - **Screen & System Audio Recording:** `CleanShot X`, `AltTab`, `DockDoor`, `Thaw`, `SoundSource` *(ARK audio backend)*; `Zoom`, `Google Chrome`, `WhatsApp` *(on first screen share)*
    - **Input Monitoring:** `Raycast` *(for Caps Lock Hyper Key)*, `LinearMouse` *(if prompted)*
    - **Local Network:** `Airflow`, `Tailscale`, `Google Chrome`, `Firefox`, `OrbStack`, `T3 Code (Nightly)`
