@@ -1440,6 +1440,50 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
             assert act is not None
             self.assertEqual(act.items, ("evil.ext",))
 
+    def test_duti_handler_supports_extensions_and_utis(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / "Dutifile").write_text(
+                "dev.zed.Zed py editor\ncom.sarensx.MacPacker public.zip-archive all\n",
+                encoding="utf-8",
+            )
+            ctx = Context(repo_root=repo, current_os="macos", arch="arm64", home=repo)
+            spec = ModuleSpec(name="duti", os="macos", kind="duti", description="duti", file="Dutifile", opt_in=True)
+
+            probe_cmds: List[List[str]] = []
+            apply_cmds: List[List[str]] = []
+
+            def fake_probe(cmd, _ctx, **kwargs):
+                probe_cmds.append(list(cmd))
+                if cmd[1:] == ["-x", "py"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="Sublime\n/Applications/Sublime.app\ncom.sublimetext.4\n", stderr="")
+                if cmd[1:] == ["-d", "public.zip-archive"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="com.apple.archiveutility\n", stderr="")
+                raise AssertionError(f"Unexpected probe cmd: {cmd}")
+
+            def fake_apply(cmd, _ctx, **kwargs):
+                apply_cmds.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            h = DutiHandler()
+            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/duti"):
+                with mock.patch("dot.macos.scan_installed_bundle_ids", return_value={"dev.zed.zed", "com.sarensx.macpacker"}):
+                    with mock.patch("dot.macos.run_cmd", side_effect=fake_probe):
+                        changes = h.probe(ctx, spec)
+                    with mock.patch("dot.macos.run_cmd", side_effect=fake_apply):
+                        res = h.apply(ctx, spec, [c for c in changes if c.actionable])
+
+            self.assertTrue(res.ok)
+            self.assertEqual([c.item for c in changes], [".py", "public.zip-archive"])
+            self.assertEqual(probe_cmds, [["/opt/homebrew/bin/duti", "-x", "py"], ["/opt/homebrew/bin/duti", "-d", "public.zip-archive"]])
+            self.assertEqual(
+                apply_cmds,
+                [
+                    ["/opt/homebrew/bin/duti", "-s", "dev.zed.Zed", ".py", "editor"],
+                    ["/opt/homebrew/bin/duti", "-s", "com.sarensx.MacPacker", "public.zip-archive", "all"],
+                ],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

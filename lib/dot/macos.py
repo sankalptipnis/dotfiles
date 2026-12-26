@@ -528,8 +528,19 @@ def scan_installed_bundle_ids(ctx: Context) -> Set[str]:
     return found
 
 
-def _duti_current_bundle(ctx: Context, duti_bin: str, ext: str) -> Optional[str]:
-    res = run_cmd([duti_bin, "-x", ext], ctx)
+def _is_uti(target: str) -> bool:
+    """Return True when a Dutifile target is an explicit UTI (e.g. `public.zip-archive`)."""
+    return "." in target
+
+
+def _duti_current_bundle(ctx: Context, duti_bin: str, target: str) -> Optional[str]:
+    if _is_uti(target):
+        res = run_cmd([duti_bin, "-d", target], ctx)
+        if res.returncode != 0:
+            return None
+        lines = stdout_lines(res)
+        return lines[0] if lines else None
+    res = run_cmd([duti_bin, "-x", target], ctx)
     if res.returncode != 0:
         return None
     lines = stdout_lines(res)
@@ -552,21 +563,22 @@ class DutiHandler(ModuleHandler):
 
         installed_bids = scan_installed_bundle_ids(ctx)
         changes: List[Change] = []
-        for bundle_id, ext, role in rules:
+        for bundle_id, target, role in rules:
             if bundle_id.lower() not in installed_bids:
                 continue
-            current = _duti_current_bundle(ctx, duti_bin, ext)
+            label = target if _is_uti(target) else f".{target}"
+            current = _duti_current_bundle(ctx, duti_bin, target)
             if current and current.lower() == bundle_id.lower():
-                changes.append(Change(spec.name, f".{ext}", SYNCED, detail=bundle_id))
+                changes.append(Change(spec.name, label, SYNCED, detail=bundle_id))
             else:
                 st = DRIFTED if current else MISSING
                 changes.append(
                     Change(
                         spec.name,
-                        f".{ext}",
+                        label,
                         st,
                         detail=f"{current or '<unset>'} -> {bundle_id} ({role})",
-                        payload=_DutiAction(bundle_id, ext, role),
+                        payload=_DutiAction(bundle_id, target, role),
                     )
                 )
         return changes
@@ -578,7 +590,8 @@ class DutiHandler(ModuleHandler):
 
         def _set_one(ch: Change) -> None:
             act = ch.require_payload(_DutiAction)
-            run_cmd([duti_bin, "-s", act.bundle_id, f".{act.ext}", act.role], ctx, check=True)
+            duti_target = act.ext if _is_uti(act.ext) else f".{act.ext}"
+            run_cmd([duti_bin, "-s", act.bundle_id, duti_target, act.role], ctx, check=True)
 
         return apply_each(spec, changes, _set_one)
 
