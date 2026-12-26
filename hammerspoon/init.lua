@@ -203,6 +203,74 @@ screenWatcher = hs.screen.watcher.new(function()
 end):start()
 
 --------------------------------------------
+-- Search selected text with Google (default browser)
+--------------------------------------------
+local function urlEncode(str)
+    return (str:gsub("([^%w%-_%.~])", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function openGoogleSearch(rawText)
+    if type(rawText) ~= "string" then return end
+    local text = rawText:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
+    if #text == 0 then return end
+
+    if text:match("^https?://%S+$") then
+        hs.urlevent.openURL(text)
+    else
+        hs.urlevent.openURL("https://www.google.com/search?q=" .. urlEncode(text))
+    end
+end
+
+local function getSelectedTextViaAX()
+    local ok, selected = pcall(function()
+        local system = hs.axuielement.systemWideElement()
+        if not system then return nil end
+        local focused = system:attributeValue("AXFocusedUIElement")
+        if not focused then return nil end
+        return focused:attributeValue("AXSelectedText")
+    end)
+    if ok and type(selected) == "string" and selected:match("%S") then
+        return selected
+    end
+    return nil
+end
+
+local function searchSelectedTextWithGoogle()
+    local axText = getSelectedTextViaAX()
+    if axText then
+        openGoogleSearch(axText)
+        return
+    end
+
+    -- Fallback for apps that don't expose AXSelectedText (e.g. Electron / Chrome without AX tree)
+    local savedClipboard = hs.pasteboard.readAllData()
+    local beforeCount = hs.pasteboard.changeCount()
+
+    local app = hs.application.frontmostApplication()
+    local copiedViaMenu = app and app:selectMenuItem({ "Edit", "Copy" })
+    if not copiedViaMenu then
+        hs.eventtap.keyStroke({ "cmd" }, "c", 0)
+    end
+
+    hs.timer.doAfter(0.12, function()
+        if hs.pasteboard.changeCount() == beforeCount then
+            return
+        end
+        local copied = hs.pasteboard.getContents()
+        if savedClipboard and next(savedClipboard) ~= nil then
+            hs.pasteboard.writeAllData(savedClipboard)
+        else
+            hs.pasteboard.clearContents()
+        end
+        openGoogleSearch(copied)
+    end)
+end
+
+hs.hotkey.bind(ultra, "g", searchSelectedTextWithGoogle)
+
+--------------------------------------------
 -- Lock screen + start screensaver
 --------------------------------------------
 hs.hotkey.bind(hyper, "l", function() hs.caffeinate.lockScreen() end)

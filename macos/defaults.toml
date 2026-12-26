@@ -146,7 +146,7 @@ StringEncodings = ["4"]
 [user."com.apple.print.PrintingPrefs"]
 "Quit When Finished" = true
 
-# ─── Third-Party App Preferences (Skim & AltTab) ─────────────────────────────
+# ─── Third-Party App Preferences (Skim, AltTab, Multitouch) ──────────────────
 [user."net.sourceforge.skim-app.skim"]
 # SyncTeX inverse search -> Zed
 SKTeXEditorPreset = ""
@@ -159,6 +159,15 @@ appearanceStyle = "0"
 theme = "0"
 windowMaxWidthInRow = "30"
 updatePolicy = "2"
+
+[user."com.brassmonkery.Multitouch"]
+# Trackpad gestures (license keys stay local/untracked):
+#   - Four Finger Click -> Shift+Ctrl+Opt+Cmd+G (Hammerspoon Search with Google)
+#   - Four Finger Tap   -> Middle Click
+gesturesV2 = '[{"gid":{"appId":"","gesture":"fourClick"},"r":{"focus":false,"keyCode":5,"modifierFlags":1966080,"type":1}},{"gid":{"appId":"","gesture":"fourTap"},"r":{"action":300,"flag":false,"type":3}}]'
+startAtLogin = true
+autoRestartOnWake = true
+disableGestures = false
 
 # ═════════════════════════════════════════════════════════════════════════════
 # CURRENT-HOST DEFAULTS (`defaults -currentHost write <domain>`)
