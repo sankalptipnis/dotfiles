@@ -62,7 +62,8 @@ MouseButtonMode = "TwoButton"
 
 # ─── Finder ──────────────────────────────────────────────────────────────────
 [user."com.apple.finder"]
-AppleShowAllFiles = true
+# Hidden files off by default (toggle on demand with Cmd+Shift+.)
+AppleShowAllFiles = false
 ShowStatusBar = true
 ShowPathbar = true
 _FXShowPosixPathInTitle = true
