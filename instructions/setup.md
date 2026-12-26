@@ -39,7 +39,7 @@ Create these only on machines that need them:
 6. **Hammerspoon:** Grant Accessibility permissions in **System Settings → Privacy & Security → Accessibility**.
 7. **BetterTouchTool:** Import `btt/triggers/Default.bttpreset` (trackpad gestures only — keep window snapping and mouse hooks disabled so Hammerspoon and LinearMouse own them).
 8. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).
-9. **FileVault & Privacy/TCC:** Verify FileVault is enabled and grant Screen Recording / Accessibility permissions to CleanShot X, AltTab, LinearMouse, and AeroSpace (if enabled).
+9. **FileVault & Privacy/TCC:** Verify FileVault is enabled, grant **App Management** permission to **Ghostty** (so `brew`, `topgrade`, and `./dot` can install/upgrade `/Applications/*.app` bundles from Ghostty), and grant **Screen Recording / Accessibility** permissions to CleanShot X, AltTab, LinearMouse, and AeroSpace (if enabled).
 10. **Manual App Installs (not in Homebrew / MAS):**
    - **Amphetamine Enhancer** — DMG download (enables closed-lid awake on battery for Amphetamine).
    - **Z-Library** — manual desktop app download (optional).
