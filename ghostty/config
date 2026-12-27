@@ -38,22 +38,30 @@ window-width = 140
 window-height = 40
 window-padding-x = 8
 window-padding-y = 6
+window-padding-balance = true
 window-save-state = always
+macos-titlebar-style = tabs
+macos-icon = retro
 focus-follows-mouse = true
 scrollback-limit = 25000000
-copy-on-select = clipboard
+copy-on-select = false
 macos-option-as-alt = left
 shell-integration = detect
 # Omit ssh-terminfo (known to re-execute remote commands on affected Ghostty builds)
 shell-integration-features = cursor,sudo,title,ssh-env
+notify-on-command-finish = unfocused
+notify-on-command-finish-action = no-bell,notify
+notify-on-command-finish-after = 15s
 
 # ─── Keybindings (macOS Natural Text Editing + Shift+Enter newline) ──────────
 keybind = shift+enter=text:\n
 keybind = alt+left=esc:b
 keybind = alt+right=esc:f
+keybind = alt+delete=esc:d
 keybind = super+left=text:\x01
 keybind = super+right=text:\x05
 keybind = super+backspace=text:\x15
+keybind = super+delete=text:\x0b
 
 # ─── Dynamic Theme Override (`bin/theme`) ────────────────────────────────────
 config-file = ?~/.config/ghostty/themes/global-theme
