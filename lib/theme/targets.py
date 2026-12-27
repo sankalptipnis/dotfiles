@@ -423,10 +423,12 @@ def render_preview_artifacts(
     app: str,
     palette: Palette,
     t3_base: str = DEFAULT_T3_BASE,
+    *,
+    terminal_bg_shift: int = 0,
 ) -> Tuple[List[Tuple[Path, bytes]], str, List[str]]:
     """Return `(file_writes, detail_str, warnings)` for live-preview targets (`zed`, `sublime`, `t3`)."""
     if app == "zed":
-        data = render_zed(palette).encode("utf-8")
+        data = render_zed(palette, terminal_bg_shift=terminal_bg_shift).encode("utf-8")
         return [(ctx.zed_theme_path, data)], str(ctx.zed_theme_path), []
     if app == "sublime":
         # Write color scheme first, then package Preferences referencing it
@@ -438,7 +440,7 @@ def render_preview_artifacts(
         ], str(ctx.sublime_scheme_path), []
     if app == "t3":
         resolved_id, base_data, _origin, warns = resolve_t3_base(ctx, t3_base, palette)
-        rendered, rwarns = render_t3(palette, base_data, resolved_id)
+        rendered, rwarns = render_t3(palette, base_data, resolved_id, terminal_bg_shift=terminal_bg_shift)
         warns.extend(rwarns)
         return [(ctx.t3_active_path, rendered.encode("utf-8"))], f"{ctx.t3_active_path} (base: {resolved_id})", warns
     raise ValueError(f"unsupported preview artifact target: {app!r}")
@@ -447,10 +449,16 @@ def render_preview_artifacts(
 # ─── Individual Target Applicators ───────────────────────────────────────────
 
 
-def _apply_ghostty(ctx: TargetContext, palette: Palette, *, reload_app: bool = True) -> TargetResult:
+def _apply_ghostty(
+    ctx: TargetContext,
+    palette: Palette,
+    *,
+    reload_app: bool = True,
+    terminal_bg_shift: int = 0,
+) -> TargetResult:
     if not _is_ghostty_installed(ctx):
         return TargetResult(app="ghostty", palette_id=palette.id, status="skipped", detail="not installed")
-    content = render_ghostty(palette).encode("utf-8")
+    content = render_ghostty(palette, terminal_bg_shift=terminal_bg_shift).encode("utf-8")
     changed = safe_atomic_write(ctx.ghostty_theme_path, content, repo_root=ctx.repo_root)
     hints: List[str] = []
     if reload_app and changed:
@@ -563,6 +571,7 @@ def _apply_artifact_target(
     palette: Palette,
     *,
     t3_base: str = DEFAULT_T3_BASE,
+    terminal_bg_shift: int = 0,
     include_hints: bool = True,
 ) -> TargetResult:
     installed_map = {
@@ -573,7 +582,9 @@ def _apply_artifact_target(
     if not installed_map[app](ctx):
         return TargetResult(app=app, palette_id=palette.id, status="skipped", detail="not installed")
 
-    artifacts, detail, warnings = render_preview_artifacts(ctx, app, palette, t3_base)
+    artifacts, detail, warnings = render_preview_artifacts(
+        ctx, app, palette, t3_base, terminal_bg_shift=terminal_bg_shift
+    )
     any_changed = False
     for path, data in artifacts:
         if safe_atomic_write(path, data, repo_root=ctx.repo_root):
@@ -646,7 +657,13 @@ def _locate_vscode_ext_dir(
     return None
 
 
-def _apply_vscode(ctx: TargetContext, palette: Palette, *, include_hints: bool = True) -> TargetResult:
+def _apply_vscode(
+    ctx: TargetContext,
+    palette: Palette,
+    *,
+    terminal_bg_shift: int = 0,
+    include_hints: bool = True,
+) -> TargetResult:
     code_bin = _find_vscode(ctx)
     if not code_bin:
         reason = "code CLI not in PATH" if _has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
@@ -657,7 +674,7 @@ def _apply_vscode(ctx: TargetContext, palette: Palette, *, include_hints: bool =
     installed_now = False
 
     if ext_dir is None or not _vscode_manifest_matches(ext_dir, expected_pkg):
-        vsix_bytes = build_vscode_vsix(palette)
+        vsix_bytes = build_vscode_vsix(palette, terminal_bg_shift=terminal_bg_shift)
         fd, tmp_vsix = tempfile.mkstemp(prefix="dot-theme-", suffix=".vsix")
         try:
             with os.fdopen(fd, "wb") as fh:
@@ -695,7 +712,11 @@ def _apply_vscode(ctx: TargetContext, palette: Palette, *, include_hints: bool =
         )
 
     theme_path = ext_dir / "themes" / "global-theme.json"
-    changed = safe_atomic_write(theme_path, render_vscode_theme(palette).encode("utf-8"), repo_root=ctx.repo_root)
+    changed = safe_atomic_write(
+        theme_path,
+        render_vscode_theme(palette, terminal_bg_shift=terminal_bg_shift).encode("utf-8"),
+        repo_root=ctx.repo_root,
+    )
     inactive_reason, warnings = _detect_app_inactive(ctx, "vscode") if include_hints else ("", [])
     hints = ("VS Code (Reload Window)",) if ((changed or installed_now) and not inactive_reason) else ()
     return TargetResult(
@@ -959,10 +980,19 @@ def _bat_managed_paths(ctx: TargetContext) -> List[Path]:
     return paths
 
 
-def _probe_ghostty(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List[str]) -> str:
+def _probe_ghostty(
+    ctx: TargetContext,
+    palette: Palette,
+    _t3b: str,
+    _warns: List[str],
+    terminal_bg_shift: int = 0,
+) -> str:
     if not _is_ghostty_installed(ctx):
         return "skipped (not installed)"
-    return _bytes_state(ctx.ghostty_theme_path, render_ghostty(palette).encode("utf-8"))
+    return _bytes_state(
+        ctx.ghostty_theme_path,
+        render_ghostty(palette, terminal_bg_shift=terminal_bg_shift).encode("utf-8"),
+    )
 
 
 def _probe_shell(
@@ -1003,11 +1033,14 @@ def _probe_artifact_target(
     palette: Palette,
     t3_base: str,
     warnings: List[str],
+    terminal_bg_shift: int = 0,
 ) -> str:
     if not installed_fn(ctx):
         return "skipped (not installed)"
     try:
-        artifacts, _detail, bwarns = render_preview_artifacts(ctx, app, palette, t3_base)
+        artifacts, _detail, bwarns = render_preview_artifacts(
+            ctx, app, palette, t3_base, terminal_bg_shift=terminal_bg_shift
+        )
         warnings.extend(bwarns)
     except (RenderError, ThemeIOError, ValueError, OSError) as exc:
         return f"error ({exc})"
@@ -1018,7 +1051,13 @@ def _probe_artifact_target(
     return "synced"
 
 
-def _probe_vscode(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List[str]) -> str:
+def _probe_vscode(
+    ctx: TargetContext,
+    palette: Palette,
+    _t3b: str,
+    _warns: List[str],
+    terminal_bg_shift: int = 0,
+) -> str:
     code_bin = _find_vscode(ctx)
     if not code_bin:
         reason = "code CLI not in PATH" if _has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
@@ -1029,7 +1068,10 @@ def _probe_vscode(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List[
         return "missing (VSIX not installed)"
     if not _vscode_manifest_matches(ext_dir, expected_pkg):
         return "drifted (manifest)"
-    return _bytes_state(ext_dir / "themes" / "global-theme.json", render_vscode_theme(palette).encode("utf-8"))
+    return _bytes_state(
+        ext_dir / "themes" / "global-theme.json",
+        render_vscode_theme(palette, terminal_bg_shift=terminal_bg_shift).encode("utf-8"),
+    )
 
 
 def _probe_bat(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List[str]) -> str:
@@ -1149,6 +1191,7 @@ def apply_single_target(
     t3_base: str = DEFAULT_T3_BASE,
     prompt_roles: Optional[Mapping[str, str]] = None,
     dircolor_roles: Optional[Mapping[str, str]] = None,
+    terminal_bg_shift: int = 0,
     reload_apps: bool = True,
     include_hints: bool = True,
 ) -> TargetResult:
@@ -1156,12 +1199,30 @@ def apply_single_target(
         adapter = TARGET_REGISTRY.get(app)
         if adapter is None:
             raise ValueError(f"unknown app target: {app!r}")
+        if app == "ghostty":
+            return _apply_ghostty(ctx, palette, reload_app=reload_apps, terminal_bg_shift=terminal_bg_shift)
         if app == "shell":
             return _apply_shell(
                 ctx,
                 palette,
                 prompt_roles=prompt_roles,
                 dircolor_roles=dircolor_roles,
+            )
+        if app in ("zed", "sublime", "t3"):
+            return _apply_artifact_target(
+                ctx,
+                app,
+                palette,
+                t3_base=t3_base,
+                terminal_bg_shift=terminal_bg_shift,
+                include_hints=include_hints,
+            )
+        if app == "vscode":
+            return _apply_vscode(
+                ctx,
+                palette,
+                terminal_bg_shift=terminal_bg_shift,
+                include_hints=include_hints,
             )
         return adapter.apply_fn(ctx, palette, t3_base, reload_apps, include_hints)
     except Exception as exc:
@@ -1210,6 +1271,7 @@ def apply_effective(
                 t3_base=effective.t3_base,
                 prompt_roles=effective.prompt_roles,
                 dircolor_roles=effective.dircolor_roles,
+                terminal_bg_shift=effective.terminal_bg_shift,
                 reload_apps=reload_apps,
                 include_hints=include_hints,
             )
@@ -1295,7 +1357,12 @@ def plan_target_diffs(
         pal = catalog.palettes[pid]
         warns: List[str] = []
         if app == "ghostty":
-            pairs = [(ctx.ghostty_theme_path, render_ghostty(pal).encode("utf-8"))]
+            pairs = [
+                (
+                    ctx.ghostty_theme_path,
+                    render_ghostty(pal, terminal_bg_shift=effective.terminal_bg_shift).encode("utf-8"),
+                )
+            ]
         elif app == "shell":
             pairs = [(ctx.shell_palette_path, render_shell(pal).encode("utf-8"))]
             ss_bytes = _render_starship_bytes(ctx, pal, effective.prompt_roles)
@@ -1306,12 +1373,18 @@ def plan_target_diffs(
                 pairs.append((ctx.dircolors_sh_path, dc_bytes))
         elif app in ("zed", "sublime", "t3"):
             try:
-                pairs, _det, _w = render_preview_artifacts(ctx, app, pal, effective.t3_base)
+                pairs, _det, _w = render_preview_artifacts(
+                    ctx, app, pal, effective.t3_base, terminal_bg_shift=effective.terminal_bg_shift
+                )
             except Exception as exc:
                 items.append(DiffItem(app=app, palette_id=pid, action="error", detail=str(exc)))
                 continue
         else:
-            st = adapter.probe_state(ctx, pal, effective.t3_base, warns)
+            st = (
+                _probe_vscode(ctx, pal, effective.t3_base, warns, terminal_bg_shift=effective.terminal_bg_shift)
+                if app == "vscode"
+                else adapter.probe_state(ctx, pal, effective.t3_base, warns)
+            )
             paths = adapter.managed_paths(ctx)
             first_path = paths[0] if paths else None
             if st == "synced":
@@ -1444,7 +1517,11 @@ def collect_status_diagnostics(
             rows.append((app, pid, src, "unmanaged"))
             continue
         pal = catalog.palettes[pid]
-        if app == "shell":
+        if app == "ghostty":
+            state = _probe_ghostty(
+                ctx, pal, effective.t3_base, warnings, terminal_bg_shift=effective.terminal_bg_shift
+            )
+        elif app == "shell":
             state = _probe_shell(
                 ctx,
                 pal,
@@ -1452,6 +1529,24 @@ def collect_status_diagnostics(
                 warnings,
                 prompt_roles=effective.prompt_roles,
                 dircolor_roles=effective.dircolor_roles,
+            )
+        elif app == "zed":
+            state = _probe_artifact_target(
+                ctx, "zed", _is_zed_installed, pal, effective.t3_base, warnings, terminal_bg_shift=effective.terminal_bg_shift
+            )
+        elif app == "t3":
+            state = _probe_artifact_target(
+                ctx,
+                "t3",
+                lambda c: c.t3_userdata_dir.is_dir(),
+                pal,
+                effective.t3_base,
+                warnings,
+                terminal_bg_shift=effective.terminal_bg_shift,
+            )
+        elif app == "vscode":
+            state = _probe_vscode(
+                ctx, pal, effective.t3_base, warnings, terminal_bg_shift=effective.terminal_bg_shift
             )
         else:
             state = TARGET_REGISTRY[app].probe_state(ctx, pal, effective.t3_base, warnings)

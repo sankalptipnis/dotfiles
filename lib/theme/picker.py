@@ -243,7 +243,9 @@ class PreviewTransaction:
                 continue
             pal = catalog.palettes[pid]
             try:
-                artifacts, _detail, _warns = render_preview_artifacts(self.ctx, app, pal, effective.t3_base)
+                artifacts, _detail, _warns = render_preview_artifacts(
+                    self.ctx, app, pal, effective.t3_base, terminal_bg_shift=effective.terminal_bg_shift
+                )
             except (RenderError, ThemeIOError, ValueError, OSError) as exc:
                 errors.append(f"{app} preview unavailable: {exc}")
                 continue

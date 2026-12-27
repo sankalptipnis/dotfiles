@@ -36,6 +36,7 @@ from theme.config import (
     save_local_config,
     snapshot_to_doc,
     validate_palette_for_save,
+    validate_terminal_bg_shift,
     with_updated_selection,
 )
 from theme.io_safety import FileLock
@@ -121,6 +122,7 @@ def build_state_payload(
         "promptOverrides": dict(effective.prompt_overrides),
         "dircolors": dict(effective.dircolor_roles),
         "dircolorOverrides": dict(effective.dircolor_overrides),
+        "terminalBgShift": effective.terminal_bg_shift,
     }
 
 
@@ -518,6 +520,7 @@ def set_prompt_action(
                 prompt_overrides=effective.prompt_overrides,
                 dircolor_roles=effective.dircolor_roles,
                 dircolor_overrides=effective.dircolor_overrides,
+                terminal_bg_shift=effective.terminal_bg_shift,
             )
 
         return _build_outcome(
@@ -623,6 +626,7 @@ def set_dircolors_action(
                 prompt_overrides=effective.prompt_overrides,
                 dircolor_roles=effective.dircolor_roles,
                 dircolor_overrides=effective.dircolor_overrides,
+                terminal_bg_shift=effective.terminal_bg_shift,
             )
 
         return _build_outcome(
@@ -633,6 +637,61 @@ def set_dircolors_action(
                 f"Saved {desc}, but shell apply failed"
                 if errs
                 else (f"{desc} (LS_COLORS synced)" if changed else f"{desc} (already up to date)")
+            ),
+            public_only=public_only,
+        )
+
+
+def set_terminal_bg_action(
+    ctx: TargetContext,
+    shift: int,
+    *,
+    label_prefix: str = "terminal-bg",
+    public_only: bool = False,
+) -> ActionOutcome:
+    """Update local `terminal_bg_shift` (-100..100), record history, and re-apply terminal-bearing targets."""
+    val = validate_terminal_bg_shift(shift, label="shift")
+    affected_apps: Tuple[str, ...] = ("ghostty", "zed", "vscode", "t3")
+
+    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
+        catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
+        _assert_writable(ctx, local)
+
+        if val == 0:
+            new_local = with_updated_selection(local, terminal_bg_shift=0)
+            desc = "Terminal background → Palette default (0%)"
+            lbl = f"{label_prefix} reset"
+        else:
+            base_local = materialize_local(seed, local)
+            new_local = with_updated_selection(base_local, terminal_bg_shift=val)
+            sign_lbl = f"{val}% darker" if val < 0 else f"+{val}% lighter"
+            desc = f"Terminal background → {sign_lbl}"
+            lbl = f"{label_prefix} {val:+d}%"
+
+        push_history(
+            ctx.xdg_state_home,
+            ctx.repo_root,
+            local,
+            local_existed=cur_eff.local_exists,
+            label=lbl,
+        )
+        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
+        effective = resolve_effective(
+            seed,
+            new_local,
+            catalog,
+            local_exists=local_config_path(ctx.xdg_config_home).exists(),
+        )
+        results = apply_effective(ctx, effective, catalog, apps=affected_apps)
+
+        return _build_outcome(
+            effective=effective,
+            catalog=catalog,
+            results=results,
+            message_fn=lambda errs, _a, changed: (
+                f"Saved {desc}, but {len(errs)} app(s) failed"
+                if errs
+                else (f"{desc}" if changed else f"{desc} (already up to date)")
             ),
             public_only=public_only,
         )

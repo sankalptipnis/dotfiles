@@ -202,6 +202,7 @@ def render_gallery_html(
         "shellSchemes": [s.to_payload() for s in schemes],
         "prompt": prompt_meta,
         "dircolors": dircolors_meta,
+        "terminalBgShift": effective.terminal_bg_shift,
         "studio": studio_config or {"live": False},
     }
     count = len(palettes_data)

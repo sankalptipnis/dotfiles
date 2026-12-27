@@ -27,6 +27,7 @@ from theme.actions import (
     retry_targets_action,
     set_dircolors_action,
     set_prompt_action,
+    set_terminal_bg_action,
     set_theme_action,
     undo_theme_action,
 )
@@ -360,6 +361,33 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                             label_prefix="studio dircolors",
                             public_only=self.server.public_only,
                         )
+                    self._send_json(
+                        HTTPStatus.OK,
+                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
+                    )
+                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/terminal-bg":
+            with self.server._mutation_lock:
+                if self.server._shutdown_requested:
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
+                    return
+                try:
+                    body = self._read_json_body()
+                    if body.get("reset") is True:
+                        shift_val = 0
+                    else:
+                        if "shift" not in body:
+                            raise ConfigError("provide integer 'shift' (-100..100) or 'reset': true")
+                        shift_val = body["shift"]
+                    outcome = set_terminal_bg_action(
+                        ctx,
+                        shift_val,
+                        label_prefix="studio terminal-bg",
+                        public_only=self.server.public_only,
+                    )
                     self._send_json(
                         HTTPStatus.OK,
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),

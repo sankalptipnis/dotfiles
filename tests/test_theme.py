@@ -2798,6 +2798,122 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertTrue(out_unm.ok)
             self.assertFalse(ctx.dircolors_sh_path.exists())
 
+    def test_terminal_bg_shift_renderers_persistence_undo_api_and_cli(self) -> None:
+        import contextlib
+        import threading
+        import urllib.error
+        import urllib.request
+        from theme.actions import set_terminal_bg_action, undo_theme_action
+        from theme.config import adjust_terminal_bg, load_state, local_config_path
+        from theme.renderers import (
+            render_ghostty,
+            render_t3,
+            render_vscode_theme,
+            render_zed,
+            synthetic_t3_default_base,
+        )
+        from theme.studio import StudioHTTPServer
+        from theme.targets import collect_status_diagnostics
+
+        # Math: -100 reaches #000000, 0 is identity, positive gently lifts
+        self.assertEqual(adjust_terminal_bg("#17191B", 0), "#17191B")
+        self.assertEqual(adjust_terminal_bg("#17191B", -100), "#000000")
+        self.assertEqual(adjust_terminal_bg("#17191B", -50), "#0C0D0E")
+        self.assertEqual(adjust_terminal_bg("#020202", 50), "#282828")
+
+        # All 4 renderers shift ONLY terminal bg, leaving editor/code bg untouched!
+        cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
+        pal = cat.palettes["monokai-pro-spectrum"]
+        adj = adjust_terminal_bg(pal.ui["bg"], -50)
+        self.assertNotEqual(adj, pal.ui["bg"])
+
+        gh = render_ghostty(pal, terminal_bg_shift=-50)
+        self.assertIn(f"background = {adj}", gh)
+        self.assertIn(f"cursor-text = {adj}", gh)
+
+        zd = json.loads(render_zed(pal, terminal_bg_shift=-50))
+        zd_style = zd["themes"][0]["style"]
+        self.assertEqual(zd_style["editor.background"], pal.ui["bg"])
+        self.assertEqual(zd_style["terminal.background"], adj)
+
+        vs = json.loads(render_vscode_theme(pal, terminal_bg_shift=-50))
+        self.assertEqual(vs["colors"]["editor.background"], pal.ui["bg"])
+        self.assertEqual(vs["colors"]["terminal.background"], adj)
+
+        t3_str, _w = render_t3(pal, synthetic_t3_default_base(pal), "default", terminal_bg_shift=-50)
+        t3_doc = json.loads(t3_str)
+        self.assertEqual(t3_doc["colors"]["codeBackground"], pal.ui["bg"])
+        self.assertEqual(t3_doc["colors"]["terminalBackground"], adj)
+
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            ctx.which = lambda name, _dirs=(): "/usr/bin/ghostty" if name in ("ghostty", "zed") else None
+            ctx.t3_userdata_dir.mkdir(parents=True, exist_ok=True)
+
+            out1 = set_terminal_bg_action(ctx, -50)
+            self.assertTrue(out1.ok)
+            self.assertEqual(out1.effective.terminal_bg_shift, -50)
+            self.assertIn("terminal_bg_shift = -50", local_config_path(ctx.xdg_config_home).read_text(encoding="utf-8"))
+            self.assertIn(f"background = {adjust_terminal_bg(out1.catalog.palettes[out1.effective.per_app['ghostty']].ui['bg'], -50)}", ctx.ghostty_theme_path.read_text(encoding="utf-8"))
+
+            cat_l, _s, _l, eff = load_state(ctx.repo_root, ctx.xdg_config_home)
+            rows, _w = collect_status_diagnostics(ctx, eff, cat_l)
+            self.assertEqual(next(r for r in rows if r[0] == "ghostty")[3], "synced")
+
+            undone = undo_theme_action(ctx)
+            self.assertTrue(undone.ok)
+            self.assertEqual(undone.effective.terminal_bg_shift, 0)
+
+            # CLI: negative shift + show + reset
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(theme_main(["terminal-bg", "-40"], ctx=ctx), 0)
+            _, _, _, eff_cli = load_state(ctx.repo_root, ctx.xdg_config_home)
+            self.assertEqual(eff_cli.terminal_bg_shift, -40)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(theme_main(["terminal-bg"], ctx=ctx), 0)
+            self.assertIn("-40% darker", buf.getvalue())
+
+            # Studio /api/terminal-bg endpoint
+            srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=0)
+            thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            thread.start()
+            base = srv.url
+            token = srv.token
+
+            def _post(path: str, payload: dict, tok: Optional[str]) -> Tuple[int, dict]:
+                req = urllib.request.Request(
+                    base + path.lstrip("/"),
+                    data=json.dumps(payload).encode("utf-8"),
+                    method="POST",
+                )
+                req.add_header("Content-Type", "application/json")
+                if tok is not None:
+                    req.add_header("X-Dot-Token", tok)
+                try:
+                    with urllib.request.urlopen(req, timeout=3) as resp:
+                        return resp.status, json.loads(resp.read().decode("utf-8"))
+                except urllib.error.HTTPError as e:
+                    with e:
+                        return e.code, json.loads(e.read().decode("utf-8"))
+
+            try:
+                st_no_tok, _ = _post("/api/terminal-bg", {"shift": -20}, None)
+                self.assertEqual(st_no_tok, 403)
+                st_bad, _ = _post("/api/terminal-bg", {"shift": 150}, token)
+                self.assertEqual(st_bad, 400)
+                st_ok, j_ok = _post("/api/terminal-bg", {"shift": 25}, token)
+                self.assertEqual(st_ok, 200)
+                self.assertTrue(j_ok["ok"])
+                self.assertEqual(j_ok["state"]["terminalBgShift"], 25)
+                st_rst, j_rst = _post("/api/terminal-bg", {"reset": True}, token)
+                self.assertEqual(st_rst, 200)
+                self.assertEqual(j_rst["state"]["terminalBgShift"], 0)
+            finally:
+                srv.request_shutdown()
+                thread.join(timeout=2.0)
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

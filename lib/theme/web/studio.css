@@ -763,6 +763,45 @@ details.prompt-card > summary.prompt-summary:hover .prompt-chevron { color: var(
   border-color: transparent;
 }
 
+/* Terminal Background lightness/darkness slider */
+.tbg-body {
+  padding: 8px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tbg-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tbg-end-lbl {
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.tbg-range {
+  flex: 1 1 220px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  height: 6px;
+}
+.tbg-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: var(--chrome);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.tbg-readout strong { color: var(--fg); }
+
 /* Collapsible Palette Details drawer in Shell view */
 details.audit-drawer {
   max-width: 1160px;

@@ -33,7 +33,42 @@ DEFAULT_T3_BASE = "t3-clawd-custom"
 RESERVED_T3_BASE_IDS = frozenset({"global-theme", "dot-active", "system", "light", "dark"})
 
 SEED_TOP_KEYS = frozenset({"default", "t3_base"})
-LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "apps", "prompt", "dircolors"})
+LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "terminal_bg_shift", "apps", "prompt", "dircolors"})
+
+TERMINAL_BG_SHIFT_MIN = -100
+TERMINAL_BG_SHIFT_MAX = 100
+TERMINAL_BG_LIGHTEN_MAX = 0.30
+
+
+def validate_terminal_bg_shift(value: Any, label: str = "terminal_bg_shift") -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(f"{label} must be an integer between {TERMINAL_BG_SHIFT_MIN} and {TERMINAL_BG_SHIFT_MAX} (got {value!r})")
+    if value < TERMINAL_BG_SHIFT_MIN or value > TERMINAL_BG_SHIFT_MAX:
+        raise ConfigError(f"{label} must be between {TERMINAL_BG_SHIFT_MIN} and {TERMINAL_BG_SHIFT_MAX} (got {value})")
+    return value
+
+
+def adjust_terminal_bg(hex_color: str, shift: int) -> str:
+    """Shift a #RRGGBB terminal background darker (-100..0 -> toward #000000) or lighter (0..100 -> gently toward #FFFFFF).
+
+    Uses half-up rounding (`int(x + 0.5)`) to match JavaScript's `Math.floor(x + 0.5)` bit-for-bit.
+    """
+    s = validate_terminal_bg_shift(shift)
+    if s == 0:
+        return hex_color
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    if s < 0:
+        t = (100 + s) / 100.0
+        nr = max(0, min(255, int(r * t + 0.5)))
+        ng = max(0, min(255, int(g * t + 0.5)))
+        nb = max(0, min(255, int(b * t + 0.5)))
+    else:
+        f = (s / 100.0) * TERMINAL_BG_LIGHTEN_MAX
+        nr = max(0, min(255, int(r + (255 - r) * f + 0.5)))
+        ng = max(0, min(255, int(g + (255 - g) * f + 0.5)))
+        nb = max(0, min(255, int(b + (255 - b) * f + 0.5)))
+    return f"#{nr:02X}{ng:02X}{nb:02X}"
 
 # Canonical Starship prompt segments and semantic palette tokens
 PROMPT_SEGMENTS: Tuple[Tuple[str, str], ...] = (
@@ -280,6 +315,7 @@ class ConfigError(ValueError):
 class SelectionDoc:
     default: Optional[str] = None
     t3_base: Optional[str] = None
+    terminal_bg_shift: int = 0
     apps: Tuple[Tuple[str, str], ...] = ()
     prompt: Tuple[Tuple[str, str], ...] = ()
     dircolors: Tuple[Tuple[str, str], ...] = ()
@@ -298,6 +334,7 @@ class SelectionDoc:
         return (
             self.default is None
             and self.t3_base is None
+            and self.terminal_bg_shift == 0
             and not self.apps
             and not self.prompt
             and not self.dircolors
@@ -322,6 +359,7 @@ class EffectiveSelection:
     prompt_overrides: Mapping[str, str] = MappingProxyType({})
     dircolor_roles: Mapping[str, str] = DEFAULT_DIRCOLOR_ROLES
     dircolor_overrides: Mapping[str, str] = MappingProxyType({})
+    terminal_bg_shift: int = 0
 
     def following_apps(self) -> Tuple[str, ...]:
         """Apps that follow the main theme (not listed in local [apps] exceptions)."""
@@ -421,6 +459,14 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
         else:
             warnings.append(f"{path}: ignoring invalid 't3_base' value {v!r}")
 
+    term_bg_shift = 0
+    if "terminal_bg_shift" in raw:
+        v = raw["terminal_bg_shift"]
+        try:
+            term_bg_shift = validate_terminal_bg_shift(v, label="terminal_bg_shift")
+        except ConfigError:
+            warnings.append(f"{path}: ignoring invalid 'terminal_bg_shift' value {v!r}")
+
     apps: List[Tuple[str, str]] = []
     if "apps" in raw:
         apps_raw = raw["apps"]
@@ -481,6 +527,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
         SelectionDoc(
             default=default_val,
             t3_base=t3_base_val,
+            terminal_bg_shift=term_bg_shift,
             apps=tuple(apps),
             prompt=tuple(prompt_entries),
             dircolors=tuple(dircolor_entries),
@@ -614,6 +661,7 @@ def resolve_effective(
         prompt_overrides=prompt_overrides,
         dircolor_roles=dircolor_roles,
         dircolor_overrides=dircolor_overrides,
+        terminal_bg_shift=local.terminal_bg_shift,
     )
 
 
@@ -624,6 +672,7 @@ def materialize_local(seed: SelectionDoc, local: SelectionDoc) -> SelectionDoc:
     return SelectionDoc(
         default=seed.default,
         t3_base=local.t3_base,
+        terminal_bg_shift=local.terminal_bg_shift,
         apps=local.apps,
         prompt=local.prompt,
         dircolors=local.dircolors,
@@ -656,6 +705,9 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
     if doc.t3_base is not None:
         validate_t3_base_id(doc.t3_base, "t3_base")
         lines.append(f't3_base = "{doc.t3_base}"')
+    if not is_seed and doc.terminal_bg_shift != 0:
+        shift = validate_terminal_bg_shift(doc.terminal_bg_shift)
+        lines.append(f"terminal_bg_shift = {shift}")
 
     if not is_seed:
         all_apps: List[Tuple[str, str]] = []
@@ -742,6 +794,7 @@ def with_updated_selection(
     unset: bool = False,
     clear_apps: bool = False,
     t3_base: Optional[str] = None,
+    terminal_bg_shift: Optional[int] = None,
     prompt_updates: Optional[Mapping[str, str]] = None,
     reset_prompt: bool = False,
     dircolor_updates: Optional[Mapping[str, str]] = None,
@@ -752,6 +805,9 @@ def with_updated_selection(
     dc_map = {} if reset_dircolors else doc.dircolors_dict()
     new_default = doc.default
     new_t3_base = doc.t3_base
+    new_shift = doc.terminal_bg_shift
+    if terminal_bg_shift is not None:
+        new_shift = validate_terminal_bg_shift(terminal_bg_shift)
 
     target_list: List[str] = []
     if apps is not None:
@@ -814,6 +870,7 @@ def with_updated_selection(
     return SelectionDoc(
         default=new_default,
         t3_base=new_t3_base,
+        terminal_bg_shift=new_shift,
         apps=ordered_apps,
         prompt=ordered_prompt,
         dircolors=ordered_dc,
@@ -866,6 +923,7 @@ def _doc_to_snapshot(doc: SelectionDoc, *, local_existed: bool, label: str = "")
         "local_existed": bool(local_existed),
         "default": doc.default,
         "t3_base": doc.t3_base,
+        "terminal_bg_shift": doc.terminal_bg_shift,
         "apps": [[k, v] for k, v in doc.apps],
         "prompt": [[k, v] for k, v in doc.prompt],
         "dircolors": [[k, v] for k, v in doc.dircolors],
@@ -920,9 +978,16 @@ def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
                     continue
                 if norm != DEFAULT_DIRCOLOR_ROLES[pair[0]]:
                     dc_items.append((pair[0], norm))
+    shift_val = 0
+    if "terminal_bg_shift" in entry:
+        try:
+            shift_val = validate_terminal_bg_shift(entry["terminal_bg_shift"])
+        except ConfigError:
+            shift_val = 0
     doc = SelectionDoc(
         default=entry.get("default") if isinstance(entry.get("default"), str) else None,
         t3_base=entry.get("t3_base") if isinstance(entry.get("t3_base"), str) else None,
+        terminal_bg_shift=shift_val,
         apps=tuple(apps),
         prompt=tuple(prompt_items),
         dircolors=tuple(dc_items),
@@ -961,6 +1026,7 @@ def push_history(
             top.get("local_existed") == snap["local_existed"]
             and top.get("default") == snap["default"]
             and top.get("t3_base") == snap["t3_base"]
+            and (top.get("terminal_bg_shift") or 0) == snap["terminal_bg_shift"]
             and top.get("apps") == snap["apps"]
             and (top.get("prompt") or []) == snap["prompt"]
             and (top.get("dircolors") or []) == snap["dircolors"]

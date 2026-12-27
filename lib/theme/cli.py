@@ -13,6 +13,7 @@ from theme.actions import (
     follow_theme_action,
     set_dircolors_action,
     set_prompt_action,
+    set_terminal_bg_action,
     set_theme_action,
     undo_theme_action,
 )
@@ -32,6 +33,7 @@ from theme.config import (
     ConfigError,
     EffectiveSelection,
     SelectionDoc,
+    adjust_terminal_bg,
     load_state,
     local_config_path,
     materialize_local,
@@ -197,6 +199,17 @@ def _cmd_status(ctx: TargetContext) -> int:
         print(
             f"  Files   {t3_pad}{_style(f'{len(effective.dircolor_overrides)} custom category(s)', _YELLOW)}  "
             f"{_style(f'({dc_keys})', _DIM)}"
+        )
+    if effective.terminal_bg_shift != 0:
+        sh = effective.terminal_bg_shift
+        sh_lbl = f"{sh}% darker" if sh < 0 else f"+{sh}% lighter"
+        gh_pid = effective.per_app["ghostty"]
+        gh_pal = catalog.palettes.get(gh_pid) or catalog.palettes[effective.main_palette]
+        orig_bg = gh_pal.ui["bg"]
+        adj = adjust_terminal_bg(orig_bg, sh)
+        print(
+            f"  Term BG {t3_pad}{_style(sh_lbl, _YELLOW)}  "
+            f"{_style(f'({orig_bg} → {adj} on {gh_pal.id})', _DIM)}"
         )
 
     print("")
@@ -514,6 +527,41 @@ def _cmd_dircolors(
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
     raise ConfigError(f"unknown dircolors subcommand {action!r} (valid: show, set, preset, reset)")
+
+
+def _cmd_terminal_bg(ctx: TargetContext, value: Optional[str]) -> int:
+    if not value or value == "show":
+        catalog, _seed, _local, effective = _load_state(ctx)
+        _print_warnings(effective.warnings, home=ctx.home)
+        sh = effective.terminal_bg_shift
+        lbl = "default (0%)" if sh == 0 else (f"{sh}% darker" if sh < 0 else f"+{sh}% lighter")
+        print(f"{_style('Terminal Background Shift', _BOLD)} → {_style(lbl, _CYAN, _BOLD)}")
+        for app in ("ghostty", "zed", "vscode", "t3"):
+            pid = effective.per_app[app]
+            if pid not in catalog.palettes:
+                continue
+            pal = catalog.palettes[pid]
+            orig = pal.ui["bg"]
+            adj = adjust_terminal_bg(orig, sh)
+            print(f"  {app:<8} {pid:<24} {orig} → {_style(adj, _BOLD)}")
+        print(_style("  Set with: 'theme terminal-bg -40' (darker), 'theme terminal-bg +20' (lighter), or 'theme terminal-bg reset'", _DIM))
+        return 0
+
+    if value.strip().lower() == "reset":
+        shift = 0
+    else:
+        raw = value.strip().rstrip("%")
+        try:
+            shift = int(raw)
+        except ValueError as exc:
+            raise ConfigError(
+                f"invalid terminal-bg shift {value!r} — pass an integer from -100 to +100 or 'reset'"
+            ) from exc
+
+    outcome = set_terminal_bg_action(ctx, shift, label_prefix="terminal-bg")
+    print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
+    _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+    return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
 
 def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
@@ -863,7 +911,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(
         dest="cmd",
-        metavar="{pick,set,follow,prompt,dircolors,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,studio,t3-base}",
+        metavar="{pick,set,follow,prompt,dircolors,terminal-bg,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,studio,t3-base}",
     )
 
     p_pick = sub.add_parser("pick", help="Open interactive full-window theme switcher (default)")
@@ -978,6 +1026,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_dc.add_argument("dc_args", nargs="*", help="Arguments for 'set' or 'preset'")
 
+    p_tbg = sub.add_parser(
+        "terminal-bg",
+        help="Shift terminal background darker (-100..0) or lighter (0..+100) across Ghostty, Zed, VS Code & T3",
+    )
+    p_tbg.add_argument(
+        "shift",
+        nargs="?",
+        help="Integer shift from -100 to +100 (e.g. -50, +20), 'show', or 'reset'",
+    )
+
     p_t3 = sub.add_parser("t3-base", help="Set T3 Code UI base theme JSON (or 'default') locally")
     p_t3.add_argument("base", help="T3 theme ID in t3/themes/ or ~/.t3/userdata/themes/, or 'default'")
 
@@ -1081,6 +1139,8 @@ def main(
             return _cmd_prompt(ctx, args.prompt_action, args.prompt_args)
         if cmd == "dircolors":
             return _cmd_dircolors(ctx, args.dc_action, args.dc_args)
+        if cmd == "terminal-bg":
+            return _cmd_terminal_bg(ctx, args.shift)
         if cmd == "t3-base":
             return _cmd_t3_base(ctx, args.base)
         if cmd == "pick":
