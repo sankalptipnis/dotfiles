@@ -37,7 +37,7 @@ Create these only on machines that need them:
 4. **Default File Handlers (`duti`):** Run `./dot apply duti` interactively at your desk and click **Use ...** on the macOS Finder confirmation prompts (excluded from default `./dot apply` so unattended runs aren't interrupted).
 5. **Raycast:** Sign in / import settings, remap **Caps Lock → Hyper Key** (`Ctrl+Opt+Cmd` with **"Include Shift" OFF** so `Caps Lock` triggers Hammerspoon `hyper` and `Shift + Caps Lock` triggers `ultra`), and bind Spotlight shortcut (`Cmd+Space`) to Raycast.
 6. **Multitouch:** Activate license (trackpad gestures — `4 Finger Tap` → Middle Click and `4 Finger Click` → `⇧⌃⌥⌘G` Hammerspoon Search with Google in default browser — are already pre-seeded by `macos/defaults.toml`, preserving macOS Three-Finger Drag).
-7. **DockDoor:** Enable Dock previews only; disable DockDoor's Window Switcher (`AltTab` owns `Opt+Tab`).
+7. **AltTab & DockDoor:** Preferences (including DockDoor Window Switcher OFF so `AltTab` owns `Opt+Tab` / `Opt+\``) are pre-seeded by `macos/defaults.toml`; open each once and toggle **Launch at login** ON (if DockDoor's onboarding resets anything, re-run `./dot apply defaults`).
 8. **FileVault & Privacy/TCC Permissions (System Settings → Privacy & Security):** Verify **FileVault** is ON, then grant permissions in one pass:
    - **App Management:** `Ghostty`, `Latest` *(+ `T3 Code (Nightly)` optional if running Brew cask updates from T3 Code)*
    - **Full Disk Access:** `Ghostty` *(prevents TCC blocks for `restic`, `mole`, `fd`/`rg`, `defaults`)*

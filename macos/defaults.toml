@@ -146,7 +146,7 @@ StringEncodings = ["4"]
 [user."com.apple.print.PrintingPrefs"]
 "Quit When Finished" = true
 
-# ─── Third-Party App Preferences (Skim, AltTab, Multitouch) ──────────────────
+# ─── Third-Party App Preferences (Skim, AltTab, DockDoor, Multitouch) ────────
 [user."net.sourceforge.skim-app.skim"]
 # SyncTeX inverse search -> Zed
 SKTeXEditorPreset = ""
@@ -156,9 +156,39 @@ SKTeXEditorArguments = '"%file":%line'
 [user."com.lwouis.alt-tab-macos"]
 appearanceSize = "1"
 appearanceStyle = "0"
+crashPolicy = "1"
+hideStatusIcons = "false"
+menubarIcon = "4"
+previewFocusedWindow = "false"
+shortcutStyle = "0"
 theme = "0"
-windowMaxWidthInRow = "30"
 updatePolicy = "2"
+windowMaxWidthInRow = "30"
+
+[user."com.ethanbills.DockDoor"]
+collapseNativeTabsIntoSingleWindow = true
+disableDockStyleTitles = true
+disableDockStyleTrafficLights = true
+disableImagePreview = false
+dockBackgroundStyle = "liquidGlass"
+dockPreviewControlPosition = "topLeading"
+enableWindowSwitcher = false
+enabledTrafficLightButtons = ["quit", "close"]
+includeHiddenWindowsInDockPreview = false
+previewCornerRadius = 20.0
+showAnimations = true
+showAppIconOnly = true
+showAppName = false
+showMassActionButtons = false
+showMenuBarIcon = false
+showPreviewShadow = true
+showWindowTitle = true
+titleOverflowStyle = "truncateTail"
+trafficLightButtonsVisibility = "fullOpacityOnPreviewHover"
+uniformCardRadius = true
+useEmbeddedDockPreviewElements = true
+useMonochromeTrafficLights = false
+windowTitleVisibility = "whenHoveringPreview"
 
 [user."com.brassmonkery.Multitouch"]
 # Trackpad gestures (license keys stay local/untracked):
