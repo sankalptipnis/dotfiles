@@ -1,5 +1,5 @@
 {
-  "$schema": "https://schema.linearmouse.app/0.10.0",
+  "$schema": "https://schema.linearmouse.app/0.14.0",
   "schemes": [
     {
       "if": {
@@ -8,7 +8,9 @@
         }
       },
       "pointer": {
-        "disableAcceleration": true
+        "acceleration": "unset",
+        "disableAcceleration": false,
+        "speed": "unset"
       },
       "scrolling": {
         "reverse": {
