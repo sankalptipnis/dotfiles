@@ -237,6 +237,8 @@ local function getSelectedTextViaAX()
     return nil
 end
 
+local searchPollTimer = nil
+
 local function searchSelectedTextWithGoogle()
     local axText = getSelectedTextViaAX()
     if axText then
@@ -245,30 +247,50 @@ local function searchSelectedTextWithGoogle()
     end
 
     -- Fallback for apps that don't expose AXSelectedText (e.g. Electron / Chrome without AX tree)
+    if searchPollTimer then
+        searchPollTimer:stop()
+        searchPollTimer = nil
+    end
+
     local savedClipboard = hs.pasteboard.readAllData()
     local beforeCount = hs.pasteboard.changeCount()
 
     local app = hs.application.frontmostApplication()
     local copiedViaMenu = app and app:selectMenuItem({ "Edit", "Copy" })
     if not copiedViaMenu then
-        hs.eventtap.keyStroke({ "cmd" }, "c", 0)
+        hs.eventtap.keyStroke({ "cmd" }, "c", 20000)
     end
 
-    hs.timer.doAfter(0.12, function()
-        if hs.pasteboard.changeCount() == beforeCount then
+    local attempts = 0
+    local sentFallbackKey = not copiedViaMenu
+    searchPollTimer = hs.timer.doEvery(0.03, function()
+        attempts = attempts + 1
+        if hs.pasteboard.changeCount() ~= beforeCount then
+            searchPollTimer:stop()
+            searchPollTimer = nil
+            local copied = hs.pasteboard.getContents()
+            if savedClipboard and next(savedClipboard) ~= nil then
+                hs.pasteboard.writeAllData(savedClipboard)
+            else
+                hs.pasteboard.clearContents()
+            end
+            openGoogleSearch(copied)
             return
         end
-        local copied = hs.pasteboard.getContents()
-        if savedClipboard and next(savedClipboard) ~= nil then
-            hs.pasteboard.writeAllData(savedClipboard)
-        else
-            hs.pasteboard.clearContents()
+        if not sentFallbackKey and attempts == 5 then
+            sentFallbackKey = true
+            hs.eventtap.keyStroke({ "cmd" }, "c", 20000)
+            return
         end
-        openGoogleSearch(copied)
+        if attempts >= 15 then
+            searchPollTimer:stop()
+            searchPollTimer = nil
+        end
     end)
 end
 
 hs.hotkey.bind(ultra, "g", searchSelectedTextWithGoogle)
+hs.urlevent.bind("search-google", searchSelectedTextWithGoogle)
 
 --------------------------------------------
 -- Lock screen + start screensaver
