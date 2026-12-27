@@ -112,8 +112,9 @@ def render_gallery_html(
     initial_theme: Optional[str] = None,
     public_only: bool = False,
     shell_schemes: Optional[Sequence[ShellScheme]] = None,
+    studio_config: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """Render a self-contained HTML comparison gallery for all available palettes."""
+    """Render a self-contained HTML comparison gallery (or live Studio workbench) for all palettes."""
     roles: List[str] = list(tokens_doc["roles"])
     langs: List[Dict[str, str]] = list(tokens_doc["langs"]) + [{"id": "shell", "label": "Shell"}]
     palettes_data = _build_palette_entries(catalog, effective, roles, public_only=public_only)
@@ -137,10 +138,12 @@ def render_gallery_html(
         "tokens": tokens_doc["tokens"],
         "initialTheme": selected,
         "shellSchemes": [s.to_payload() for s in schemes],
+        "studio": studio_config or {"live": False},
     }
     count = len(palettes_data)
     lang_count = len(tokens_doc["langs"])
-    title = f"Theme Index — {count} Themes × {lang_count} Languages + Shell"
+    mode_prefix = "Theme Studio" if (studio_config and studio_config.get("live")) else "Theme Index"
+    title = f"{mode_prefix} — {count} Themes × {lang_count} Languages + Shell"
     payload_json = json.dumps(payload, separators=(",", ":")).replace("</", "<\\/")
 
     return f"""<!DOCTYPE html>
@@ -231,9 +234,35 @@ def render_gallery_html(
   .lint-err {{ color: #f85149; }}
   .legend-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; font-family: "MesloLGM Nerd Font", ui-monospace, Menlo, monospace; font-size: 11px; }}
   .legend-row {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }}
+  .workbench-bar {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 12px; padding: 8px 10px; border-radius: 8px; background: #1a1a1a; border: 1px solid #292929; }}
+  .wb-group {{ display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }}
+  .wb-sel {{ background: #141414; color: #e5e5e5; border: 1px solid #333; border-radius: 6px; padding: 4px 8px; font-size: 11.5px; font-family: ui-monospace, Menlo, monospace; }}
+  .act-btn {{ border: 1px solid #383838; background: #232323; color: #f0f0f0; padding: 4px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 500; cursor: pointer; font-family: ui-monospace, Menlo, monospace; }}
+  .act-btn:hover {{ background: #303030; }}
+  .act-btn.primary {{ background: #238636; border-color: #2ea043; color: #fff; }}
+  .act-btn.primary:hover {{ background: #2ea043; }}
+  .act-btn.danger {{ border-color: #6e3636; color: #f85149; }}
+  .toast {{ font-size: 11.5px; font-family: ui-monospace, Menlo, monospace; padding: 4px 10px; border-radius: 6px; background: rgba(126,231,135,0.12); color: #7ee787; border: 1px solid rgba(126,231,135,0.3); display: none; }}
+  .toast.err {{ background: rgba(248,81,73,0.12); color: #f85149; border-color: rgba(248,81,73,0.35); }}
+  .cvd-protanopia {{ filter: url(#cvd-protanopia); }}
+  .cvd-deuteranopia {{ filter: url(#cvd-deuteranopia); }}
+  .cvd-tritanopia {{ filter: url(#cvd-tritanopia); }}
+  .tweak-grid {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; padding: 10px 14px 12px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; }}
+  @media (max-width: 920px) {{ .tweak-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }} }}
+  .tweak-item {{ display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px; border-radius: 6px; background: rgba(255,255,255,0.03); }}
+  .tweak-item select {{ background: #141414; color: #e5e5e5; border: 1px solid #333; border-radius: 4px; padding: 2px 4px; font-size: 10.5px; }}
+  .tweak-item label {{ display: flex; align-items: center; gap: 3px; font-size: 10px; opacity: .8; cursor: pointer; }}
+  .snippet-pre {{ margin: 0 14px 12px; padding: 10px 12px; border-radius: 7px; background: #101010; border: 1px solid #2a2a2a; font-size: 11px; max-height: 180px; overflow: auto; }}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <filter id="cvd-protanopia"><feColorMatrix type="matrix" values="0.567 0.433 0 0 0  0.558 0.442 0 0 0  0 0.242 0.758 0 0  0 0 0 1 0"/></filter>
+    <filter id="cvd-deuteranopia"><feColorMatrix type="matrix" values="0.625 0.375 0 0 0  0.700 0.300 0 0 0  0 0.300 0.700 0 0  0 0 0 1 0"/></filter>
+    <filter id="cvd-tritanopia"><feColorMatrix type="matrix" values="0.950 0.050 0 0 0  0 0.433 0.567 0 0  0 0.475 0.525 0 0  0 0 0 1 0"/></filter>
+  </defs>
+</svg>
 <div class="app">
   <aside class="side">
     <h1>{count} Themes</h1>
@@ -249,6 +278,21 @@ def render_gallery_html(
         </div>
         <div class="swatches" id="cur-swatches"></div>
       </div>
+      <div class="workbench-bar" id="workbench-bar">
+        <div class="wb-group">
+          <span class="pill-lbl">Compare:</span>
+          <select id="compare-sel" class="wb-sel"></select>
+          <span class="pill-lbl" style="margin-left:6px">Vision:</span>
+          <select id="vision-sel" class="wb-sel">
+            <option value="normal">Normal</option>
+            <option value="protanopia">Protanopia (Red-blind)</option>
+            <option value="deuteranopia">Deuteranopia (Green-blind)</option>
+            <option value="tritanopia">Tritanopia (Blue-blind)</option>
+          </select>
+        </div>
+        <div class="wb-group" id="studio-actions"></div>
+        <div class="toast" id="studio-toast"></div>
+      </div>
       <div class="lang-bar" id="lang-bar"></div>
       <div class="grid" id="cards"></div>
     </div>
@@ -258,9 +302,14 @@ def render_gallery_html(
 <script>
 const DATA = JSON.parse(document.getElementById("gallery-data").textContent);
 let themeIdx = Math.max(0, DATA.palettes.findIndex(p => p.id === DATA.initialTheme));
+let compareIdx = -1;
+let visionMode = "normal";
 let langIdx = 0;
 let shellSchemeIdx = 0;
 let ansiMode = "terminal";
+let customRoles = null;
+let showTweaker = false;
+let studioState = (DATA.studio && DATA.studio.state) || null;
 
 function esc(s) {{
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -312,16 +361,56 @@ function describeRole(role) {{
   return parts.join(" ");
 }}
 
-function renderShellView(pal) {{
-  const useRaw = (ansiMode === "raw" && pal.hasTerminalOverrides);
-  const a = useRaw ? pal.ansiRaw : pal.ansi;
-  const crs = useRaw ? pal.ansiRawContrast : pal.ansiContrast;
-  const lints = useRaw ? pal.lintRaw : pal.lint;
+function activeShellRoles() {{
+  if (customRoles) return customRoles;
   const scheme = (DATA.shellSchemes && DATA.shellSchemes[shellSchemeIdx]) || DATA.shellSchemes[0];
-  const r = scheme.roles;
+  return scheme.roles;
+}}
+
+function roleToSgr(role) {{
+  const parts = [role.bold ? "01" : (role.dim ? "02" : "00")];
+  if (role.underline) parts.push("04");
+  if (role.slot !== null && role.slot !== undefined) {{
+    parts.push(String(role.slot <= 7 ? 30 + role.slot : 90 + (role.slot - 8)));
+  }}
+  if (role.bg_slot !== null && role.bg_slot !== undefined) {{
+    parts.push(String(role.bg_slot <= 7 ? 40 + role.bg_slot : 100 + (role.bg_slot - 8)));
+  }}
+  return parts.join(";");
+}}
+
+function buildShellSnippet(r) {{
+  const sNames = ["black","red","green","yellow","blue","purple","cyan","white","bright-black","bright-red","bright-green","bright-yellow","bright-blue","bright-purple","bright-cyan","bright-white"];
+  const ss = (role) => {{
+    const p = [];
+    if (role.bold) p.push("bold");
+    if (role.dim) p.push("dimmed");
+    if (role.underline) p.push("underline");
+    if (role.slot !== null && role.slot !== undefined) p.push(sNames[role.slot]);
+    return p.join(" ") || "none";
+  }};
+  return [
+    "# shell/.dircolors",
+    `DIR ${{roleToSgr(r.dir)}}`,
+    `LINK ${{roleToSgr(r.link)}}`,
+    `ORPHAN ${{roleToSgr(r.orphan)}}`,
+    `EXEC ${{roleToSgr(r.executable)}}`,
+    `.py ${{roleToSgr(r.code)}}  # code`,
+    `.toml ${{roleToSgr(r.data)}}  # data`,
+    `.pdf ${{roleToSgr(r.doc)}}  # docs`,
+    `.tar ${{roleToSgr(r.archive)}}  # archives`,
+    `.log ${{roleToSgr(r.log)}}  # logs`,
+    "",
+    "# starship/starship.toml",
+    `[directory]  style = "${{ss(r.prompt_dir)}}"`,
+    `[git_branch] style = "${{ss(r.prompt_branch)}}"`,
+    `[git_status] style = "${{ss(r.prompt_status)}}"`,
+  ].join("\\n");
+}}
+
+function renderShellSpecimenPre(pal, r, a) {{
   const rs = (txt, key) => roleSpan(txt, r[key], pal, a);
   const sel = pal.selection;
-
   const lines = [
     rs("~/dotfiles", "prompt_dir") + " on " +
     rs(" main", "prompt_branch") + " " +
@@ -361,6 +450,53 @@ function renderShellView(pal) {{
     rs("[⇡1]", "prompt_status") + " took " + rs("3s", "prompt_duration"),
     rs("$", "prompt_err") + " " + sSpan("theme lint", pal.fg, {{bg:sel}}) + " " + `<span class="cur-blk" style="background:${{pal.cursor}}"></span>`,
   ];
+  return lines.join("\\n");
+}}
+
+function renderShellView(pal, palB) {{
+  const useRaw = (ansiMode === "raw" && pal.hasTerminalOverrides);
+  const a = useRaw ? pal.ansiRaw : pal.ansi;
+  const crs = useRaw ? pal.ansiRawContrast : pal.ansiContrast;
+  const lints = useRaw ? pal.lintRaw : pal.lint;
+  const scheme = (DATA.shellSchemes && DATA.shellSchemes[shellSchemeIdx]) || DATA.shellSchemes[0];
+  const r = activeShellRoles();
+  const rs = (txt, key) => roleSpan(txt, r[key], pal, a);
+  const schemeLabel = customRoles ? "Custom Tweaks" : scheme.label;
+
+  const schemeBtns = (DATA.shellSchemes || []).map((sc, i) =>
+    `<button type="button" class="pbtn${{!customRoles && i === shellSchemeIdx ? " active" : ""}}" data-scheme="${{i}}" title="${{esc(sc.description)}}">${{esc(sc.label)}}</button>`
+  ).join("") + `<button type="button" class="pbtn${{showTweaker ? " active" : ""}}" id="toggle-tweaker">⚙ Tweak Roles</button>`;
+
+  const ansiToggle = pal.hasTerminalOverrides ? `
+    <div class="pill-group">
+      <span class="pill-lbl">ANSI:</span>
+      <button type="button" class="pbtn${{!useRaw ? " active" : ""}}" data-ansimode="terminal">Effective [terminal]</button>
+      <button type="button" class="pbtn${{useRaw ? " active" : ""}}" data-ansimode="raw">Raw [ansi]</button>
+    </div>` : `<div class="pill-group"><span class="pill-lbl">ANSI: upstream [ansi] verbatim</span></div>`;
+
+  if (palB) {{
+    const useRawB = (ansiMode === "raw" && palB.hasTerminalOverrides);
+    const aB = useRawB ? palB.ansiRaw : palB.ansi;
+    return `
+      <div class="shell-ctrl">
+        <div class="pill-group"><span class="pill-lbl">Shell Mapping:</span>${{schemeBtns}}</div>
+        ${{ansiToggle}}
+      </div>
+      <div class="card" style="background:${{pal.bg}};border-color:${{pal.border}};">
+        <div class="card-bar" style="background:${{pal.bg_chrome}};color:${{pal.fg}};">
+          <span>A: ${{esc(pal.id)}} — Shell</span>
+          <span class="tag">${{esc(schemeLabel)}}</span>
+        </div>
+        <pre class="shell-pre" style="color:${{pal.fg}};">${{renderShellSpecimenPre(pal, r, a)}}</pre>
+      </div>
+      <div class="card" style="background:${{palB.bg}};border-color:${{palB.border}};">
+        <div class="card-bar" style="background:${{palB.bg_chrome}};color:${{palB.fg}};">
+          <span>B: ${{esc(palB.id)}} — Shell</span>
+          <span class="tag">${{esc(schemeLabel)}}</span>
+        </div>
+        <pre class="shell-pre" style="color:${{palB.fg}};">${{renderShellSpecimenPre(palB, r, aB)}}</pre>
+      </div>`;
+  }}
 
   const ansiNames = [
     ["c0", "black"], ["c1", "red"], ["c2", "green"], ["c3", "yellow"],
@@ -406,34 +542,59 @@ function renderShellView(pal) {{
     `<div class="legend-row"><span>${{rendered}}</span><span style="opacity:.6;font-size:10px">${{esc(slot)}}</span></div>`
   ).join("");
 
-  const schemeBtns = (DATA.shellSchemes || []).map((sc, i) =>
-    `<button type="button" class="pbtn${{i === shellSchemeIdx ? " active" : ""}}" data-scheme="${{i}}" title="${{esc(sc.description)}}">${{esc(sc.label)}}</button>`
-  ).join("");
-
-  const ansiToggle = pal.hasTerminalOverrides ? `
-    <div class="pill-group">
-      <span class="pill-lbl">ANSI:</span>
-      <button type="button" class="pbtn${{!useRaw ? " active" : ""}}" data-ansimode="terminal">Effective [terminal]</button>
-      <button type="button" class="pbtn${{useRaw ? " active" : ""}}" data-ansimode="raw">Raw [ansi]</button>
-    </div>` : `<div class="pill-group"><span class="pill-lbl">ANSI: upstream [ansi] verbatim</span></div>`;
-
   const lintHtml = lints.length === 0
     ? `<div class="lint-box lint-ok" style="background:${{pal.bg_surface}};border-color:${{pal.border}}">✓ ANSI contract clean (WCAG ≥4.5:1 on c1–c6/c9–c14, c8 ≥3:1, distinct brights, blue hue OK)</div>`
     : `<div class="lint-box" style="background:${{pal.bg_surface}};border-color:${{pal.border}}">${{lints.map(i => `<div class="${{i.severity === "error" ? "lint-err" : "lint-warn"}}">${{i.severity === "error" ? "✗" : "!"}} ${{esc(i.message)}}</div>`).join("")}}</div>`;
 
   const ansiBadge = useRaw ? "raw [ansi] c0..c15" : (pal.hasTerminalOverrides ? "effective [terminal] overrides" : "[ansi] c0..c15");
 
+  const editableRoles = [
+    ["dir", "Directories"], ["executable", "Executables"], ["code", "Code"],
+    ["data", "Data"], ["doc", "Docs"], ["archive", "Archives"],
+    ["link", "Symlinks"], ["orphan", "Broken link"], ["log", "Logs"],
+    ["prompt_dir", "Prompt dir"], ["prompt_branch", "Prompt branch"], ["prompt_status", "Prompt status"],
+  ];
+  const slotOpts = (cur) => {{
+    const opts = [`<option value="fg"${{cur === null || cur === undefined ? " selected" : ""}}>fg</option>`];
+    for (let i = 0; i < 16; i++) {{
+      opts.push(`<option value="${{i}}"${{cur === i ? " selected" : ""}}>c${{i}}</option>`);
+    }}
+    return opts.join("");
+  }};
+  const tweakerCard = showTweaker ? `
+    <div class="card span2" style="background:${{pal.bg}};border-color:${{pal.border}};">
+      <div class="card-bar" style="background:${{pal.bg_chrome}};color:${{pal.fg}};">
+        <span>Interactive Shell Role Tweaker &amp; Config Export</span>
+        <span>
+          <button type="button" class="act-btn" id="copy-snippet">Copy Snippet</button>
+          <button type="button" class="act-btn" id="reset-tweaks">Reset</button>
+        </span>
+      </div>
+      <div class="tweak-grid">
+        ${{editableRoles.map(([k, lbl]) => `
+          <div class="tweak-item">
+            <span>${{esc(lbl)}}</span>
+            <span style="display:flex;gap:5px;align-items:center">
+              <select data-tweak-slot="${{k}}">${{slotOpts(r[k].slot)}}</select>
+              <label><input type="checkbox" data-tweak-bold="${{k}}"${{r[k].bold ? " checked" : ""}}>B</label>
+            </span>
+          </div>`).join("")}}
+      </div>
+      <pre class="snippet-pre" id="shell-snippet">${{esc(buildShellSnippet(r))}}</pre>
+    </div>` : "";
+
   return `
     <div class="shell-ctrl">
       <div class="pill-group"><span class="pill-lbl">Shell Mapping:</span>${{schemeBtns}}</div>
       ${{ansiToggle}}
     </div>
+    ${{tweakerCard}}
     <div class="card" style="background:${{pal.bg}};border-color:${{pal.border}};">
       <div class="card-bar" style="background:${{pal.bg_chrome}};color:${{pal.fg}};">
         <span>Ghostty — Starship + eza + git status</span>
-        <span class="tag">${{esc(scheme.label)}}</span>
+        <span class="tag">${{esc(schemeLabel)}}</span>
       </div>
-      <pre class="shell-pre" style="color:${{pal.fg}};">${{lines.join("\\n")}}</pre>
+      <pre class="shell-pre" style="color:${{pal.fg}};">${{renderShellSpecimenPre(pal, r, a)}}</pre>
     </div>
     <div class="card" style="background:${{pal.bg}};border-color:${{pal.border}};">
       <div class="card-bar" style="background:${{pal.bg_chrome}};color:${{pal.fg}};">
@@ -455,11 +616,76 @@ function renderShellView(pal) {{
           <div class="ansi-grid">${{termChips}}</div>
         </div>
         <div>
-          <div class="ansi-sec-title">Active Role Mapping (${{esc(scheme.label)}})</div>
+          <div class="ansi-sec-title">Active Role Mapping (${{esc(schemeLabel)}})</div>
           <div class="legend-grid">${{legend}}</div>
         </div>
       </div>
     </div>`;
+}}
+
+function showToast(msg, isErr) {{
+  const el = document.getElementById("studio-toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = "toast" + (isErr ? " err" : "");
+  el.style.display = "inline-block";
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => {{ el.style.display = "none"; }}, 4200);
+}}
+
+async function studioPost(endpoint, body) {{
+  try {{
+    const res = await fetch(endpoint, {{
+      method: "POST",
+      headers: {{ "Content-Type": "application/json", "X-Dot-Token": DATA.studio.token }},
+      body: JSON.stringify(body || {{}}),
+    }});
+    const json = await res.json();
+    if (json.state) {{
+      studioState = json.state;
+      DATA.palettes.forEach(p => {{ p.active = (p.id === studioState.main); }});
+      buildNav();
+    }}
+    showToast(json.message || json.error || "Done", !json.ok);
+    render();
+  }} catch (err) {{
+    showToast("Studio unreachable: " + err, true);
+  }}
+}}
+
+function renderStudioControls(pal) {{
+  const box = document.getElementById("studio-actions");
+  if (!box) return;
+  if (!DATA.studio || !DATA.studio.live) {{
+    box.innerHTML = `<span class="pill-lbl">Static gallery · run <code>theme studio</code> for 1-click apply</span>`;
+    return;
+  }}
+  const apps = DATA.studio.apps || [];
+  const histN = studioState ? (studioState.historyCount || 0) : 0;
+  box.innerHTML = `
+    <button type="button" class="act-btn primary" id="st-apply-main">Apply Main</button>
+    <button type="button" class="act-btn" id="st-pin-term">Pin Terminal</button>
+    <select id="st-pin-app" class="wb-sel">
+      <option value="">Pin to app…</option>
+      ${{apps.map(a => `<option value="${{a}}">Pin ${{a}}</option>`).join("")}}
+      ${{apps.map(a => `<option value="default:${{a}}">Unmanage ${{a}} (App default)</option>`).join("")}}
+      ${{apps.map(a => `<option value="follow:${{a}}">${{a}} → Follow main</option>`).join("")}}
+    </select>
+    <button type="button" class="act-btn" id="st-undo"${{histN ? "" : " disabled"}}>Undo${{histN ? ` (${{histN}})` : ""}}</button>
+    <button type="button" class="act-btn danger" id="st-stop">Stop Studio</button>
+  `;
+  document.getElementById("st-apply-main").addEventListener("click", () => studioPost("/api/apply", {{ palette: pal.id, scope: "main" }}));
+  document.getElementById("st-pin-term").addEventListener("click", () => studioPost("/api/apply", {{ palette: pal.id, scope: "terminal" }}));
+  document.getElementById("st-pin-app").addEventListener("change", (e) => {{
+    const v = e.target.value;
+    e.target.value = "";
+    if (!v) return;
+    if (v.startsWith("default:")) studioPost("/api/apply", {{ palette: "default", scope: v.slice(8) }});
+    else if (v.startsWith("follow:")) studioPost("/api/apply", {{ palette: "follow", scope: v.slice(7) }});
+    else studioPost("/api/apply", {{ palette: pal.id, scope: v }});
+  }});
+  document.getElementById("st-undo").addEventListener("click", () => studioPost("/api/undo", {{}}));
+  document.getElementById("st-stop").addEventListener("click", () => studioPost("/api/shutdown", {{}}));
 }}
 
 function buildNav() {{
@@ -476,6 +702,16 @@ function buildNav() {{
     btn.addEventListener("click", () => {{ themeIdx = Number(btn.dataset.i); render(); }});
   }});
 
+  const csel = document.getElementById("compare-sel");
+  csel.innerHTML = `<option value="-1">Off (Single)</option>` + DATA.palettes.map((p, idx) =>
+    `<option value="${{idx}}"${{idx === compareIdx ? " selected" : ""}}>${{esc(p.id)}}</option>`
+  ).join("");
+  csel.onchange = () => {{ compareIdx = Number(csel.value); render(); }};
+
+  const vsel = document.getElementById("vision-sel");
+  vsel.value = visionMode;
+  vsel.onchange = () => {{ visionMode = vsel.value; render(); }};
+
   const lbar = document.getElementById("lang-bar");
   lbar.innerHTML = DATA.langs.map((l, idx) =>
     `<button type="button" class="lbtn${{idx === langIdx ? " active" : ""}}" data-i="${{idx}}">${{esc(l.label)}}</button>`
@@ -487,24 +723,56 @@ function buildNav() {{
 
 function render() {{
   const pal = DATA.palettes[themeIdx];
+  const palB = (compareIdx >= 0 && compareIdx < DATA.palettes.length) ? DATA.palettes[compareIdx] : null;
   const lang = DATA.langs[langIdx];
   document.querySelectorAll(".tbtn").forEach((b, i) => b.classList.toggle("active", i === themeIdx));
   document.querySelectorAll(".lbtn").forEach((b, i) => b.classList.toggle("active", i === langIdx));
 
   const activeTag = pal.active ? `<span class="badge-active">active main</span>` : "";
+  const cmpTag = palB ? ` <span style="opacity:.65;font-size:13px">vs</span> <code>${{esc(palB.id)}}</code>` : "";
   document.getElementById("cur-title").innerHTML =
-    `<code>${{esc(pal.id)}}</code> — ${{esc(pal.name)}} <span style="opacity:.55;font-weight:400;font-size:12px">[${{esc(pal.source)}}]</span>${{activeTag}}`;
+    `<code>${{esc(pal.id)}}</code> — ${{esc(pal.name)}} <span style="opacity:.55;font-weight:400;font-size:12px">[${{esc(pal.source)}}]</span>${{activeTag}}${{cmpTag}}`;
   document.getElementById("cur-desc").textContent = pal.description;
   document.getElementById("cur-swatches").innerHTML = pal.dots.map(c => `<span class="sw" style="background:${{c}}"></span>`).join("");
+  renderStudioControls(pal);
 
   const cardsEl = document.getElementById("cards");
+  cardsEl.className = "grid" + (visionMode !== "normal" ? (" cvd-" + visionMode) : "");
+
   if (lang.id === "shell") {{
-    cardsEl.innerHTML = renderShellView(pal);
+    cardsEl.innerHTML = renderShellView(pal, palB);
     cardsEl.querySelectorAll("[data-scheme]").forEach(btn => {{
-      btn.addEventListener("click", () => {{ shellSchemeIdx = Number(btn.dataset.scheme); render(); }});
+      btn.addEventListener("click", () => {{ shellSchemeIdx = Number(btn.dataset.scheme); customRoles = null; render(); }});
     }});
     cardsEl.querySelectorAll("[data-ansimode]").forEach(btn => {{
       btn.addEventListener("click", () => {{ ansiMode = btn.dataset.ansimode; render(); }});
+    }});
+    const twBtn = document.getElementById("toggle-tweaker");
+    if (twBtn) twBtn.addEventListener("click", () => {{ showTweaker = !showTweaker; render(); }});
+    const cloneRoles = () => JSON.parse(JSON.stringify(activeShellRoles()));
+    cardsEl.querySelectorAll("[data-tweak-slot]").forEach(sel => {{
+      sel.addEventListener("change", () => {{
+        const next = cloneRoles();
+        const v = sel.value;
+        next[sel.dataset.tweakSlot].slot = (v === "fg") ? null : Number(v);
+        customRoles = next;
+        render();
+      }});
+    }});
+    cardsEl.querySelectorAll("[data-tweak-bold]").forEach(chk => {{
+      chk.addEventListener("change", () => {{
+        const next = cloneRoles();
+        next[chk.dataset.tweakBold].bold = chk.checked;
+        customRoles = next;
+        render();
+      }});
+    }});
+    const rstBtn = document.getElementById("reset-tweaks");
+    if (rstBtn) rstBtn.addEventListener("click", () => {{ customRoles = null; render(); }});
+    const cpyBtn = document.getElementById("copy-snippet");
+    if (cpyBtn) cpyBtn.addEventListener("click", () => {{
+      const txt = document.getElementById("shell-snippet").textContent;
+      navigator.clipboard?.writeText(txt).then(() => showToast("Copied shell snippet to clipboard", false));
     }});
     return;
   }}
@@ -522,6 +790,24 @@ function render() {{
     ["bat / delta", "syntect + tmTheme rules", tok.bat]
   );
 
+  if (palB) {{
+    cardsEl.innerHTML = panels.flatMap(([name, badge, lines]) => [
+      `<div class="card" style="background:${{pal.bg}};border-color:${{pal.border}};">
+        <div class="card-bar" style="background:${{pal.bg_chrome}};color:${{pal.fg}};">
+          <span>A: ${{esc(pal.id)}} — ${{esc(name)}}</span><span class="tag">${{esc(badge)}}</span>
+        </div>
+        <pre style="color:${{pal.fg}};">${{renderLines(lines, pal)}}</pre>
+      </div>`,
+      `<div class="card" style="background:${{palB.bg}};border-color:${{palB.border}};">
+        <div class="card-bar" style="background:${{palB.bg_chrome}};color:${{palB.fg}};">
+          <span>B: ${{esc(palB.id)}} — ${{esc(name)}}</span><span class="tag">${{esc(badge)}}</span>
+        </div>
+        <pre style="color:${{palB.fg}};">${{renderLines(lines, palB)}}</pre>
+      </div>`,
+    ]).join("");
+    return;
+  }}
+
   cardsEl.innerHTML = panels.map(([name, badge, lines], idx) => {{
     const span2 = (panels.length === 5 && idx === 4) ? " span2" : "";
     return `<div class="card${{span2}}" style="background:${{pal.bg}};border-color:${{pal.border}};">
@@ -534,7 +820,7 @@ function render() {{
 }}
 
 window.addEventListener("keydown", (e) => {{
-  if (e.target.tagName === "INPUT") return;
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   if (e.key === "ArrowDown" || e.key === "j") {{
     e.preventDefault(); themeIdx = (themeIdx + 1) % DATA.palettes.length; render();
     document.querySelector(".tbtn.active")?.scrollIntoView({{ block: "nearest" }});

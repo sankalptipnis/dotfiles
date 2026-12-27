@@ -706,7 +706,20 @@ def _cmd_index(
     no_open: bool,
     public_only: bool,
     include_private: bool,
+    live: bool = False,
+    port: int = 0,
 ) -> int:
+    if live:
+        from theme.studio import run_studio
+
+        return run_studio(
+            ctx,
+            port=port,
+            theme_id=theme_id,
+            open_browser=not no_open,
+            public_only=public_only,
+        )
+
     from theme.gallery import run_index
 
     return run_index(
@@ -758,7 +771,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(
         dest="cmd",
-        metavar="{pick,set,follow,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,t3-base}",
+        metavar="{pick,set,follow,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,studio,t3-base}",
     )
 
     p_pick = sub.add_parser("pick", help="Open interactive full-window theme switcher (default)")
@@ -830,13 +843,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_index = sub.add_parser(
         "index",
-        help="Generate self-contained HTML gallery comparing all themes across 9 languages + Shell",
+        help="Generate self-contained HTML gallery comparing all themes across 9 languages + Shell (or --live studio)",
     )
     p_index.add_argument("--out", metavar="PATH", help="Output HTML path (defaults to ~/.local/state/dot/theme-index.html)")
     p_index.add_argument("--theme", metavar="ID", help="Pre-select a specific palette ID (defaults to active main)")
-    p_index.add_argument("--no-open", action="store_true", help="Write HTML file without opening it in a browser")
+    p_index.add_argument("--no-open", action="store_true", help="Write HTML file (or start studio) without opening a browser")
     p_index.add_argument("--public", action="store_true", help="Exclude private palettes (~/.config/dot/palettes/) from output HTML")
     p_index.add_argument("--include-private", action="store_true", help="Allow embedding private palettes when --out writes outside state dir")
+    p_index.add_argument("--live", action="store_true", help="Serve live localhost Theme Studio workbench with 1-click Apply/Pin/Undo")
+    p_index.add_argument("--port", type=int, default=0, help="Port for --live studio server (default: ephemeral free port)")
+
+    p_studio = sub.add_parser(
+        "studio",
+        help="Launch ephemeral localhost Theme Studio workbench (alias for 'theme index --live')",
+    )
+    p_studio.add_argument("--theme", metavar="ID", help="Pre-select a specific palette ID")
+    p_studio.add_argument("--port", type=int, default=0, help="Port to bind on 127.0.0.1 (default: ephemeral free port)")
+    p_studio.add_argument("--no-open", action="store_true", help="Start server without opening browser")
+    p_studio.add_argument("--public", action="store_true", help="Exclude private palettes")
 
     p_t3 = sub.add_parser("t3-base", help="Set T3 Code UI base theme JSON (or 'default') locally")
     p_t3.add_argument("base", help="T3 theme ID in t3/themes/ or ~/.t3/userdata/themes/, or 'default'")
@@ -889,6 +913,19 @@ def main(
                 no_open=args.no_open,
                 public_only=args.public,
                 include_private=args.include_private,
+                live=args.live,
+                port=args.port,
+            )
+        if cmd == "studio":
+            return _cmd_index(
+                ctx,
+                out_path=None,
+                theme_id=args.theme,
+                no_open=args.no_open,
+                public_only=args.public,
+                include_private=False,
+                live=True,
+                port=args.port,
             )
         if cmd == "apply":
             return _cmd_apply(

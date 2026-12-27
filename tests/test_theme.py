@@ -2256,5 +2256,93 @@ class PhaseC1ArchitectureAndWorkflowTests(unittest.TestCase):
                 self.assertIn(pid, cat.palettes)
 
 
+class PhaseC2StudioWorkbenchTests(unittest.TestCase):
+    def test_studio_server_csrf_apply_undo_and_shutdown(self) -> None:
+        import http.client
+        import threading
+        from theme.studio import StudioHTTPServer
+
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=60)
+            host, port = srv.server_address[:2]
+            thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            thread.start()
+            try:
+                # 1) GET / serves live studio HTML with CVD filters, Compare, Tweaker, and CSRF token
+                conn = http.client.HTTPConnection(host, port, timeout=5)
+                try:
+                    conn.request("GET", "/")
+                    resp = conn.getresponse()
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.getheader("Cache-Control"), "no-store")
+                    body = resp.read().decode("utf-8")
+                finally:
+                    conn.close()
+                self.assertIn("cvd-protanopia", body)
+                self.assertIn("compare-sel", body)
+                self.assertIn("toggle-tweaker", body)
+                m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', body, re.S)
+                self.assertIsNotNone(m)
+                data = json.loads(m.group(1))
+                self.assertTrue(data["studio"]["live"])
+                token = data["studio"]["token"]
+                self.assertEqual(token, srv.token)
+
+                def _post(path: str, payload: dict, tok: Optional[str]) -> Tuple[int, dict]:
+                    c = http.client.HTTPConnection(host, port, timeout=5)
+                    try:
+                        hdrs = {"Content-Type": "application/json"}
+                        if tok is not None:
+                            hdrs["X-Dot-Token"] = tok
+                        c.request("POST", path, body=json.dumps(payload).encode("utf-8"), headers=hdrs)
+                        r = c.getresponse()
+                        return r.status, json.loads(r.read().decode("utf-8"))
+                    finally:
+                        c.close()
+
+                # 2) Missing or wrong CSRF token -> 403 Forbidden (does not touch theme.toml)
+                st_no, _ = _post("/api/apply", {"palette": "dracula", "scope": "main"}, None)
+                self.assertEqual(st_no, 403)
+                st_bad, _ = _post("/api/apply", {"palette": "dracula", "scope": "main"}, "wrong-token")
+                self.assertEqual(st_bad, 403)
+                self.assertFalse(local_config_path(ctx.xdg_config_home).exists())
+
+                # 3) Valid token applies Main -> dracula
+                st1, j1 = _post("/api/apply", {"palette": "dracula", "scope": "main"}, token)
+                self.assertEqual(st1, 200)
+                self.assertTrue(j1["ok"])
+                self.assertEqual(j1["state"]["main"], "dracula")
+                self.assertEqual(j1["state"]["historyCount"], 1)
+
+                # 4) Valid token pins terminal group -> classic
+                st2, j2 = _post("/api/apply", {"palette": "classic", "scope": "terminal"}, token)
+                self.assertEqual(st2, 200)
+                self.assertEqual(j2["state"]["exceptions"].get("ghostty"), "classic")
+                self.assertEqual(j2["state"]["exceptions"].get("shell"), "classic")
+
+                # 5) Valid token sets zed -> default (unmanaged)
+                st3, j3 = _post("/api/apply", {"palette": "default", "scope": "zed"}, token)
+                self.assertEqual(st3, 200)
+                self.assertEqual(j3["state"]["perAppSource"].get("zed"), "unmanaged")
+
+                # 6) Valid token undo restores zed back to dracula
+                st4, j4 = _post("/api/undo", {}, token)
+                self.assertEqual(st4, 200)
+                self.assertEqual(j4["state"]["perAppSource"].get("zed"), "main")
+
+                # 7) Shutdown endpoint stops server cleanly
+                st5, j5 = _post("/api/shutdown", {}, token)
+                self.assertEqual(st5, 200)
+                self.assertTrue(j5["ok"])
+                thread.join(timeout=2.0)
+                self.assertFalse(thread.is_alive())
+            finally:
+                if thread.is_alive():
+                    srv.request_shutdown()
+                    thread.join(timeout=2.0)
+                srv.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()
