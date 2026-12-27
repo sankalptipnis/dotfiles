@@ -14,7 +14,15 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from theme.config import EffectiveSelection, load_state
+from theme.config import (
+    DEFAULT_PROMPT_ROLES,
+    PROMPT_PRESETS,
+    PROMPT_SEGMENTS,
+    PROMPT_TOKENS,
+    EffectiveSelection,
+    load_state,
+    resolve_prompt_token_hex,
+)
 from theme.io_safety import ThemeIOError, safe_atomic_write
 from theme.output import BOLD, CYAN, DIM, GREEN, YELLOW, print_warnings, short_path, style
 from theme.palettes import PaletteCatalog, PaletteError, contrast_ratio, lint_palette, relative_luminance
@@ -115,6 +123,9 @@ def _build_palette_entries(
                     pal.syntax["type"],
                 ],
                 "roleColors": role_colors,
+                "promptTokens": {
+                    tid: resolve_prompt_token_hex(pal, tid) for tid, _lbl, _tbl in PROMPT_TOKENS
+                },
             }
         )
     return entries
@@ -157,6 +168,17 @@ def render_gallery_html(
         selected = palettes_data[0]["id"] if palettes_data else selected
 
     schemes = list(shell_schemes) if shell_schemes is not None else [CALM_SCHEME, BALANCED_SCHEME]
+    prompt_meta = {
+        "segments": [{"id": seg_id, "label": label} for seg_id, label in PROMPT_SEGMENTS],
+        "tokens": [{"id": tid, "label": label} for tid, label, _tbl in PROMPT_TOKENS],
+        "defaults": dict(DEFAULT_PROMPT_ROLES),
+        "presets": [
+            {"id": pid, "label": label, "description": desc, "roles": dict(roles)}
+            for pid, label, desc, roles in PROMPT_PRESETS
+        ],
+        "roles": dict(effective.prompt_roles),
+        "overrides": dict(effective.prompt_overrides),
+    }
     payload = {
         "roles": roles,
         "langs": langs,
@@ -164,6 +186,7 @@ def render_gallery_html(
         "tokens": tokens_doc["tokens"],
         "initialTheme": selected,
         "shellSchemes": [s.to_payload() for s in schemes],
+        "prompt": prompt_meta,
         "studio": studio_config or {"live": False},
     }
     count = len(palettes_data)

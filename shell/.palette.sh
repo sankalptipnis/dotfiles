@@ -70,9 +70,19 @@ _dot_read_theme_gen() {
 	fi
 }
 
+_dot_sync_starship_config() {
+	local sf="${XDG_CONFIG_HOME:-$HOME/.config}/dot/starship.toml"
+	if [[ -f "$sf" && ! -L "$sf" && -O "$sf" ]]; then
+		export STARSHIP_CONFIG="$sf"
+	elif [[ "${STARSHIP_CONFIG:-}" == "$sf" ]]; then
+		unset STARSHIP_CONFIG
+	fi
+}
+
 # Fork-free PROMPT_COMMAND check (<0.2 ms): re-applies OSC 4 whenever `bin/theme`
 # bumps ~/.local/state/dot/theme.gen so open VS Code / T3 / Terminal tabs stay synced.
 _dot_sync_palette_if_stale() {
+	_dot_sync_starship_config
 	local _DOT_THEME_GEN_NEXT=""
 	_dot_read_theme_gen
 	if [[ -n "$_DOT_THEME_GEN_NEXT" && "$_DOT_THEME_GEN_NEXT" != "$_DOT_THEME_GEN" ]]; then
@@ -80,6 +90,12 @@ _dot_sync_palette_if_stale() {
 		apply_palette
 	fi
 }
+
+# Always point Starship at the palette-synced config in interactive shells (including Ghostty)
+# when ~/.config/dot/starship.toml exists, and keep it in sync across prompts without forks.
+if [[ $- == *i* ]]; then
+	_dot_sync_starship_config
+fi
 
 # Only in local interactive shells with a terminal. Skip Ghostty (sets its own
 # palette natively), SSH sessions (avoid repainting the client's terminal),
@@ -100,5 +116,10 @@ if [[ $- == *i* && "${TERM_PROGRAM:-}" != "ghostty" && -z "${SSH_CONNECTION:-}" 
 				esac
 			fi
 			;;
+	esac
+elif [[ $- == *i* && -n "${BASH_VERSION:-}" ]]; then
+	case ";${PROMPT_COMMAND:-};" in
+		*";_dot_sync_starship_config;"*|*";_dot_sync_palette_if_stale;"*) ;;
+		*) PROMPT_COMMAND="_dot_sync_starship_config${PROMPT_COMMAND:+;${PROMPT_COMMAND}}" ;;
 	esac
 fi

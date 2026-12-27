@@ -13,9 +13,10 @@ import tempfile
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from theme.config import (
+    DEFAULT_PROMPT_ROLES,
     DEFAULT_T3_BASE,
     RESERVED_T3_BASE_IDS,
     UNMANAGED_VALUE,
@@ -43,13 +44,14 @@ from theme.io_safety import (
     safe_atomic_write,
     safe_unlink,
 )
-from theme.palettes import T3_ID_RE, Palette, PaletteCatalog
+from theme.palettes import T3_ID_RE, Palette, PaletteCatalog, load_toml_file
 from theme.renderers import (
     VSCODE_EXTENSION_ID,
     RenderError,
     build_vscode_vsix,
     render_ghostty,
     render_shell,
+    render_starship,
     render_sublime_prefs,
     render_sublime_scheme,
     render_t3,
@@ -143,6 +145,14 @@ class TargetContext:
     @property
     def shell_palette_path(self) -> Path:
         return self.xdg_config_home / "dot" / "palette.sh"
+
+    @property
+    def starship_config_path(self) -> Path:
+        return self.xdg_config_home / "dot" / "starship.toml"
+
+    @property
+    def starship_base_path(self) -> Path:
+        return self.repo_root / "starship" / "starship.toml"
 
     @property
     def delta_gitconfig_path(self) -> Path:
@@ -453,7 +463,23 @@ def _apply_ghostty(ctx: TargetContext, palette: Palette, *, reload_app: bool = T
     )
 
 
-def _apply_shell(ctx: TargetContext, palette: Palette) -> TargetResult:
+def _render_starship_bytes(
+    ctx: TargetContext,
+    palette: Palette,
+    prompt_roles: Optional[Mapping[str, str]] = None,
+) -> Optional[bytes]:
+    if not ctx.starship_base_path.is_file():
+        return None
+    base_text = ctx.starship_base_path.read_text(encoding="utf-8")
+    return render_starship(base_text, palette, prompt_roles).encode("utf-8")
+
+
+def _apply_shell(
+    ctx: TargetContext,
+    palette: Palette,
+    *,
+    prompt_roles: Optional[Mapping[str, str]] = None,
+) -> TargetResult:
     content = render_shell(palette).encode("utf-8")
 
     def _validate_bash(tmp_path: Path) -> None:
@@ -464,17 +490,39 @@ def _apply_shell(ctx: TargetContext, palette: Palette) -> TargetResult:
         if res.returncode != 0:
             raise ThemeIOError(f"generated palette.sh failed bash -n: {res.stderr.strip()}")
 
-    changed = safe_atomic_write(
+    changed_pal = safe_atomic_write(
         ctx.shell_palette_path,
         content,
         repo_root=ctx.repo_root,
         validator=_validate_bash,
     )
+
+    changed_ss = False
+    ss_bytes = _render_starship_bytes(ctx, palette, prompt_roles)
+    if ss_bytes is not None:
+        def _validate_toml(tmp_path: Path) -> None:
+            try:
+                load_toml_file(tmp_path)
+            except Exception as exc:
+                raise ThemeIOError(f"generated starship.toml failed TOML validation: {exc}") from exc
+
+        changed_ss = safe_atomic_write(
+            ctx.starship_config_path,
+            ss_bytes,
+            repo_root=ctx.repo_root,
+            validator=_validate_toml,
+        )
+
+    detail = (
+        f"{ctx.shell_palette_path}, {ctx.starship_config_path}"
+        if ss_bytes is not None
+        else str(ctx.shell_palette_path)
+    )
     return TargetResult(
         app="shell",
         palette_id=palette.id,
-        status="applied" if changed else "unchanged",
-        detail=str(ctx.shell_palette_path),
+        status="applied" if (changed_pal or changed_ss) else "unchanged",
+        detail=detail,
     )
 
 
@@ -804,8 +852,10 @@ def _unmanage_ghostty(ctx: TargetContext) -> TargetResult:
 
 
 def _unmanage_shell(ctx: TargetContext) -> TargetResult:
-    removed = _unlink_if_regular(ctx.shell_palette_path, repo_root=ctx.repo_root)
-    detail = f"removed {ctx.shell_palette_path}" if removed else "app default (unmanaged)"
+    r1 = _unlink_if_regular(ctx.shell_palette_path, repo_root=ctx.repo_root)
+    r2 = _unlink_if_regular(ctx.starship_config_path, repo_root=ctx.repo_root)
+    removed = [str(p) for p, ok in ((ctx.shell_palette_path, r1), (ctx.starship_config_path, r2)) if ok]
+    detail = f"removed {', '.join(removed)}" if removed else "app default (unmanaged)"
     return TargetResult(app="shell", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
 
 
@@ -875,8 +925,27 @@ def _probe_ghostty(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List
     return _bytes_state(ctx.ghostty_theme_path, render_ghostty(palette).encode("utf-8"))
 
 
-def _probe_shell(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List[str]) -> str:
-    return _bytes_state(ctx.shell_palette_path, render_shell(palette).encode("utf-8"))
+def _probe_shell(
+    ctx: TargetContext,
+    palette: Palette,
+    _t3b: str,
+    _warns: List[str],
+    prompt_roles: Optional[Mapping[str, str]] = None,
+) -> str:
+    st = _bytes_state(ctx.shell_palette_path, render_shell(palette).encode("utf-8"))
+    if st != "synced":
+        return st
+    ss_bytes = _render_starship_bytes(ctx, palette, prompt_roles)
+    if ss_bytes is not None:
+        return _bytes_state(ctx.starship_config_path, ss_bytes)
+    return "synced"
+
+
+def _shell_managed_paths(ctx: TargetContext) -> List[Path]:
+    paths = [ctx.shell_palette_path]
+    if ctx.starship_base_path.is_file():
+        paths.append(ctx.starship_config_path)
+    return paths
 
 
 def _probe_artifact_target(
@@ -964,7 +1033,7 @@ TARGET_REGISTRY: Dict[str, TargetAdapter] = {
         probe_state=_probe_shell,
         detect_inactive=lambda _ctx: ("", []),
         unmanage=_unmanage_shell,
-        managed_paths=lambda ctx: [ctx.shell_palette_path],
+        managed_paths=_shell_managed_paths,
     ),
     "bat": TargetAdapter(
         name="bat",
@@ -1030,6 +1099,7 @@ def apply_single_target(
     palette: Palette,
     *,
     t3_base: str = DEFAULT_T3_BASE,
+    prompt_roles: Optional[Mapping[str, str]] = None,
     reload_apps: bool = True,
     include_hints: bool = True,
 ) -> TargetResult:
@@ -1037,6 +1107,8 @@ def apply_single_target(
         adapter = TARGET_REGISTRY.get(app)
         if adapter is None:
             raise ValueError(f"unknown app target: {app!r}")
+        if app == "shell":
+            return _apply_shell(ctx, palette, prompt_roles=prompt_roles)
         return adapter.apply_fn(ctx, palette, t3_base, reload_apps, include_hints)
     except Exception as exc:
         return TargetResult(app=app, palette_id=palette.id, status="error", detail=str(exc))
@@ -1082,6 +1154,7 @@ def apply_effective(
                 app,
                 pal,
                 t3_base=effective.t3_base,
+                prompt_roles=effective.prompt_roles,
                 reload_apps=reload_apps,
                 include_hints=include_hints,
             )
@@ -1170,6 +1243,9 @@ def plan_target_diffs(
             pairs = [(ctx.ghostty_theme_path, render_ghostty(pal).encode("utf-8"))]
         elif app == "shell":
             pairs = [(ctx.shell_palette_path, render_shell(pal).encode("utf-8"))]
+            ss_bytes = _render_starship_bytes(ctx, pal, effective.prompt_roles)
+            if ss_bytes is not None:
+                pairs.append((ctx.starship_config_path, ss_bytes))
         elif app in ("zed", "sublime", "t3"):
             try:
                 pairs, _det, _w = render_preview_artifacts(ctx, app, pal, effective.t3_base)
@@ -1310,7 +1386,10 @@ def collect_status_diagnostics(
             rows.append((app, pid, src, "unmanaged"))
             continue
         pal = catalog.palettes[pid]
-        state = TARGET_REGISTRY[app].probe_state(ctx, pal, effective.t3_base, warnings)
+        if app == "shell":
+            state = _probe_shell(ctx, pal, effective.t3_base, warnings, prompt_roles=effective.prompt_roles)
+        else:
+            state = TARGET_REGISTRY[app].probe_state(ctx, pal, effective.t3_base, warnings)
         if state == "synced" and app in inactive_reasons:
             state = "inactive"
         rows.append((app, pid, src, state))

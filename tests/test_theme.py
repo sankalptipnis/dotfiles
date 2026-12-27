@@ -2505,6 +2505,182 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             mt = next(p for p in parsed["palettes"] if p["id"] == "marker-test")
             self.assertEqual(mt["name"], "Marker __JS__ __CSS__")
 
+    def test_render_starship_valid_toml_and_palette_mapping(self) -> None:
+        from theme.palettes import load_toml_file
+        from theme.renderers import render_starship
+
+        cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
+        pal = cat.palettes["monokai-pro-spectrum"]
+        base_text = (REPO_ROOT / "starship" / "starship.toml").read_text(encoding="utf-8")
+        rendered = render_starship(
+            base_text,
+            pal,
+            {"directory": "bold accent", "git_branch": "keyword", "cmd_duration": "dimmed fg_subtle"},
+        )
+        with tempfile.TemporaryDirectory() as td:
+            out_p = Path(td) / "starship.toml"
+            out_p.write_text(rendered, encoding="utf-8")
+            parsed = load_toml_file(out_p)
+
+        self.assertEqual(parsed["palette"], "global")
+        self.assertEqual(parsed["directory"]["style"], "bold prompt_dir")
+        self.assertEqual(parsed["directory"]["truncation_length"], 4)
+        self.assertEqual(parsed["git_branch"]["style"], "prompt_branch")
+        self.assertEqual(parsed["cmd_duration"]["style"], "dimmed prompt_duration")
+        self.assertEqual(parsed["username"]["style_root"], "bold prompt_root")
+        self.assertEqual(parsed["character"]["success_symbol"], "[\\$](bold prompt_ok)")
+        self.assertEqual(parsed["character"]["error_symbol"], "[\\$](bold prompt_err)")
+        gp = parsed["palettes"]["global"]
+        self.assertEqual(gp["prompt_dir"], pal.ui["accent"])
+        self.assertEqual(gp["prompt_branch"], pal.syntax["keyword"])
+        self.assertEqual(gp["prompt_duration"], pal.ui["fg_subtle"])
+        self.assertEqual(gp["prompt_ok"], pal.syntax["added"])
+        self.assertEqual(gp["prompt_err"], pal.syntax["error"])
+        self.assertEqual(gp["prompt_root"], pal.syntax["error"])
+
+    def test_prompt_config_persistence_shell_target_and_undo_roundtrip(self) -> None:
+        from theme.actions import set_prompt_action, set_theme_action, undo_theme_action
+        from theme.config import DEFAULT_PROMPT_ROLES, load_state, local_config_path
+        from theme.palettes import load_toml_file
+        from theme.targets import collect_status_diagnostics, plan_target_diffs
+
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            (repo / "starship").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / "starship" / "starship.toml", repo / "starship" / "starship.toml")
+
+            # Initial shell apply creates both palette.sh and starship.toml
+            out0 = set_theme_action(ctx, "monokai-pro-spectrum", apps=("shell",))
+            self.assertTrue(out0.ok)
+            self.assertTrue(ctx.shell_palette_path.is_file())
+            self.assertTrue(ctx.starship_config_path.is_file())
+            p0 = load_toml_file(ctx.starship_config_path)
+            self.assertEqual(p0["palettes"]["global"]["prompt_dir"], out0.catalog.palettes["monokai-pro-spectrum"].syntax["type"])
+
+            # Customizing prompt persists ONLY non-default overrides in [prompt] and regenerates starship.toml
+            out1 = set_prompt_action(ctx, {"directory": "bold accent", "git_branch": "bold keyword"})
+            self.assertTrue(out1.ok)
+            self.assertEqual(out1.effective.prompt_overrides, {"directory": "bold accent", "git_branch": "bold keyword"})
+            ltext = local_config_path(ctx.xdg_config_home).read_text(encoding="utf-8")
+            self.assertIn("[prompt]", ltext)
+            self.assertIn('directory = "bold accent"', ltext)
+            p1 = load_toml_file(ctx.starship_config_path)
+            self.assertEqual(p1["palettes"]["global"]["prompt_dir"], out1.catalog.palettes["monokai-pro-spectrum"].ui["accent"])
+            self.assertEqual(p1["git_branch"]["style"], "bold prompt_branch")
+
+            # Status probe detects starship.toml drift & diff reports update
+            ctx.starship_config_path.write_text('palette = "global"\n', encoding="utf-8")
+            cat, _s, _l, eff = load_state(ctx.repo_root, ctx.xdg_config_home)
+            rows, _w = collect_status_diagnostics(ctx, eff, cat)
+            shell_row = next(r for r in rows if r[0] == "shell")
+            self.assertEqual(shell_row[3], "drifted")
+            diffs = plan_target_diffs(ctx, eff, cat, apps=("shell",))
+            self.assertTrue(any(d.path == ctx.starship_config_path and d.action == "update" for d in diffs))
+
+            # Undo reverts [prompt] overrides AND restores starship.toml to Palette Default
+            undone = undo_theme_action(ctx)
+            self.assertTrue(undone.ok)
+            self.assertEqual(dict(undone.effective.prompt_overrides), {})
+            self.assertEqual(dict(undone.effective.prompt_roles), dict(DEFAULT_PROMPT_ROLES))
+            p2 = load_toml_file(ctx.starship_config_path)
+            self.assertEqual(p2["palettes"]["global"]["prompt_dir"], undone.catalog.palettes["monokai-pro-spectrum"].syntax["type"])
+
+            # Unmanaging shell removes BOTH palette.sh and starship.toml
+            out_unm = set_theme_action(ctx, "default", apps=("shell",))
+            self.assertTrue(out_unm.ok)
+            self.assertFalse(ctx.shell_palette_path.exists())
+            self.assertFalse(ctx.starship_config_path.exists())
+
+    def test_studio_api_prompt_endpoint_and_cli_prompt_commands(self) -> None:
+        import contextlib
+        import threading
+        import urllib.error
+        import urllib.request
+        from theme.studio import StudioHTTPServer
+
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            (repo / "starship").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / "starship" / "starship.toml", repo / "starship" / "starship.toml")
+
+            # CLI: show, preset, set, reset
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = theme_main(["prompt"], ctx=ctx)
+            self.assertEqual(rc, 0)
+            self.assertIn("Starship Prompt Colors", buf.getvalue())
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = theme_main(["prompt", "preset", "calm"], ctx=ctx)
+            self.assertEqual(rc, 0)
+            self.assertTrue(ctx.starship_config_path.is_file())
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = theme_main(["prompt", "set", "directory", "bold", "accent"], ctx=ctx)
+            self.assertEqual(rc, 0)
+
+            # Studio HTTP /api/prompt endpoint
+            srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=0)
+            thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            thread.start()
+            base = srv.url
+            token = srv.token
+
+            def _post(path: str, payload: dict, tok: Optional[str]) -> Tuple[int, dict]:
+                req = urllib.request.Request(
+                    base + path.lstrip("/"),
+                    data=json.dumps(payload).encode("utf-8"),
+                    method="POST",
+                )
+                req.add_header("Content-Type", "application/json")
+                if tok is not None:
+                    req.add_header("X-Dot-Token", tok)
+                try:
+                    with urllib.request.urlopen(req, timeout=3) as resp:
+                        return resp.status, json.loads(resp.read().decode("utf-8"))
+                except urllib.error.HTTPError as e:
+                    with e:
+                        return e.code, json.loads(e.read().decode("utf-8"))
+
+            try:
+                # HTML includes prompt metadata + promptTokens
+                with urllib.request.urlopen(base, timeout=3) as resp:
+                    html_body = resp.read().decode("utf-8")
+                m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', html_body, re.S)
+                self.assertIsNotNone(m)
+                gdata = json.loads(m.group(1))
+                self.assertIn("prompt", gdata)
+                self.assertEqual(gdata["prompt"]["roles"]["directory"], "bold accent")
+                self.assertIn("promptTokens", gdata["palettes"][0])
+
+                # CSRF missing rejected
+                st_no_tok, _ = _post("/api/prompt", {"reset": True}, None)
+                self.assertEqual(st_no_tok, 403)
+
+                # Invalid segment / token rejected (400)
+                st_bad_seg, _ = _post("/api/prompt", {"roles": {"bogus": "accent"}}, token)
+                self.assertEqual(st_bad_seg, 400)
+                st_bad_tok, _ = _post("/api/prompt", {"roles": {"directory": "not_a_token"}}, token)
+                self.assertEqual(st_bad_tok, 400)
+
+                # Valid custom update succeeds
+                st_ok, j_ok = _post("/api/prompt", {"roles": {"directory": "bold keyword"}}, token)
+                self.assertEqual(st_ok, 200)
+                self.assertTrue(j_ok["ok"])
+                self.assertEqual(j_ok["state"]["prompt"]["directory"], "bold keyword")
+
+                # Reset succeeds
+                st_rst, j_rst = _post("/api/prompt", {"reset": True}, token)
+                self.assertEqual(st_rst, 200)
+                self.assertTrue(j_rst["ok"])
+                self.assertEqual(j_rst["state"]["promptOverrides"], {})
+            finally:
+                srv.request_shutdown()
+                thread.join(timeout=2.0)
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

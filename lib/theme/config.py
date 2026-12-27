@@ -7,6 +7,7 @@ import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
 
 from theme.io_safety import safe_atomic_write, safe_unlink
@@ -32,7 +33,151 @@ DEFAULT_T3_BASE = "t3-clawd-custom"
 RESERVED_T3_BASE_IDS = frozenset({"global-theme", "dot-active", "system", "light", "dark"})
 
 SEED_TOP_KEYS = frozenset({"default", "t3_base"})
-LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "apps"})
+LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "apps", "prompt"})
+
+# Canonical Starship prompt segments and semantic palette tokens
+PROMPT_SEGMENTS: Tuple[Tuple[str, str], ...] = (
+    ("directory", "Directory"),
+    ("git_branch", "Git branch"),
+    ("git_status", "Git status"),
+    ("python", "Python"),
+    ("character_ok", "Prompt $ (ok)"),
+    ("character_err", "Prompt $ (error)"),
+    ("username", "SSH user"),
+    ("hostname", "SSH host"),
+    ("jobs", "Jobs"),
+    ("cmd_duration", "Duration"),
+)
+PROMPT_SEGMENT_IDS: Tuple[str, ...] = tuple(k for k, _ in PROMPT_SEGMENTS)
+PROMPT_SEGMENT_SET = frozenset(PROMPT_SEGMENT_IDS)
+
+PROMPT_TOKENS: Tuple[Tuple[str, str, str], ...] = (
+    ("accent", "Accent", "ui"),
+    ("type", "Type", "syntax"),
+    ("constant", "Constant", "syntax"),
+    ("keyword", "Keyword", "syntax"),
+    ("function", "Function", "syntax"),
+    ("string", "String", "syntax"),
+    ("number", "Number", "syntax"),
+    ("parameter", "Parameter", "syntax"),
+    ("property", "Property", "syntax"),
+    ("operator", "Operator", "syntax"),
+    ("added", "Added", "syntax"),
+    ("modified", "Modified", "syntax"),
+    ("deleted", "Deleted", "syntax"),
+    ("warning", "Warning", "syntax"),
+    ("error", "Error", "syntax"),
+    ("fg", "Foreground", "ui"),
+    ("fg_muted", "Muted", "ui"),
+    ("fg_subtle", "Subtle", "ui"),
+    ("comment", "Comment", "syntax"),
+)
+PROMPT_TOKEN_TABLES: Mapping[str, str] = {tid: tbl for tid, _lbl, tbl in PROMPT_TOKENS}
+
+DEFAULT_PROMPT_ROLES: Mapping[str, str] = MappingProxyType(
+    {
+        "directory": "bold type",
+        "git_branch": "constant",
+        "git_status": "warning",
+        "python": "added",
+        "character_ok": "bold added",
+        "character_err": "bold error",
+        "username": "warning",
+        "hostname": "type",
+        "jobs": "accent",
+        "cmd_duration": "dimmed fg_muted",
+    }
+)
+
+PROMPT_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
+    (
+        "default",
+        "Palette Default",
+        "Balanced editor-matched prompt colors",
+        DEFAULT_PROMPT_ROLES,
+    ),
+    (
+        "calm",
+        "Calm",
+        "Quiet metadata with bold only on path and $",
+        {
+            "directory": "bold type",
+            "git_branch": "fg_muted",
+            "git_status": "warning",
+            "python": "fg_muted",
+            "character_ok": "bold added",
+            "character_err": "bold error",
+            "username": "fg_muted",
+            "hostname": "fg",
+            "jobs": "fg_muted",
+            "cmd_duration": "dimmed fg_subtle",
+        },
+    ),
+    (
+        "classic",
+        "Classic Bold",
+        "Bold multi-color prompt matching classic Starship",
+        {
+            "directory": "bold constant",
+            "git_branch": "bold keyword",
+            "git_status": "bold error",
+            "python": "bold added",
+            "character_ok": "bold added",
+            "character_err": "bold error",
+            "username": "bold warning",
+            "hostname": "bold type",
+            "jobs": "bold accent",
+            "cmd_duration": "dimmed fg_muted",
+        },
+    ),
+)
+PROMPT_PRESET_MAP: Mapping[str, Mapping[str, str]] = {pid: roles for pid, _lbl, _desc, roles in PROMPT_PRESETS}
+
+
+def parse_prompt_style(spec: str, label: str = "prompt style") -> Tuple[str, bool, bool]:
+    """Parse a prompt style string like 'bold type' or 'dimmed fg_muted' into (token, bold, dimmed)."""
+    if not isinstance(spec, str) or not spec.strip():
+        raise ConfigError(f"{label} must be a non-empty string (e.g. 'bold type')")
+    bold = False
+    dimmed = False
+    token: Optional[str] = None
+    for raw in spec.strip().lower().split():
+        if raw == "bold":
+            bold = True
+        elif raw in ("dim", "dimmed"):
+            dimmed = True
+        elif raw in PROMPT_TOKEN_TABLES:
+            if token is not None:
+                raise ConfigError(f"{label} cannot specify multiple color tokens ({token!r}, {raw!r})")
+            token = raw
+        else:
+            valid = ", ".join(PROMPT_TOKEN_TABLES.keys())
+            raise ConfigError(f"{label} contains unknown token {raw!r} (valid modifiers: bold, dimmed; tokens: {valid})")
+    if token is None:
+        raise ConfigError(f"{label} must include a color token (got {spec!r})")
+    return token, bold, dimmed
+
+
+def normalize_prompt_style(spec: str, label: str = "prompt style") -> str:
+    """Validate and canonicalize a prompt style string."""
+    token, bold, dimmed = parse_prompt_style(spec, label=label)
+    parts: List[str] = []
+    if bold:
+        parts.append("bold")
+    if dimmed:
+        parts.append("dimmed")
+    parts.append(token)
+    return " ".join(parts)
+
+
+def resolve_prompt_token_hex(palette: Palette, token: str) -> str:
+    """Resolve a semantic prompt token to its #RRGGBB hex color in `palette`."""
+    table = PROMPT_TOKEN_TABLES.get(token)
+    if table == "ui":
+        return palette.ui[token]
+    if table == "syntax":
+        return palette.syntax[token]
+    raise ConfigError(f"unknown prompt color token: {token!r}")
 
 
 class ConfigError(ValueError):
@@ -44,13 +189,17 @@ class SelectionDoc:
     default: Optional[str] = None
     t3_base: Optional[str] = None
     apps: Tuple[Tuple[str, str], ...] = ()
+    prompt: Tuple[Tuple[str, str], ...] = ()
     malformed: bool = False
 
     def apps_dict(self) -> Dict[str, str]:
         return dict(self.apps)
 
+    def prompt_dict(self) -> Dict[str, str]:
+        return dict(self.prompt)
+
     def is_empty(self) -> bool:
-        return self.default is None and self.t3_base is None and not self.apps
+        return self.default is None and self.t3_base is None and not self.apps and not self.prompt
 
 
 @dataclass(frozen=True)
@@ -67,6 +216,8 @@ class EffectiveSelection:
     local_exists: bool
     local_malformed: bool
     warnings: Tuple[str, ...]
+    prompt_roles: Mapping[str, str] = DEFAULT_PROMPT_ROLES
+    prompt_overrides: Mapping[str, str] = MappingProxyType({})
 
     def following_apps(self) -> Tuple[str, ...]:
         """Apps that follow the main theme (not listed in local [apps] exceptions)."""
@@ -182,11 +333,32 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
                 else:
                     warnings.append(f"{path}: ignoring unknown [apps] key {k!r}")
 
+    prompt_entries: List[Tuple[str, str]] = []
+    if "prompt" in raw:
+        prompt_raw = raw["prompt"]
+        if not isinstance(prompt_raw, dict):
+            warnings.append(f"{path}: ignoring non-table [prompt]")
+        else:
+            for k in PROMPT_SEGMENT_IDS:
+                if k not in prompt_raw:
+                    continue
+                v = prompt_raw[k]
+                try:
+                    norm = normalize_prompt_style(v, label=f"[prompt].{k}")
+                except ConfigError as exc:
+                    warnings.append(f"{path}: ignoring invalid {exc}")
+                    continue
+                if norm != DEFAULT_PROMPT_ROLES[k]:
+                    prompt_entries.append((k, norm))
+            for k in sorted(set(prompt_raw.keys()) - PROMPT_SEGMENT_SET):
+                warnings.append(f"{path}: ignoring unknown [prompt] segment {k!r}")
+
     return (
         SelectionDoc(
             default=default_val,
             t3_base=t3_base_val,
             apps=tuple(apps),
+            prompt=tuple(prompt_entries),
         ),
         warnings,
     )
@@ -284,6 +456,14 @@ def resolve_effective(
     else:
         t3_base, t3_base_src = DEFAULT_T3_BASE, "builtin"
 
+    prompt_roles = dict(DEFAULT_PROMPT_ROLES)
+    prompt_overrides: Dict[str, str] = {}
+    for seg, style_str in local.prompt:
+        if seg in PROMPT_SEGMENT_SET:
+            prompt_roles[seg] = style_str
+            if style_str != DEFAULT_PROMPT_ROLES[seg]:
+                prompt_overrides[seg] = style_str
+
     return EffectiveSelection(
         main_palette=main_palette,
         main_source=main_src,
@@ -297,6 +477,8 @@ def resolve_effective(
         local_exists=local_exists or not local.is_empty(),
         local_malformed=local.malformed,
         warnings=tuple(warnings),
+        prompt_roles=prompt_roles,
+        prompt_overrides=prompt_overrides,
     )
 
 
@@ -308,6 +490,7 @@ def materialize_local(seed: SelectionDoc, local: SelectionDoc) -> SelectionDoc:
         default=seed.default,
         t3_base=local.t3_base,
         apps=local.apps,
+        prompt=local.prompt,
         malformed=local.malformed,
     )
 
@@ -350,6 +533,19 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
             lines.append("")
             lines.append("[apps]")
             for k, v in all_apps:
+                lines.append(f'{k} = "{v}"')
+
+        prompt_known = doc.prompt_dict()
+        prompt_rows: List[Tuple[str, str]] = []
+        for seg in PROMPT_SEGMENT_IDS:
+            if seg in prompt_known:
+                norm = normalize_prompt_style(prompt_known[seg], label=f"prompt.{seg}")
+                if norm != DEFAULT_PROMPT_ROLES[seg]:
+                    prompt_rows.append((seg, norm))
+        if prompt_rows:
+            lines.append("")
+            lines.append("[prompt]")
+            for k, v in prompt_rows:
                 lines.append(f'{k} = "{v}"')
 
     return "\n".join(lines) + "\n"
@@ -397,8 +593,11 @@ def with_updated_selection(
     unset: bool = False,
     clear_apps: bool = False,
     t3_base: Optional[str] = None,
+    prompt_updates: Optional[Mapping[str, str]] = None,
+    reset_prompt: bool = False,
 ) -> SelectionDoc:
     apps_map = {} if clear_apps else doc.apps_dict()
+    prompt_map = {} if reset_prompt else doc.prompt_dict()
     new_default = doc.default
     new_t3_base = doc.t3_base
 
@@ -425,11 +624,29 @@ def with_updated_selection(
         else:
             new_default = palette_id
 
+    if prompt_updates is not None:
+        for seg, raw_style in prompt_updates.items():
+            if seg not in PROMPT_SEGMENT_SET:
+                raise ConfigError(
+                    f"unknown prompt segment {seg!r} (valid: {', '.join(PROMPT_SEGMENT_IDS)})"
+                )
+            norm = normalize_prompt_style(raw_style, label=f"prompt.{seg}")
+            if norm == DEFAULT_PROMPT_ROLES[seg]:
+                prompt_map.pop(seg, None)
+            else:
+                prompt_map[seg] = norm
+
     ordered_apps = tuple((a, apps_map[a]) for a in VALID_APPS if a in apps_map)
+    ordered_prompt = tuple(
+        (seg, prompt_map[seg])
+        for seg in PROMPT_SEGMENT_IDS
+        if seg in prompt_map and prompt_map[seg] != DEFAULT_PROMPT_ROLES[seg]
+    )
     return SelectionDoc(
         default=new_default,
         t3_base=new_t3_base,
         apps=ordered_apps,
+        prompt=ordered_prompt,
     )
 
 
@@ -480,6 +697,7 @@ def _doc_to_snapshot(doc: SelectionDoc, *, local_existed: bool, label: str = "")
         "default": doc.default,
         "t3_base": doc.t3_base,
         "apps": [[k, v] for k, v in doc.apps],
+        "prompt": [[k, v] for k, v in doc.prompt],
     }
 
 
@@ -497,10 +715,28 @@ def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
                 and SLUG_RE.fullmatch(pair[1])
             ):
                 apps.append((pair[0], pair[1]))
+    prompt_raw = entry.get("prompt") or []
+    prompt_items: List[Tuple[str, str]] = []
+    if isinstance(prompt_raw, list):
+        for pair in prompt_raw:
+            if (
+                isinstance(pair, (list, tuple))
+                and len(pair) == 2
+                and isinstance(pair[0], str)
+                and isinstance(pair[1], str)
+                and pair[0] in PROMPT_SEGMENT_SET
+            ):
+                try:
+                    norm = normalize_prompt_style(pair[1], label=f"history.prompt.{pair[0]}")
+                except ConfigError:
+                    continue
+                if norm != DEFAULT_PROMPT_ROLES[pair[0]]:
+                    prompt_items.append((pair[0], norm))
     doc = SelectionDoc(
         default=entry.get("default") if isinstance(entry.get("default"), str) else None,
         t3_base=entry.get("t3_base") if isinstance(entry.get("t3_base"), str) else None,
         apps=tuple(apps),
+        prompt=tuple(prompt_items),
     )
     return doc, bool(entry.get("local_existed", not doc.is_empty()))
 
@@ -537,6 +773,7 @@ def push_history(
             and top.get("default") == snap["default"]
             and top.get("t3_base") == snap["t3_base"]
             and top.get("apps") == snap["apps"]
+            and (top.get("prompt") or []) == snap["prompt"]
         ):
             return
     entries.append(snap)

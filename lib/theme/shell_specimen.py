@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from theme.config import DEFAULT_PROMPT_ROLES, parse_prompt_style, resolve_prompt_token_hex
 from theme.palettes import Palette, hex_to_rgb, load_toml_file
 
 
@@ -470,24 +471,45 @@ def load_live_shell_scheme(repo_root: Path) -> ShellScheme:
     )
 
 
+def _prompt_role_escape(palette: Palette, style_spec: str) -> str:
+    token, bold, dimmed = parse_prompt_style(style_spec)
+    r, g, b = hex_to_rgb(resolve_prompt_token_hex(palette, token))
+    mods: List[str] = []
+    if bold:
+        mods.append("1")
+    if dimmed:
+        mods.append("2")
+    mods.append(f"38;2;{r};{g};{b}")
+    return f"\x1b[{';'.join(mods)}m"
+
+
 def render_picker_shell_lines(
     palette: Palette,
     scheme: ShellScheme,
     bg_esc: str,
     fg_esc: str,
+    prompt_roles: Optional[Mapping[str, str]] = None,
 ) -> List[str]:
     """Render compact, accurate shell preview lines for `picker_view.py` using one shared ShellScheme."""
     rst = f"\x1b[0m{bg_esc}{fg_esc}"
+    roles = dict(DEFAULT_PROMPT_ROLES)
+    if prompt_roles:
+        for k, v in prompt_roles.items():
+            if k in roles:
+                roles[k] = v
 
     def _s(st: SlotStyle, text: str) -> str:
         return f"{st.to_ansi_escape(palette)}{text}{rst}"
 
+    def _p(seg: str, text: str) -> str:
+        return f"{_prompt_role_escape(palette, roles[seg])}{text}{rst}"
+
     return [
-        f"{_s(scheme.prompt_user, 'dev')}@{_s(scheme.prompt_host, 'box')} "
-        f"{_s(scheme.prompt_dir, '~/project')} "
-        f"on {_s(scheme.prompt_branch, 'main')} {_s(scheme.prompt_status, '[!+]')} "
-        f"via {_s(scheme.prompt_python, 'py 3.13')}",
-        f"{_s(scheme.prompt_ok, '$')} eza -la",
+        f"{_p('username', 'dev')}@{_p('hostname', 'box')} "
+        f"{_p('directory', '~/project')} "
+        f"on {_p('git_branch', 'main')} {_p('git_status', '[!+]')} "
+        f"via {_p('python', 'py 3.13')}",
+        f"{_p('character_ok', '$')} eza -la",
         f"{_s(scheme.meta, 'drwxr-xr-x  -  27 Dec')} {_s(scheme.dir, 'src/')}",
         f"{_s(scheme.meta, '-rwxr-xr-x 2k  27 Dec')} {_s(scheme.executable, 'dot')}",
         f"{_s(scheme.meta, '-rw-r--r-- 4k  27 Dec')} {_s(scheme.code, 'main.py')}  "

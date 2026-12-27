@@ -9,9 +9,19 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
-from theme.actions import follow_theme_action, set_theme_action, undo_theme_action
+from theme.actions import (
+    follow_theme_action,
+    set_prompt_action,
+    set_theme_action,
+    undo_theme_action,
+)
 from theme.config import (
     APP_GROUPS,
+    DEFAULT_PROMPT_ROLES,
+    PROMPT_PRESETS,
+    PROMPT_SEGMENTS,
+    PROMPT_SEGMENT_IDS,
+    PROMPT_TOKENS,
     UNMANAGED_VALUE,
     VALID_APPS,
     VALID_APP_SET,
@@ -21,9 +31,11 @@ from theme.config import (
     load_state,
     local_config_path,
     materialize_local,
+    parse_prompt_style,
     push_history,
     reset_local_config,
     resolve_effective,
+    resolve_prompt_token_hex,
     save_local_config,
     save_seed_config,
     shared_config_path,
@@ -168,6 +180,14 @@ def _cmd_status(ctx: TargetContext) -> int:
     res_base_id, _base_data, origin, _bw = resolve_t3_base(ctx, effective.t3_base, t3_pal)
     t3_pad = "      " if _use_color() else ""
     print(f"  T3 UI   {t3_pad}{_style(res_base_id, _CYAN)}  {_style(f'({effective.t3_base_source}, {origin})', _DIM)}")
+    if effective.prompt_overrides:
+        ovr_keys = ", ".join(effective.prompt_overrides.keys())
+        print(
+            f"  Prompt  {t3_pad}{_style(f'{len(effective.prompt_overrides)} custom segment(s)', _YELLOW)}  "
+            f"{_style(f'({ovr_keys})', _DIM)}"
+        )
+    else:
+        print(f"  Prompt  {t3_pad}{_style('palette default', _DIM)}  {_style('(Starship)', _DIM)}")
 
     print("")
     print(_style("Targets", _BOLD))
@@ -352,6 +372,72 @@ def _cmd_seed(
         new_eff = resolve_effective(new_seed, SelectionDoc(), catalog, local_exists=False)
         results = apply_effective(ctx, new_eff, catalog)
         return _print_results(results, home=ctx.home, catalog=catalog, effective=new_eff)
+
+
+def _cmd_prompt(
+    ctx: TargetContext,
+    action: Optional[str],
+    rest: Sequence[str],
+) -> int:
+    if not action or action == "show":
+        catalog, _seed, _local, effective = _load_state(ctx)
+        _print_warnings(effective.warnings, home=ctx.home)
+        shell_pid = effective.per_app["shell"]
+        pal = catalog.palettes.get(shell_pid) or catalog.palettes[effective.main_palette]
+        print(f"{_style('Starship Prompt Colors', _BOLD)}  {_style(f'(palette: {pal.id})', _DIM)}")
+        from theme.palettes import hex_to_rgb
+
+        for seg_id, label in PROMPT_SEGMENTS:
+            spec = effective.prompt_roles[seg_id]
+            token, bold, dimmed = parse_prompt_style(spec)
+            hx = resolve_prompt_token_hex(pal, token)
+            is_custom = seg_id in effective.prompt_overrides
+            if _use_color():
+                r, g, b = hex_to_rgb(hx)
+                sw = f"\x1b[48;2;{r};{g};{b}m  \x1b[0m"
+                mods = ("1;" if bold else "") + ("2;" if dimmed else "")
+                sample = f"\x1b[{mods}38;2;{r};{g};{b}m{spec:<20}\x1b[0m"
+            else:
+                sw = "  "
+                sample = f"{spec:<20}"
+            tag = _style("custom", _YELLOW) if is_custom else _style("default", _DIM)
+            print(f"  {sw} {_style(f'{seg_id:<14}', _BOLD)} {label:<16} {sample} {_style(hx, _DIM)}  {tag}")
+        print("")
+        presets_txt = ", ".join(pid for pid, _l, _d, _r in PROMPT_PRESETS)
+        tokens_txt = ", ".join(tid for tid, _l, _t in PROMPT_TOKENS)
+        print(_style(f"  Presets: {presets_txt}   (e.g. 'theme prompt preset calm')", _DIM))
+        print(_style(f"  Set one: 'theme prompt set directory bold accent'   •   Reset: 'theme prompt reset'", _DIM))
+        print(_style(f"  Tokens : {tokens_txt}", _DIM))
+        return 0
+
+    if action == "reset":
+        outcome = set_prompt_action(ctx, reset=True, label_prefix="prompt")
+        print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
+        _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
+
+    if action == "preset":
+        if len(rest) != 1:
+            valid = ", ".join(pid for pid, _l, _d, _r in PROMPT_PRESETS)
+            raise ConfigError(f"usage: theme prompt preset <{valid}>")
+        outcome = set_prompt_action(ctx, preset=rest[0], label_prefix="prompt")
+        print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
+        _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
+
+    if action == "set":
+        if len(rest) < 2:
+            raise ConfigError(
+                f"usage: theme prompt set <segment> [bold] [dimmed] <token> (segments: {', '.join(PROMPT_SEGMENT_IDS)})"
+            )
+        seg = rest[0]
+        style_spec = " ".join(rest[1:])
+        outcome = set_prompt_action(ctx, {seg: style_spec}, label_prefix="prompt")
+        print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
+        _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
+
+    raise ConfigError(f"unknown prompt subcommand {action!r} (valid: show, set, preset, reset)")
 
 
 def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
@@ -701,7 +787,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(
         dest="cmd",
-        metavar="{pick,set,follow,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,studio,t3-base}",
+        metavar="{pick,set,follow,prompt,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,studio,t3-base}",
     )
 
     p_pick = sub.add_parser("pick", help="Open interactive full-window theme switcher (default)")
@@ -791,6 +877,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_studio.add_argument("--port", type=int, default=0, help="Port to bind on 127.0.0.1 (default: ephemeral free port)")
     p_studio.add_argument("--no-open", action="store_true", help="Start server without opening browser")
     p_studio.add_argument("--public", action="store_true", help="Exclude private palettes")
+
+    p_prompt = sub.add_parser(
+        "prompt",
+        help="Show or customize Starship prompt segment colors (saved locally in theme.toml)",
+    )
+    p_prompt.add_argument(
+        "prompt_action",
+        nargs="?",
+        choices=("show", "set", "preset", "reset"),
+        help="Action: show (default), set <segment> <style>, preset <default|calm|classic>, or reset",
+    )
+    p_prompt.add_argument("prompt_args", nargs="*", help="Arguments for 'set' or 'preset'")
 
     p_t3 = sub.add_parser("t3-base", help="Set T3 Code UI base theme JSON (or 'default') locally")
     p_t3.add_argument("base", help="T3 theme ID in t3/themes/ or ~/.t3/userdata/themes/, or 'default'")
@@ -891,6 +989,8 @@ def main(
             return _cmd_reset(ctx)
         if cmd == "seed":
             return _cmd_seed(ctx, args.palette, from_local=args.from_local, t3_base=args.t3_base)
+        if cmd == "prompt":
+            return _cmd_prompt(ctx, args.prompt_action, args.prompt_args)
         if cmd == "t3-base":
             return _cmd_t3_base(ctx, args.base)
         if cmd == "pick":

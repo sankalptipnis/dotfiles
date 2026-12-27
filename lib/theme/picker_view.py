@@ -212,13 +212,18 @@ def _build_diff_preview(pal: Palette, inner_w: int) -> List[str]:
     ]
 
 
-def _build_terminal_preview(pal: Palette, shell_scheme: Optional[ShellScheme] = None) -> List[str]:
+def _build_terminal_preview(
+    pal: Palette,
+    shell_scheme: Optional[ShellScheme] = None,
+    prompt_roles: Optional[Mapping[str, str]] = None,
+) -> List[str]:
     scheme = shell_scheme or CALM_SCHEME
     lines = render_picker_shell_lines(
         pal,
         scheme,
         bg_esc=_bg(pal.ui["bg"]),
         fg_esc=_fg(pal.ui["fg"]),
+        prompt_roles=prompt_roles,
     )
     return [f" {ln}" for ln in lines]
 
@@ -462,6 +467,7 @@ def _build_right_preview(
     width: int,
     height: int,
     shell_scheme: Optional[ShellScheme] = None,
+    prompt_roles: Optional[Mapping[str, str]] = None,
 ) -> List[str]:
     u = pal.ui
     s = pal.syntax
@@ -472,7 +478,7 @@ def _build_right_preview(
 
     py_lines = _build_python_preview(pal, inner_w)
     diff_lines = _build_diff_preview(pal, inner_w)
-    term_lines = _build_terminal_preview(pal, shell_scheme)
+    term_lines = _build_terminal_preview(pal, shell_scheme, prompt_roles)
 
     include_term = height >= 26
     include_diff = height >= 16
@@ -716,6 +722,7 @@ def render_picker_frame(
     error_msg: Optional[str] = None,
     size: Optional[Tuple[int, int]] = None,
     shell_scheme: Optional[ShellScheme] = None,
+    prompt_roles: Optional[Mapping[str, str]] = None,
 ) -> str:
     tab_app = TABS[tab_idx]
     staged = staged_tabs or {}
@@ -784,7 +791,13 @@ def render_picker_frame(
             height=body_h,
             pal=pal,
         )
-        right_rows = _build_right_preview(pal=pal, width=right_w, height=body_h, shell_scheme=shell_scheme)
+        right_rows = _build_right_preview(
+            pal=pal,
+            width=right_w,
+            height=body_h,
+            shell_scheme=shell_scheme,
+            prompt_roles=prompt_roles,
+        )
         sep = f"{_bg(u['bg_chrome'])}{_fg(u['border'])}│{_RESET}"
         for lr, rr in zip(left_rows, right_rows):
             body_rows.append(f"{lr}{sep}{rr}")
@@ -805,7 +818,15 @@ def render_picker_frame(
                 pal=pal,
             )
         )
-        body_rows.extend(_build_right_preview(pal=pal, width=cols, height=bot_h, shell_scheme=shell_scheme))
+        body_rows.extend(
+            _build_right_preview(
+                pal=pal,
+                width=cols,
+                height=bot_h,
+                shell_scheme=shell_scheme,
+                prompt_roles=prompt_roles,
+            )
+        )
     else:
         body_rows.extend(
             _build_left_sidebar(

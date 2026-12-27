@@ -8,10 +8,13 @@ per-app outcomes, and complete public-mode redaction so CLI and Studio never dri
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from theme.config import (
     APP_GROUPS,
+    PROMPT_PRESET_MAP,
+    PROMPT_SEGMENT_IDS,
+    PROMPT_SEGMENT_SET,
     UNMANAGED_VALUE,
     VALID_APPS,
     VALID_APP_SET,
@@ -21,6 +24,7 @@ from theme.config import (
     load_state,
     local_config_path,
     materialize_local,
+    normalize_prompt_style,
     peek_history,
     pop_history,
     push_history,
@@ -110,6 +114,8 @@ def build_state_payload(
         "osName": ctx.os_name,
         "historyCount": len(peek_history(ctx.xdg_state_home)),
         "localMalformed": effective.local_malformed,
+        "prompt": dict(effective.prompt_roles),
+        "promptOverrides": dict(effective.prompt_overrides),
     }
 
 
@@ -412,5 +418,109 @@ def retry_targets_action(
             catalog=catalog,
             results=results,
             message_fn=lambda errs, _a, _c: f"Retry failed for {len(errs)} app(s)" if errs else f"Retried {scope_lbl} successfully",
+            public_only=public_only,
+        )
+
+
+def set_prompt_action(
+    ctx: TargetContext,
+    prompt_updates: Optional[Mapping[str, str]] = None,
+    *,
+    preset: Optional[str] = None,
+    reset: bool = False,
+    label_prefix: str = "prompt",
+    public_only: bool = False,
+) -> ActionOutcome:
+    """Update local `[prompt]` Starship segment styles, record history, and regenerate starship.toml."""
+    if sum(bool(x) for x in (reset, preset is not None, prompt_updates is not None)) != 1:
+        raise ConfigError("specify exactly one of prompt_updates, preset, or reset")
+
+    updates: Optional[Dict[str, str]] = None
+    if preset is not None:
+        preset_key = preset.strip().lower()
+        if preset_key not in PROMPT_PRESET_MAP:
+            valid = ", ".join(PROMPT_PRESET_MAP.keys())
+            raise ConfigError(f"unknown prompt preset {preset!r} (valid: {valid})")
+        updates = dict(PROMPT_PRESET_MAP[preset_key])
+    elif prompt_updates is not None:
+        if not prompt_updates:
+            raise ConfigError("specify at least one prompt segment to update")
+        updates = {}
+        for seg, spec in prompt_updates.items():
+            seg_k = str(seg).strip().lower()
+            if seg_k not in PROMPT_SEGMENT_SET:
+                raise ConfigError(
+                    f"unknown prompt segment {seg!r} (valid: {', '.join(PROMPT_SEGMENT_IDS)})"
+                )
+            updates[seg_k] = normalize_prompt_style(spec, label=f"prompt.{seg_k}")
+
+    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
+        catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
+        _assert_writable(ctx, local)
+
+        if reset:
+            new_local = with_updated_selection(local, reset_prompt=True)
+            lbl = f"{label_prefix} reset"
+            desc = "Prompt colors → Palette Default"
+        else:
+            assert updates is not None
+            base_local = materialize_local(seed, local) if (preset != "default" or cur_eff.local_exists) else local
+            if preset is not None:
+                new_local = with_updated_selection(base_local, reset_prompt=True, prompt_updates=updates)
+                lbl = f"{label_prefix} {preset.strip().lower()}"
+                desc = f"Prompt colors → {preset.strip().lower()}"
+            else:
+                new_local = with_updated_selection(base_local, prompt_updates=updates)
+                lbl = f"{label_prefix} custom"
+                n = len(updates)
+                desc = f"Updated {n} prompt segment" + ("" if n == 1 else "s")
+
+        push_history(
+            ctx.xdg_state_home,
+            ctx.repo_root,
+            local,
+            local_existed=cur_eff.local_exists,
+            label=lbl,
+        )
+        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
+        effective = resolve_effective(
+            seed,
+            new_local,
+            catalog,
+            local_exists=local_config_path(ctx.xdg_config_home).exists(),
+        )
+        results = apply_effective(ctx, effective, catalog, apps=("shell",))
+
+        extra_warns: List[str] = []
+        if effective.per_app["shell"] == UNMANAGED_VALUE:
+            extra_warns.append(
+                "shell is currently unmanaged (App default) — re-enable shell to write ~/.config/dot/starship.toml"
+            )
+            effective = EffectiveSelection(
+                main_palette=effective.main_palette,
+                main_source=effective.main_source,
+                per_app=effective.per_app,
+                per_app_source=effective.per_app_source,
+                exceptions=effective.exceptions,
+                t3_base=effective.t3_base,
+                t3_base_source=effective.t3_base_source,
+                seed=effective.seed,
+                local=effective.local,
+                local_exists=effective.local_exists,
+                local_malformed=effective.local_malformed,
+                warnings=tuple(list(effective.warnings) + extra_warns),
+                prompt_roles=effective.prompt_roles,
+                prompt_overrides=effective.prompt_overrides,
+            )
+
+        return _build_outcome(
+            effective=effective,
+            catalog=catalog,
+            results=results,
+            message_fn=lambda errs, _a, changed: (
+                f"Saved {desc}, but shell apply failed"
+                if errs
+                else (f"{desc} (Starship synced)" if changed else f"{desc} (already up to date)")
+            ),
             public_only=public_only,
         )

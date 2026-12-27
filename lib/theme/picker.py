@@ -660,6 +660,7 @@ def run_picker(
                     show_help=show_help,
                     error_msg=error_msg or malformed_msg,
                     shell_scheme=live_shell_scheme,
+                    prompt_roles=draft_eff.prompt_roles,
                 )
                 _safe_write_tty(out_stream, frame)
 
