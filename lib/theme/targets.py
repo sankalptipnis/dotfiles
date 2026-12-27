@@ -23,15 +23,10 @@ from theme.config import (
     EffectiveSelection,
 )
 from theme.discovery import (
-    BatPaths,
     _common_bin_dirs,
     _find_bat,
     _find_delta,
-    _find_ghostty,
-    _find_sublime,
-    _find_t3,
     _find_vscode,
-    _find_zed,
     _ghostty_supports_sigusr2,
     _has_macos_app,
     _is_ghostty_installed,
@@ -47,7 +42,6 @@ from theme.io_safety import (
     ensure_not_under_repo,
     safe_atomic_write,
     safe_unlink,
-    strip_jsonc,
 )
 from theme.palettes import T3_ID_RE, Palette, PaletteCatalog
 from theme.renderers import (

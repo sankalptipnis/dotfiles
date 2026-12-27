@@ -24,9 +24,7 @@ from theme.output import (
     style,
     use_color,
 )
-from theme.targets import (
-    TargetContext,
-    _default_run_cmd,
+from theme.discovery import (
     _find_bat,
     _find_delta,
     _find_ghostty,
@@ -36,6 +34,10 @@ from theme.targets import (
     _find_zed,
     _has_macos_app,
     _read_jsonc_dict,
+)
+from theme.targets import (
+    TargetContext,
+    _default_run_cmd,
     detect_installed_apps,
 )
 

@@ -2366,7 +2366,12 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                     self.assertFalse(j_ufail["ok"])
                     self.assertTrue(any("permission denied" in e for e in j_ufail["errors"]))
 
-                # 9b) /api/retry re-applies failed apps WITHOUT adding history entries
+                # 9b) /api/retry validates apps strictly and re-applies WITHOUT adding history entries
+                st_ret_empty, _ = _post("/api/retry", {"apps": []}, token)
+                self.assertEqual(st_ret_empty, 400)
+                st_ret_str, _ = _post("/api/retry", {"apps": "shell"}, token)
+                self.assertEqual(st_ret_str, 400)
+
                 hist_before_retry = len(peek_history(ctx.xdg_state_home))
                 st_ret, j_ret = _post("/api/retry", {"apps": ["shell"]}, token)
                 self.assertEqual(st_ret, 200)
@@ -2447,6 +2452,41 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertIn("missing (bat config", st)
             (bat_cfg_dir / "config").write_text('# Managed by bin/theme\n--theme="global-theme"\n', encoding="utf-8")
             self.assertEqual(_probe_bat(ctx, pal, "default", []), "synced")
+
+    def test_loop3_css_contracts_template_safety_and_accent_contrast(self) -> None:
+        from theme.config import load_state
+        from theme.gallery import _safe_accent_fg, load_gallery_tokens, render_gallery_html
+        from theme.palettes import contrast_ratio
+
+        # 1) Mid-gray accent #777777 picks #000000 (>= 4.5:1)
+        fg = _safe_accent_fg("#777777", "#FFFFFF", "#FFFFFF")
+        self.assertGreaterEqual(contrast_ratio("#777777", fg), 4.5)
+
+        # 2) CSS contracts: [hidden] beats display:flex; hero terminal never clips
+        css_text = (REPO_ROOT / "lib" / "theme" / "web" / "studio.css").read_text(encoding="utf-8")
+        self.assertIn("[hidden] { display: none !important; }", css_text)
+        self.assertIn(".workbench > .term-pre", css_text)
+        self.assertIn("color-scheme:", css_text)
+
+        # 3) Single-pass template substitution survives literal __JS__ / __CSS__ in palette metadata
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            priv_dir = ctx.xdg_config_home / "dot" / "palettes"
+            priv_dir.mkdir(parents=True)
+            src_pal = (repo / "themes" / "palettes" / "dracula.toml").read_text(encoding="utf-8")
+            (priv_dir / "marker-test.toml").write_text(
+                src_pal.replace('id = "dracula"', 'id = "marker-test"')
+                .replace('name = "Dracula"', 'name = "Marker __JS__ __CSS__"')
+                .replace('description = "', 'description = "Contains __JS__ literal '),
+                encoding="utf-8",
+            )
+            cat, _seed, _loc, eff = load_state(ctx.repo_root, ctx.xdg_config_home)
+            html_out = render_gallery_html(cat, eff, load_gallery_tokens(ctx.repo_root), initial_theme="marker-test")
+            m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', html_out, re.S)
+            self.assertIsNotNone(m)
+            parsed = json.loads(m.group(1))
+            mt = next(p for p in parsed["palettes"] if p["id"] == "marker-test")
+            self.assertEqual(mt["name"], "Marker __JS__ __CSS__")
 
 
 if __name__ == "__main__":

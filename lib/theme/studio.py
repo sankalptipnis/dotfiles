@@ -87,14 +87,15 @@ class StudioHTTPServer(ThreadingHTTPServer):
             return (time.monotonic() - self.last_activity) >= self.idle_timeout_s
 
     def request_shutdown(self) -> None:
-        with self._activity_lock:
+        with self._mutation_lock:
             if self._shutdown_requested:
                 return
             self._shutdown_requested = True
-        # Drain any in-flight mutation before stopping the server
-        with self._mutation_lock:
-            pass
         self.shutdown()
+
+    def drain_mutations(self) -> None:
+        with self._mutation_lock:
+            self._shutdown_requested = True
 
 
 def _outcome_json(ctx: TargetContext, outcome: ActionOutcome, *, public_only: bool) -> Dict[str, Any]:
@@ -250,6 +251,9 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/undo":
             with self.server._mutation_lock:
+                if self.server._shutdown_requested:
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
+                    return
                 try:
                     outcome = undo_theme_action(ctx, public_only=self.server.public_only)
                     self._send_json(
@@ -262,10 +266,15 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/retry":
             with self.server._mutation_lock:
+                if self.server._shutdown_requested:
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
+                    return
                 try:
                     body = self._read_json_body()
                     raw_apps = body.get("apps")
-                    apps_list = [str(a).strip().lower() for a in raw_apps] if isinstance(raw_apps, list) else None
+                    if not isinstance(raw_apps, list) or not raw_apps or not all(isinstance(a, str) for a in raw_apps):
+                        raise ConfigError("'apps' must be a non-empty list of app names")
+                    apps_list = [a.strip().lower() for a in raw_apps]
                     outcome = retry_targets_action(ctx, apps_list, public_only=self.server.public_only)
                     self._send_json(
                         HTTPStatus.OK,
@@ -277,6 +286,9 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/apply":
             with self.server._mutation_lock:
+                if self.server._shutdown_requested:
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
+                    return
                 try:
                     body = self._read_json_body()
                     scope = str(body.get("scope") or "main").strip().lower()
@@ -354,8 +366,10 @@ def run_studio(
     watcher.start()
 
     url = server.url
+    idle_mins = max(1, int(round(idle_timeout_s / 60))) if idle_timeout_s > 0 else 0
+    idle_note = f" (auto-stops after {idle_mins}m idle)" if idle_mins else ""
     print(f"{style('◆', CYAN, BOLD)} {style('Theme Studio', BOLD)} listening at {style(url, GREEN, BOLD)}")
-    print(f"  {style('Press Ctrl+C or click Done in the browser to exit (auto-stops after 15m idle).', DIM)}")
+    print(f"  {style(f'Press Ctrl+C or click Done in the browser to exit{idle_note}.', DIM)}")
 
     if open_browser:
         warn = _open_in_browser(ctx, url)
@@ -368,5 +382,6 @@ def run_studio(
         print(f"\n{style('✓', GREEN)} Theme Studio closed.")
     finally:
         stop_watch.set()
+        server.drain_mutations()
         server.server_close()
     return 0

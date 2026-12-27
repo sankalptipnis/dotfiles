@@ -10,18 +10,20 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from theme.config import EffectiveSelection, load_state
 from theme.io_safety import ThemeIOError, safe_atomic_write
 from theme.output import BOLD, CYAN, DIM, GREEN, YELLOW, print_warnings, short_path, style
-from theme.palettes import PaletteCatalog, PaletteError, contrast_ratio, lint_palette
+from theme.palettes import PaletteCatalog, PaletteError, contrast_ratio, lint_palette, relative_luminance
 from theme.shell_specimen import BALANCED_SCHEME, CALM_SCHEME, ShellScheme, load_live_shell_scheme
 from theme.targets import TargetContext
 
 TOKENS_FILENAME = "gallery-tokens.json"
 _WEB_DIR = Path(__file__).resolve().parent / "web"
+_PLACEHOLDER_RE = re.compile(r"__(TITLE|CSS|PAYLOAD|JS)__")
 
 
 def default_index_path(ctx: TargetContext) -> Path:
@@ -47,10 +49,10 @@ def load_gallery_tokens(repo_root: Path) -> Dict[str, Any]:
 
 
 def _safe_accent_fg(accent: str, preferred_fg: str, bg: str) -> str:
-    """Ensure primary accent button text meets WCAG >= 4.5:1 even on eccentric private palettes."""
+    """Ensure primary accent button text meets WCAG >= 4.5:1 even on mid-gray or light accents."""
     if contrast_ratio(accent, preferred_fg) >= 4.5:
         return preferred_fg
-    candidates = ("#0D0D10", bg, "#FFFFFF")
+    candidates = ("#000000", "#0D0D10", bg, "#FFFFFF")
     return max(candidates, key=lambda c: contrast_ratio(accent, c))
 
 
@@ -83,6 +85,7 @@ def _build_palette_entries(
                 "name": pal.name,
                 "source": pal.source,
                 "active": pal.id == effective.main_palette,
+                "isLight": relative_luminance(pal.ui["bg"]) > 0.35,
                 "description": pal.description,
                 "bg": pal.ui["bg"],
                 "bg_chrome": pal.ui["bg_chrome"],
@@ -171,16 +174,22 @@ def render_gallery_html(
 
     tpl, css, js = _load_web_assets()
     replacements = {
-        "__TITLE__": html.escape(title),
-        "__CSS__": css.replace("</style", "<\\/style"),
-        "__PAYLOAD__": payload_json,
-        "__JS__": js.replace("</script", "<\\/script"),
+        "TITLE": html.escape(title),
+        "CSS": css.replace("</style", "<\\/style"),
+        "PAYLOAD": payload_json,
+        "JS": js.replace("</script", "<\\/script"),
     }
-    out = tpl
-    for marker, value in replacements.items():
-        if marker not in out:
-            raise ThemeIOError(f"studio template missing placeholder {marker}")
-        out = out.replace(marker, value, 1)
+    found: set = set()
+
+    def _sub(match: "re.Match[str]") -> str:
+        key = match.group(1)
+        found.add(key)
+        return replacements[key]
+
+    out = _PLACEHOLDER_RE.sub(_sub, tpl)
+    missing = sorted(set(replacements.keys()) - found)
+    if missing:
+        raise ThemeIOError(f"studio template missing placeholder(s): {', '.join(missing)}")
     return out
 
 

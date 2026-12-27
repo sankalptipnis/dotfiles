@@ -183,6 +183,39 @@ def resolve_scope_apps(scope: str) -> Optional[Tuple[str, ...]]:
     )
 
 
+def _build_outcome(
+    *,
+    effective: EffectiveSelection,
+    catalog: PaletteCatalog,
+    results: Sequence[TargetResult],
+    message_fn,
+    public_only: bool = False,
+    noop: bool = False,
+) -> ActionOutcome:
+    errors, warnings, hints, attention, failed_apps, changed = _summarize_results(
+        results, catalog, public_only=public_only
+    )
+    msg = message_fn(errors, attention, changed)
+    all_warnings = tuple(
+        _redact_text(w, catalog, public_only=public_only)
+        for w in list(effective.warnings) + list(warnings)
+    )
+    return ActionOutcome(
+        ok=len(errors) == 0,
+        message=msg,
+        effective=effective,
+        catalog=catalog,
+        results=tuple(results),
+        errors=errors,
+        warnings=all_warnings,
+        hints=hints,
+        attention=attention,
+        failed_apps=failed_apps,
+        changed_apps=changed,
+        noop=noop,
+    )
+
+
 def set_theme_action(
     ctx: TargetContext,
     palette_id: str,
@@ -235,36 +268,22 @@ def set_theme_action(
         )
         save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
         effective = resolve_effective(seed, new_local, catalog, local_exists=True)
-        results = tuple(apply_effective(ctx, effective, catalog, apps=apps))
-        errors, warnings, hints, attention, failed_apps, changed = _summarize_results(
-            results, catalog, public_only=public_only
-        )
+        results = apply_effective(ctx, effective, catalog, apps=apps)
 
-        if errors:
-            msg = f"Saved {desc}, but {len(errors)} app(s) failed"
-        elif any(a["kind"] == "inactive" for a in attention):
+        def _msg(errors, attention, changed) -> str:
+            if errors:
+                return f"Saved {desc}, but {len(errors)} app(s) failed"
             inact_n = sum(1 for a in attention if a["kind"] == "inactive")
-            msg = f"Saved {desc} · {inact_n} app(s) need setup"
-        elif changed:
-            msg = f"Applied {desc}"
-        else:
-            msg = f"{desc} (already up to date)"
+            if inact_n:
+                return f"Saved {desc} · {inact_n} app(s) need setup"
+            return f"Applied {desc}" if changed else f"{desc} (already up to date)"
 
-        return ActionOutcome(
-            ok=len(errors) == 0,
-            message=msg,
+        return _build_outcome(
             effective=effective,
             catalog=catalog,
             results=results,
-            errors=errors,
-            warnings=tuple(
-                _redact_text(w, catalog, public_only=public_only)
-                for w in list(effective.warnings) + list(warnings)
-            ),
-            hints=hints,
-            attention=attention,
-            failed_apps=failed_apps,
-            changed_apps=changed,
+            message_fn=_msg,
+            public_only=public_only,
         )
 
 
@@ -308,30 +327,16 @@ def follow_theme_action(
             catalog,
             local_exists=local_config_path(ctx.xdg_config_home).exists(),
         )
-        results = tuple(apply_effective(ctx, effective, catalog, apps=apply_apps))
-        errors, warnings, hints, attention, failed_apps, changed = _summarize_results(
-            results, catalog, public_only=public_only
-        )
-
+        results = apply_effective(ctx, effective, catalog, apps=apply_apps)
         safe_main = _redact_id(effective.main_palette, catalog, public_only=public_only)
         desc = f"{label} → Main ({safe_main})"
-        msg = f"Saved {desc}, but {len(errors)} app(s) failed" if errors else f"Updated {desc}"
 
-        return ActionOutcome(
-            ok=len(errors) == 0,
-            message=msg,
+        return _build_outcome(
             effective=effective,
             catalog=catalog,
             results=results,
-            errors=errors,
-            warnings=tuple(
-                _redact_text(w, catalog, public_only=public_only)
-                for w in list(effective.warnings) + list(warnings)
-            ),
-            hints=hints,
-            attention=attention,
-            failed_apps=failed_apps,
-            changed_apps=changed,
+            message_fn=lambda errs, _a, _c: f"Saved {desc}, but {len(errs)} app(s) failed" if errs else f"Updated {desc}",
+            public_only=public_only,
         )
 
 
@@ -368,77 +373,44 @@ def undo_theme_action(ctx: TargetContext, *, public_only: bool = False) -> Actio
         pop_history(ctx.xdg_state_home, ctx.repo_root)
 
         catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
-        results = tuple(apply_effective(ctx, effective, catalog))
-        errors, warnings, hints, attention, failed_apps, changed = _summarize_results(
-            results, catalog, public_only=public_only
-        )
+        results = apply_effective(ctx, effective, catalog)
 
         raw_lbl = str(entry.get("label") or "")
         safe_lbl = _redact_text(raw_lbl, catalog, public_only=public_only)
         lbl = f" (before {safe_lbl})" if (safe_lbl and not public_only) else ""
         safe_main = _redact_id(effective.main_palette, catalog, public_only=public_only)
-        if errors:
-            msg = f"Restored config{lbl}, but {len(errors)} app(s) failed"
-        else:
-            msg = f"Undid change{lbl} → {safe_main}"
 
-        return ActionOutcome(
-            ok=len(errors) == 0,
-            message=msg,
+        return _build_outcome(
             effective=effective,
             catalog=catalog,
             results=results,
-            errors=errors,
-            warnings=tuple(
-                _redact_text(w, catalog, public_only=public_only)
-                for w in list(effective.warnings) + list(warnings)
-            ),
-            hints=hints,
-            attention=attention,
-            failed_apps=failed_apps,
-            changed_apps=changed,
+            message_fn=lambda errs, _a, _c: f"Restored config{lbl}, but {len(errs)} app(s) failed" if errs else f"Undid change{lbl} → {safe_main}",
+            public_only=public_only,
         )
 
 
 def retry_targets_action(
     ctx: TargetContext,
-    apps: Optional[Sequence[str]] = None,
+    apps: Sequence[str],
     *,
     public_only: bool = False,
 ) -> ActionOutcome:
     """Re-apply current config to specific target(s) without mutating theme.toml or history."""
-    clean_apps: Optional[Tuple[str, ...]] = None
-    if apps:
-        valid = [a for a in apps if a in VALID_APP_SET]
-        if not valid:
-            raise ConfigError("no valid app targets to retry")
-        clean_apps = tuple(a for a in VALID_APPS if a in valid)
+    if not apps:
+        raise ConfigError("specify at least one app target to retry")
+    invalid = [a for a in apps if a not in VALID_APP_SET]
+    if invalid:
+        raise ConfigError(f"unknown app target(s) to retry: {', '.join(invalid)}")
+    clean_apps = tuple(a for a in VALID_APPS if a in apps)
 
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
-        results = tuple(apply_effective(ctx, effective, catalog, apps=clean_apps))
-        errors, warnings, hints, attention, failed_apps, changed = _summarize_results(
-            results, catalog, public_only=public_only
-        )
-        scope_lbl = ", ".join(clean_apps) if clean_apps else "all apps"
-        if errors:
-            msg = f"Retry failed for {len(errors)} app(s)"
-        else:
-            msg = f"Retried {scope_lbl} successfully"
-
-        return ActionOutcome(
-            ok=len(errors) == 0,
-            message=msg,
+        results = apply_effective(ctx, effective, catalog, apps=clean_apps)
+        scope_lbl = ", ".join(clean_apps)
+        return _build_outcome(
             effective=effective,
             catalog=catalog,
             results=results,
-            errors=errors,
-            warnings=tuple(
-                _redact_text(w, catalog, public_only=public_only)
-                for w in list(effective.warnings) + list(warnings)
-            ),
-            hints=hints,
-            attention=attention,
-            failed_apps=failed_apps,
-            changed_apps=changed,
+            message_fn=lambda errs, _a, _c: f"Retry failed for {len(errs)} app(s)" if errs else f"Retried {scope_lbl} successfully",
+            public_only=public_only,
         )
