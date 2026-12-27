@@ -24,25 +24,33 @@ if [[ $- == *i* ]]; then
 	done
 	unset file
 
-	# Load LS_COLORS (supports `gdircolors` on macOS without gnubin and `dircolors` on Linux)
-	_dc_bin=""
-	if command -v gdircolors >/dev/null 2>&1; then
-		_dc_bin="gdircolors"
-	elif command -v dircolors >/dev/null 2>&1; then
-		_dc_bin="dircolors"
-	fi
-	if [[ -n "$_dc_bin" && -r "$DOTFILES_DIR/shell/.dircolors" ]]; then
-		_dc_cache="${XDG_CACHE_HOME:-$HOME/.cache}/dot/dircolors.sh"
-		if [[ ! -s "$_dc_cache" || "$DOTFILES_DIR/shell/.dircolors" -nt "$_dc_cache" || "$DOTFILES_DIR/shell/.init.sh" -nt "$_dc_cache" ]]; then
-			mkdir -p "${_dc_cache%/*}"
-			if TERM=xterm-256color "$_dc_bin" -b "$DOTFILES_DIR/shell/.dircolors" > "${_dc_cache}.tmp.$$" 2>/dev/null; then
-				mv -f "${_dc_cache}.tmp.$$" "$_dc_cache"
-			else
-				rm -f "${_dc_cache}.tmp.$$"
-			fi
+	# Load LS_COLORS: prefer bin/theme-generated ~/.config/dot/dircolors.sh when present,
+	# falling back cleanly to gdircolors/dircolors on tracked shell/.dircolors.
+	_dot_dc="${XDG_CONFIG_HOME:-$HOME/.config}/dot/dircolors.sh"
+	if [[ -f "$_dot_dc" && ! -L "$_dot_dc" && -O "$_dot_dc" ]]; then
+		# shellcheck source=/dev/null
+		source "$_dot_dc" 2>/dev/null
+	else
+		_dc_bin=""
+		if command -v gdircolors >/dev/null 2>&1; then
+			_dc_bin="gdircolors"
+		elif command -v dircolors >/dev/null 2>&1; then
+			_dc_bin="dircolors"
 		fi
-		[[ -r "$_dc_cache" ]] && source "$_dc_cache"
-		unset _dc_cache
+		if [[ -n "$_dc_bin" && -r "$DOTFILES_DIR/shell/.dircolors" ]]; then
+			_dc_cache="${XDG_CACHE_HOME:-$HOME/.cache}/dot/dircolors.sh"
+			if [[ ! -s "$_dc_cache" || "$DOTFILES_DIR/shell/.dircolors" -nt "$_dc_cache" || "$DOTFILES_DIR/shell/.init.sh" -nt "$_dc_cache" ]]; then
+				mkdir -p "${_dc_cache%/*}"
+				if TERM=xterm-256color "$_dc_bin" -b "$DOTFILES_DIR/shell/.dircolors" > "${_dc_cache}.tmp.$$" 2>/dev/null; then
+					mv -f "${_dc_cache}.tmp.$$" "$_dc_cache"
+				else
+					rm -f "${_dc_cache}.tmp.$$"
+				fi
+			fi
+			[[ -r "$_dc_cache" ]] && source "$_dc_cache"
+			unset _dc_cache
+		fi
+		unset _dc_bin
 	fi
-	unset _dc_bin
+	unset _dot_dc
 fi

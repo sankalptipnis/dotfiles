@@ -33,7 +33,7 @@ DEFAULT_T3_BASE = "t3-clawd-custom"
 RESERVED_T3_BASE_IDS = frozenset({"global-theme", "dot-active", "system", "light", "dark"})
 
 SEED_TOP_KEYS = frozenset({"default", "t3_base"})
-LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "apps", "prompt"})
+LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "apps", "prompt", "dircolors"})
 
 # Canonical Starship prompt segments and semantic palette tokens
 PROMPT_SEGMENTS: Tuple[Tuple[str, str], ...] = (
@@ -142,6 +142,81 @@ PROMPT_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
 )
 PROMPT_PRESET_MAP: Mapping[str, Mapping[str, str]] = {pid: roles for pid, _lbl, _desc, roles in PROMPT_PRESETS}
 
+# Canonical LS_COLORS / eza file categories (mapped onto shell/.dircolors sections)
+DIRCOLOR_SEGMENTS: Tuple[Tuple[str, str], ...] = (
+    ("dir", "Directories"),
+    ("executable", "Executables"),
+    ("link", "Symlinks"),
+    ("orphan", "Broken links"),
+    ("code", "Code & Shell"),
+    ("data", "Data & Config"),
+    ("doc", "Documents"),
+    ("archive", "Archives"),
+    ("media", "Images & Media"),
+    ("log", "Logs & Temp"),
+)
+DIRCOLOR_SEGMENT_IDS: Tuple[str, ...] = tuple(k for k, _ in DIRCOLOR_SEGMENTS)
+DIRCOLOR_SEGMENT_SET = frozenset(DIRCOLOR_SEGMENT_IDS)
+
+DEFAULT_DIRCOLOR_ROLES: Mapping[str, str] = MappingProxyType(
+    {
+        "dir": "bold bright_red",
+        "executable": "bold bright_green",
+        "link": "bold bright_cyan",
+        "orphan": "bold bright_red",
+        "code": "bold green",
+        "data": "bright_magenta",
+        "doc": "bright_cyan",
+        "archive": "bold yellow",
+        "media": "blue",
+        "log": "dimmed bright_white",
+    }
+)
+
+DIRCOLOR_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
+    (
+        "default",
+        "Classic",
+        "Matches tracked shell/.dircolors categories",
+        DEFAULT_DIRCOLOR_ROLES,
+    ),
+    (
+        "calm",
+        "Calm",
+        "Plain default text for regular files; cyan dirs, green executables, yellow archives",
+        {
+            "dir": "bold cyan",
+            "executable": "green",
+            "link": "cyan",
+            "orphan": "bold red",
+            "code": "fg",
+            "data": "fg",
+            "doc": "fg",
+            "archive": "yellow",
+            "media": "fg",
+            "log": "bright_black",
+        },
+    ),
+    (
+        "balanced",
+        "Balanced",
+        "Subtle non-bold hues per file type with blue directories",
+        {
+            "dir": "bold blue",
+            "executable": "green",
+            "link": "cyan",
+            "orphan": "bold red",
+            "code": "cyan",
+            "data": "magenta",
+            "doc": "bright_cyan",
+            "archive": "yellow",
+            "media": "bright_blue",
+            "log": "bright_black",
+        },
+    ),
+)
+DIRCOLOR_PRESET_MAP: Mapping[str, Mapping[str, str]] = {pid: roles for pid, _lbl, _desc, roles in DIRCOLOR_PRESETS}
+
 
 def parse_prompt_style(spec: str, label: str = "prompt style") -> Tuple[str, bool, bool]:
     """Parse a prompt style string like 'bold blue' or 'bright_red' into (token, bold, dimmed)."""
@@ -207,6 +282,7 @@ class SelectionDoc:
     t3_base: Optional[str] = None
     apps: Tuple[Tuple[str, str], ...] = ()
     prompt: Tuple[Tuple[str, str], ...] = ()
+    dircolors: Tuple[Tuple[str, str], ...] = ()
     malformed: bool = False
 
     def apps_dict(self) -> Dict[str, str]:
@@ -215,8 +291,17 @@ class SelectionDoc:
     def prompt_dict(self) -> Dict[str, str]:
         return dict(self.prompt)
 
+    def dircolors_dict(self) -> Dict[str, str]:
+        return dict(self.dircolors)
+
     def is_empty(self) -> bool:
-        return self.default is None and self.t3_base is None and not self.apps and not self.prompt
+        return (
+            self.default is None
+            and self.t3_base is None
+            and not self.apps
+            and not self.prompt
+            and not self.dircolors
+        )
 
 
 @dataclass(frozen=True)
@@ -235,6 +320,8 @@ class EffectiveSelection:
     warnings: Tuple[str, ...]
     prompt_roles: Mapping[str, str] = DEFAULT_PROMPT_ROLES
     prompt_overrides: Mapping[str, str] = MappingProxyType({})
+    dircolor_roles: Mapping[str, str] = DEFAULT_DIRCOLOR_ROLES
+    dircolor_overrides: Mapping[str, str] = MappingProxyType({})
 
     def following_apps(self) -> Tuple[str, ...]:
         """Apps that follow the main theme (not listed in local [apps] exceptions)."""
@@ -370,12 +457,33 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
             for k in sorted(set(prompt_raw.keys()) - PROMPT_SEGMENT_SET):
                 warnings.append(f"{path}: ignoring unknown [prompt] segment {k!r}")
 
+    dircolor_entries: List[Tuple[str, str]] = []
+    if "dircolors" in raw:
+        dc_raw = raw["dircolors"]
+        if not isinstance(dc_raw, dict):
+            warnings.append(f"{path}: ignoring non-table [dircolors]")
+        else:
+            for k in DIRCOLOR_SEGMENT_IDS:
+                if k not in dc_raw:
+                    continue
+                v = dc_raw[k]
+                try:
+                    norm = normalize_prompt_style(v, label=f"[dircolors].{k}")
+                except ConfigError as exc:
+                    warnings.append(f"{path}: ignoring invalid {exc}")
+                    continue
+                if norm != DEFAULT_DIRCOLOR_ROLES[k]:
+                    dircolor_entries.append((k, norm))
+            for k in sorted(set(dc_raw.keys()) - DIRCOLOR_SEGMENT_SET):
+                warnings.append(f"{path}: ignoring unknown [dircolors] category {k!r}")
+
     return (
         SelectionDoc(
             default=default_val,
             t3_base=t3_base_val,
             apps=tuple(apps),
             prompt=tuple(prompt_entries),
+            dircolors=tuple(dircolor_entries),
         ),
         warnings,
     )
@@ -481,6 +589,14 @@ def resolve_effective(
             if style_str != DEFAULT_PROMPT_ROLES[seg]:
                 prompt_overrides[seg] = style_str
 
+    dircolor_roles = dict(DEFAULT_DIRCOLOR_ROLES)
+    dircolor_overrides: Dict[str, str] = {}
+    for seg, style_str in local.dircolors:
+        if seg in DIRCOLOR_SEGMENT_SET:
+            dircolor_roles[seg] = style_str
+            if style_str != DEFAULT_DIRCOLOR_ROLES[seg]:
+                dircolor_overrides[seg] = style_str
+
     return EffectiveSelection(
         main_palette=main_palette,
         main_source=main_src,
@@ -496,6 +612,8 @@ def resolve_effective(
         warnings=tuple(warnings),
         prompt_roles=prompt_roles,
         prompt_overrides=prompt_overrides,
+        dircolor_roles=dircolor_roles,
+        dircolor_overrides=dircolor_overrides,
     )
 
 
@@ -508,6 +626,7 @@ def materialize_local(seed: SelectionDoc, local: SelectionDoc) -> SelectionDoc:
         t3_base=local.t3_base,
         apps=local.apps,
         prompt=local.prompt,
+        dircolors=local.dircolors,
         malformed=local.malformed,
     )
 
@@ -565,6 +684,19 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
             for k, v in prompt_rows:
                 lines.append(f'{k} = "{v}"')
 
+        dc_known = doc.dircolors_dict()
+        dc_rows: List[Tuple[str, str]] = []
+        for seg in DIRCOLOR_SEGMENT_IDS:
+            if seg in dc_known:
+                norm = normalize_prompt_style(dc_known[seg], label=f"dircolors.{seg}")
+                if norm != DEFAULT_DIRCOLOR_ROLES[seg]:
+                    dc_rows.append((seg, norm))
+        if dc_rows:
+            lines.append("")
+            lines.append("[dircolors]")
+            for k, v in dc_rows:
+                lines.append(f'{k} = "{v}"')
+
     return "\n".join(lines) + "\n"
 
 
@@ -612,9 +744,12 @@ def with_updated_selection(
     t3_base: Optional[str] = None,
     prompt_updates: Optional[Mapping[str, str]] = None,
     reset_prompt: bool = False,
+    dircolor_updates: Optional[Mapping[str, str]] = None,
+    reset_dircolors: bool = False,
 ) -> SelectionDoc:
     apps_map = {} if clear_apps else doc.apps_dict()
     prompt_map = {} if reset_prompt else doc.prompt_dict()
+    dc_map = {} if reset_dircolors else doc.dircolors_dict()
     new_default = doc.default
     new_t3_base = doc.t3_base
 
@@ -653,17 +788,35 @@ def with_updated_selection(
             else:
                 prompt_map[seg] = norm
 
+    if dircolor_updates is not None:
+        for seg, raw_style in dircolor_updates.items():
+            if seg not in DIRCOLOR_SEGMENT_SET:
+                raise ConfigError(
+                    f"unknown dircolors category {seg!r} (valid: {', '.join(DIRCOLOR_SEGMENT_IDS)})"
+                )
+            norm = normalize_prompt_style(raw_style, label=f"dircolors.{seg}")
+            if norm == DEFAULT_DIRCOLOR_ROLES[seg]:
+                dc_map.pop(seg, None)
+            else:
+                dc_map[seg] = norm
+
     ordered_apps = tuple((a, apps_map[a]) for a in VALID_APPS if a in apps_map)
     ordered_prompt = tuple(
         (seg, prompt_map[seg])
         for seg in PROMPT_SEGMENT_IDS
         if seg in prompt_map and prompt_map[seg] != DEFAULT_PROMPT_ROLES[seg]
     )
+    ordered_dc = tuple(
+        (seg, dc_map[seg])
+        for seg in DIRCOLOR_SEGMENT_IDS
+        if seg in dc_map and dc_map[seg] != DEFAULT_DIRCOLOR_ROLES[seg]
+    )
     return SelectionDoc(
         default=new_default,
         t3_base=new_t3_base,
         apps=ordered_apps,
         prompt=ordered_prompt,
+        dircolors=ordered_dc,
     )
 
 
@@ -715,6 +868,7 @@ def _doc_to_snapshot(doc: SelectionDoc, *, local_existed: bool, label: str = "")
         "t3_base": doc.t3_base,
         "apps": [[k, v] for k, v in doc.apps],
         "prompt": [[k, v] for k, v in doc.prompt],
+        "dircolors": [[k, v] for k, v in doc.dircolors],
     }
 
 
@@ -749,11 +903,29 @@ def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
                     continue
                 if norm != DEFAULT_PROMPT_ROLES[pair[0]]:
                     prompt_items.append((pair[0], norm))
+    dc_raw = entry.get("dircolors") or []
+    dc_items: List[Tuple[str, str]] = []
+    if isinstance(dc_raw, list):
+        for pair in dc_raw:
+            if (
+                isinstance(pair, (list, tuple))
+                and len(pair) == 2
+                and isinstance(pair[0], str)
+                and isinstance(pair[1], str)
+                and pair[0] in DIRCOLOR_SEGMENT_SET
+            ):
+                try:
+                    norm = normalize_prompt_style(pair[1], label=f"history.dircolors.{pair[0]}")
+                except ConfigError:
+                    continue
+                if norm != DEFAULT_DIRCOLOR_ROLES[pair[0]]:
+                    dc_items.append((pair[0], norm))
     doc = SelectionDoc(
         default=entry.get("default") if isinstance(entry.get("default"), str) else None,
         t3_base=entry.get("t3_base") if isinstance(entry.get("t3_base"), str) else None,
         apps=tuple(apps),
         prompt=tuple(prompt_items),
+        dircolors=tuple(dc_items),
     )
     return doc, bool(entry.get("local_existed", not doc.is_empty()))
 
@@ -791,6 +963,7 @@ def push_history(
             and top.get("t3_base") == snap["t3_base"]
             and top.get("apps") == snap["apps"]
             and (top.get("prompt") or []) == snap["prompt"]
+            and (top.get("dircolors") or []) == snap["dircolors"]
         ):
             return
     entries.append(snap)

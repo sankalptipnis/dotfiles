@@ -11,6 +11,7 @@ from typing import List, Optional, Sequence, Tuple
 
 from theme.actions import (
     follow_theme_action,
+    set_dircolors_action,
     set_prompt_action,
     set_theme_action,
     undo_theme_action,
@@ -18,6 +19,9 @@ from theme.actions import (
 from theme.config import (
     APP_GROUPS,
     DEFAULT_PROMPT_ROLES,
+    DIRCOLOR_PRESETS,
+    DIRCOLOR_SEGMENTS,
+    DIRCOLOR_SEGMENT_IDS,
     PROMPT_PRESETS,
     PROMPT_SEGMENTS,
     PROMPT_SEGMENT_IDS,
@@ -187,7 +191,13 @@ def _cmd_status(ctx: TargetContext) -> int:
             f"{_style(f'({ovr_keys})', _DIM)}"
         )
     else:
-        print(f"  Prompt  {t3_pad}{_style('palette default', _DIM)}  {_style('(Starship)', _DIM)}")
+        print(f"  Prompt  {t3_pad}{_style('classic default', _DIM)}  {_style('(Starship)', _DIM)}")
+    if effective.dircolor_overrides:
+        dc_keys = ", ".join(effective.dircolor_overrides.keys())
+        print(
+            f"  Files   {t3_pad}{_style(f'{len(effective.dircolor_overrides)} custom category(s)', _YELLOW)}  "
+            f"{_style(f'({dc_keys})', _DIM)}"
+        )
 
     print("")
     print(_style("Targets", _BOLD))
@@ -438,6 +448,72 @@ def _cmd_prompt(
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
     raise ConfigError(f"unknown prompt subcommand {action!r} (valid: show, set, preset, reset)")
+
+
+def _cmd_dircolors(
+    ctx: TargetContext,
+    action: Optional[str],
+    rest: Sequence[str],
+) -> int:
+    if not action or action == "show":
+        catalog, _seed, _local, effective = _load_state(ctx)
+        _print_warnings(effective.warnings, home=ctx.home)
+        shell_pid = effective.per_app["shell"]
+        pal = catalog.palettes.get(shell_pid) or catalog.palettes[effective.main_palette]
+        print(f"{_style('File & Directory Colors (LS_COLORS / eza)', _BOLD)}  {_style(f'(palette: {pal.id})', _DIM)}")
+        from theme.palettes import hex_to_rgb
+
+        for seg_id, label in DIRCOLOR_SEGMENTS:
+            spec = effective.dircolor_roles[seg_id]
+            token, bold, dimmed = parse_prompt_style(spec)
+            hx = resolve_prompt_token_hex(pal, token)
+            is_custom = seg_id in effective.dircolor_overrides
+            if _use_color():
+                r, g, b = hex_to_rgb(hx)
+                sw = f"\x1b[48;2;{r};{g};{b}m  \x1b[0m"
+                mods = ("1;" if bold else "") + ("2;" if dimmed else "")
+                sample = f"\x1b[{mods}38;2;{r};{g};{b}m{spec:<20}\x1b[0m"
+            else:
+                sw = "  "
+                sample = f"{spec:<20}"
+            tag = _style("custom", _YELLOW) if is_custom else _style("default", _DIM)
+            print(f"  {sw} {_style(f'{seg_id:<14}', _BOLD)} {label:<16} {sample} {_style(hx, _DIM)}  {tag}")
+        print("")
+        presets_txt = ", ".join(pid for pid, _l, _d, _r in DIRCOLOR_PRESETS)
+        tokens_txt = ", ".join(tid for tid, _l, _t in PROMPT_TOKENS)
+        print(_style(f"  Presets: {presets_txt}   (e.g. 'theme dircolors preset calm')", _DIM))
+        print(_style(f"  Set one: 'theme dircolors set dir bold cyan'   •   Reset: 'theme dircolors reset'", _DIM))
+        print(_style(f"  Colors : {tokens_txt}", _DIM))
+        return 0
+
+    if action == "reset":
+        outcome = set_dircolors_action(ctx, reset=True, label_prefix="dircolors")
+        print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
+        _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
+
+    if action == "preset":
+        if len(rest) != 1:
+            valid = ", ".join(pid for pid, _l, _d, _r in DIRCOLOR_PRESETS)
+            raise ConfigError(f"usage: theme dircolors preset <{valid}>")
+        outcome = set_dircolors_action(ctx, preset=rest[0], label_prefix="dircolors")
+        print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
+        _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
+
+    if action == "set":
+        if len(rest) < 2:
+            raise ConfigError(
+                f"usage: theme dircolors set <category> [bold] [dimmed] <color> (categories: {', '.join(DIRCOLOR_SEGMENT_IDS)})"
+            )
+        seg = rest[0]
+        style_spec = " ".join(rest[1:])
+        outcome = set_dircolors_action(ctx, {seg: style_spec}, label_prefix="dircolors")
+        print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
+        _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
+
+    raise ConfigError(f"unknown dircolors subcommand {action!r} (valid: show, set, preset, reset)")
 
 
 def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
@@ -787,7 +863,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(
         dest="cmd",
-        metavar="{pick,set,follow,prompt,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,studio,t3-base}",
+        metavar="{pick,set,follow,prompt,dircolors,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,studio,t3-base}",
     )
 
     p_pick = sub.add_parser("pick", help="Open interactive full-window theme switcher (default)")
@@ -890,6 +966,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_prompt.add_argument("prompt_args", nargs="*", help="Arguments for 'set' or 'preset'")
 
+    p_dc = sub.add_parser(
+        "dircolors",
+        help="Show or customize ls/eza file & directory colors (saved locally in theme.toml)",
+    )
+    p_dc.add_argument(
+        "dc_action",
+        nargs="?",
+        choices=("show", "set", "preset", "reset"),
+        help="Action: show (default), set <category> <style>, preset <default|calm|balanced>, or reset",
+    )
+    p_dc.add_argument("dc_args", nargs="*", help="Arguments for 'set' or 'preset'")
+
     p_t3 = sub.add_parser("t3-base", help="Set T3 Code UI base theme JSON (or 'default') locally")
     p_t3.add_argument("base", help="T3 theme ID in t3/themes/ or ~/.t3/userdata/themes/, or 'default'")
 
@@ -991,6 +1079,8 @@ def main(
             return _cmd_seed(ctx, args.palette, from_local=args.from_local, t3_base=args.t3_base)
         if cmd == "prompt":
             return _cmd_prompt(ctx, args.prompt_action, args.prompt_args)
+        if cmd == "dircolors":
+            return _cmd_dircolors(ctx, args.dc_action, args.dc_args)
         if cmd == "t3-base":
             return _cmd_t3_base(ctx, args.base)
         if cmd == "pick":

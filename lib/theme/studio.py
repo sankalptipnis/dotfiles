@@ -25,6 +25,7 @@ from theme.actions import (
     follow_theme_action,
     resolve_scope_apps,
     retry_targets_action,
+    set_dircolors_action,
     set_prompt_action,
     set_theme_action,
     undo_theme_action,
@@ -316,6 +317,47 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                             ctx,
                             roles_raw,
                             label_prefix="studio prompt",
+                            public_only=self.server.public_only,
+                        )
+                    self._send_json(
+                        HTTPStatus.OK,
+                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
+                    )
+                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/dircolors":
+            with self.server._mutation_lock:
+                if self.server._shutdown_requested:
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
+                    return
+                try:
+                    body = self._read_json_body()
+                    if body.get("reset") is True:
+                        outcome = set_dircolors_action(
+                            ctx,
+                            reset=True,
+                            label_prefix="studio dircolors",
+                            public_only=self.server.public_only,
+                        )
+                    elif isinstance(body.get("preset"), str) and body["preset"].strip():
+                        outcome = set_dircolors_action(
+                            ctx,
+                            preset=body["preset"],
+                            label_prefix="studio dircolors",
+                            public_only=self.server.public_only,
+                        )
+                    else:
+                        roles_raw = body.get("roles")
+                        if not isinstance(roles_raw, dict) or not roles_raw:
+                            raise ConfigError("provide 'roles' object, 'preset' name, or 'reset': true")
+                        if not all(isinstance(k, str) and isinstance(v, str) for k, v in roles_raw.items()):
+                            raise ConfigError("'roles' keys and values must be strings")
+                        outcome = set_dircolors_action(
+                            ctx,
+                            roles_raw,
+                            label_prefix="studio dircolors",
                             public_only=self.server.public_only,
                         )
                     self._send_json(

@@ -2684,6 +2684,120 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 thread.join(timeout=2.0)
                 srv.server_close()
 
+    def test_dircolors_render_persistence_undo_api_and_cli(self) -> None:
+        import contextlib
+        import threading
+        import urllib.error
+        import urllib.request
+        from theme.actions import set_dircolors_action, set_theme_action, undo_theme_action
+        from theme.config import DEFAULT_DIRCOLOR_ROLES, load_state, local_config_path
+        from theme.renderers import render_dircolors_sh
+        from theme.studio import StudioHTTPServer
+        from theme.targets import collect_status_diagnostics, plan_target_diffs
+
+        cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
+        pal = cat.palettes["classic"]
+        base_dc = (REPO_ROOT / "shell" / ".dircolors").read_text(encoding="utf-8")
+        rendered = render_dircolors_sh(
+            base_dc,
+            pal,
+            {"dir": "bold cyan", "code": "fg", "archive": "yellow", "media": "accent"},
+        )
+        self.assertIn("LS_COLORS='", rendered)
+        self.assertIn("export LS_COLORS", rendered)
+        self.assertIn(":di=01;36:", rendered)
+        self.assertIn(":*.py=00:", rendered)
+        self.assertIn(":*.tar=00;33:", rendered)
+        self.assertIn(":*.png=00;38;2;255;146;0:", rendered)
+
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            (repo / "shell").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / "shell" / ".dircolors", repo / "shell" / ".dircolors")
+
+            out0 = set_theme_action(ctx, "classic", apps=("shell",))
+            self.assertTrue(out0.ok)
+            self.assertTrue(ctx.dircolors_sh_path.is_file())
+
+            out1 = set_dircolors_action(ctx, {"dir": "bold cyan", "code": "fg"})
+            self.assertTrue(out1.ok)
+            self.assertEqual(out1.effective.dircolor_overrides, {"dir": "bold cyan", "code": "fg"})
+            ltext = local_config_path(ctx.xdg_config_home).read_text(encoding="utf-8")
+            self.assertIn("[dircolors]", ltext)
+            self.assertIn('dir = "bold cyan"', ltext)
+            dc_text = ctx.dircolors_sh_path.read_text(encoding="utf-8")
+            self.assertIn(":di=01;36:", dc_text)
+            self.assertIn(":*.py=00:", dc_text)
+
+            # Drift detection + diff on dircolors.sh
+            ctx.dircolors_sh_path.write_text("LS_COLORS=''\nexport LS_COLORS\n", encoding="utf-8")
+            cat_l, _s, _l, eff = load_state(ctx.repo_root, ctx.xdg_config_home)
+            rows, _w = collect_status_diagnostics(ctx, eff, cat_l)
+            self.assertEqual(next(r for r in rows if r[0] == "shell")[3], "drifted")
+            diffs = plan_target_diffs(ctx, eff, cat_l, apps=("shell",))
+            self.assertTrue(any(d.path == ctx.dircolors_sh_path and d.action == "update" for d in diffs))
+
+            # Undo restores dircolors
+            undone = undo_theme_action(ctx)
+            self.assertTrue(undone.ok)
+            self.assertEqual(dict(undone.effective.dircolor_overrides), {})
+            self.assertEqual(dict(undone.effective.dircolor_roles), dict(DEFAULT_DIRCOLOR_ROLES))
+            self.assertIn(":di=01;91:", ctx.dircolors_sh_path.read_text(encoding="utf-8"))
+
+            # CLI commands
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(theme_main(["dircolors"], ctx=ctx), 0)
+            self.assertIn("File & Directory Colors", buf.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(theme_main(["dircolors", "preset", "calm"], ctx=ctx), 0)
+            self.assertIn(":di=01;36:", ctx.dircolors_sh_path.read_text(encoding="utf-8"))
+
+            # Studio /api/dircolors endpoint
+            srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=0)
+            thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            thread.start()
+            base = srv.url
+            token = srv.token
+
+            def _post(path: str, payload: dict, tok: Optional[str]) -> Tuple[int, dict]:
+                req = urllib.request.Request(
+                    base + path.lstrip("/"),
+                    data=json.dumps(payload).encode("utf-8"),
+                    method="POST",
+                )
+                req.add_header("Content-Type", "application/json")
+                if tok is not None:
+                    req.add_header("X-Dot-Token", tok)
+                try:
+                    with urllib.request.urlopen(req, timeout=3) as resp:
+                        return resp.status, json.loads(resp.read().decode("utf-8"))
+                except urllib.error.HTTPError as e:
+                    with e:
+                        return e.code, json.loads(e.read().decode("utf-8"))
+
+            try:
+                st_no_tok, _ = _post("/api/dircolors", {"reset": True}, None)
+                self.assertEqual(st_no_tok, 403)
+                st_bad, _ = _post("/api/dircolors", {"roles": {"bogus": "cyan"}}, token)
+                self.assertEqual(st_bad, 400)
+                st_ok, j_ok = _post("/api/dircolors", {"roles": {"dir": "bold blue"}}, token)
+                self.assertEqual(st_ok, 200)
+                self.assertTrue(j_ok["ok"])
+                self.assertEqual(j_ok["state"]["dircolors"]["dir"], "bold blue")
+                st_rst, j_rst = _post("/api/dircolors", {"reset": True}, token)
+                self.assertEqual(st_rst, 200)
+                self.assertEqual(j_rst["state"]["dircolorOverrides"], {})
+            finally:
+                srv.request_shutdown()
+                thread.join(timeout=2.0)
+                srv.server_close()
+
+            # Unmanaging shell removes dircolors.sh cleanly too
+            out_unm = set_theme_action(ctx, "default", apps=("shell",))
+            self.assertTrue(out_unm.ok)
+            self.assertFalse(ctx.dircolors_sh_path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

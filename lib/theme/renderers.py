@@ -10,12 +10,13 @@ import zipfile
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from theme.config import (
+    DEFAULT_DIRCOLOR_ROLES,
     DEFAULT_PROMPT_ROLES,
     RESERVED_T3_BASE_IDS,
     parse_prompt_style,
     resolve_prompt_token_hex,
 )
-from theme.palettes import T3_ID_RE, Palette, contrast_ratio
+from theme.palettes import T3_ID_RE, Palette, contrast_ratio, hex_to_rgb
 
 T3_CSS_START = "/* dot-theme:start */"
 T3_CSS_END = "/* dot-theme:end */"
@@ -205,6 +206,156 @@ def render_starship(
         out_lines.append(f'{k} = "{hx}"')
 
     return "\n".join(out_lines) + "\n"
+
+
+_DIRCOLORS_KEY_MAP: Mapping[str, str] = {
+    "NORMAL": "no",
+    "RESET": "rs",
+    "FILE": "fi",
+    "DIR": "di",
+    "LINK": "ln",
+    "MULTIHARDLINK": "mh",
+    "FIFO": "pi",
+    "SOCK": "so",
+    "DOOR": "do",
+    "BLK": "bd",
+    "CHR": "cd",
+    "ORPHAN": "or",
+    "MISSING": "mi",
+    "EXEC": "ex",
+    "SETUID": "su",
+    "SETGID": "sg",
+    "CAPABILITY": "ca",
+    "STICKY_OTHER_WRITABLE": "tw",
+    "OTHER_WRITABLE": "ow",
+    "STICKY": "st",
+}
+
+_DIRCOLORS_KEY_CATEGORY: Mapping[str, str] = {
+    "DIR": "dir",
+    "LINK": "link",
+    "MULTIHARDLINK": "link",
+    "ORPHAN": "orphan",
+    "MISSING": "orphan",
+    "EXEC": "executable",
+}
+
+_DIRCOLORS_SECTION_RE = re.compile(r"^#\+-+\s+([A-Za-z]+)\s+-+\+$")
+_DIRCOLORS_SECTION_CATEGORY: Mapping[str, str] = {
+    "archives": "archive",
+    "audio": "media",
+    "shell": "code",
+    "code": "code",
+    "data": "data",
+    "documents": "doc",
+    "executables": "executable",
+    "ignores": "log",
+    "images": "media",
+    "video": "media",
+}
+
+_TOKEN_TO_ANSI_SGR: Mapping[str, str] = {
+    "red": "31",
+    "green": "32",
+    "yellow": "33",
+    "blue": "34",
+    "magenta": "35",
+    "cyan": "36",
+    "white": "37",
+    "bright_black": "90",
+    "bright_red": "91",
+    "bright_green": "92",
+    "bright_yellow": "93",
+    "bright_blue": "94",
+    "bright_magenta": "95",
+    "bright_cyan": "96",
+    "bright_white": "97",
+}
+
+
+def prompt_style_to_sgr(style_spec: str, palette: Palette) -> str:
+    """Convert a paint-pot style spec (e.g. 'bold cyan', 'fg', 'accent') to an LS_COLORS SGR string."""
+    token, bold, dimmed = parse_prompt_style(style_spec)
+    parts: List[str] = []
+    if bold:
+        parts.append("01")
+    elif dimmed:
+        parts.append("02")
+    else:
+        parts.append("00")
+
+    if token == "fg":
+        return ";".join(parts)
+    if token in _TOKEN_TO_ANSI_SGR:
+        parts.append(_TOKEN_TO_ANSI_SGR[token])
+        return ";".join(parts)
+    hx = resolve_prompt_token_hex(palette, token)
+    r, g, b = hex_to_rgb(hx)
+    parts.append(f"38;2;{r};{g};{b}")
+    return ";".join(parts)
+
+
+def render_dircolors_sh(
+    base_dircolors_text: str,
+    palette: Palette,
+    dircolor_roles: Optional[Mapping[str, str]] = None,
+) -> str:
+    """Render `~/.config/dot/dircolors.sh` (`LS_COLORS=...`) from tracked `shell/.dircolors` + overrides."""
+    roles: Dict[str, str] = dict(DEFAULT_DIRCOLOR_ROLES)
+    if dircolor_roles:
+        for seg, spec in dircolor_roles.items():
+            if seg in roles:
+                roles[seg] = spec
+
+    cat_sgr = {seg: prompt_style_to_sgr(spec, palette) for seg, spec in roles.items()}
+    entries: List[str] = []
+    current_section_cat: Optional[str] = None
+
+    for raw_line in base_dircolors_text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        sec_m = _DIRCOLORS_SECTION_RE.match(stripped)
+        if sec_m:
+            current_section_cat = _DIRCOLORS_SECTION_CATEGORY.get(sec_m.group(1).lower())
+            continue
+        code_part = raw_line.split("#", 1)[0].strip()
+        if not code_part:
+            continue
+        parts = code_part.split(None, 1)
+        if len(parts) != 2:
+            continue
+        key, orig_sgr = parts[0], parts[1].strip()
+        if key in ("TERM", "COLOR", "EIGHTBIT", "OPTIONS"):
+            continue
+
+        if key.startswith(".") or key.startswith("*"):
+            ls_key = f"*{key}" if key.startswith(".") else key
+            sgr = cat_sgr[current_section_cat] if current_section_cat in cat_sgr else orig_sgr
+        elif key in _DIRCOLORS_KEY_MAP:
+            ls_key = _DIRCOLORS_KEY_MAP[key]
+            cat = _DIRCOLORS_KEY_CATEGORY.get(key)
+            # Keep tracked ORPHAN background highlight when orphan stays on default; otherwise honor override
+            if key == "ORPHAN" and roles["orphan"] == DEFAULT_DIRCOLOR_ROLES["orphan"]:
+                sgr = orig_sgr
+            elif cat is not None:
+                sgr = cat_sgr[cat]
+            else:
+                sgr = orig_sgr
+        else:
+            continue
+
+        if "'" in ls_key or "'" in sgr:
+            raise RenderError(f"unsafe quote character in dircolors entry: {ls_key}={sgr}")
+        entries.append(f"{ls_key}={sgr}")
+
+    ls_value = ":".join(entries) + (":" if entries else "")
+    return (
+        f"# Generated by bin/theme — palette: {palette.id} ({palette.name})\n"
+        f"# Source extensions: shell/.dircolors (customize via 'theme studio' or 'theme dircolors')\n"
+        f"LS_COLORS='{ls_value}'\n"
+        f"export LS_COLORS\n"
+    )
 
 
 # ─── 3. bat / git-delta (`.tmTheme` XML plist) ───────────────────────────────

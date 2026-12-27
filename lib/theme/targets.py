@@ -49,6 +49,7 @@ from theme.renderers import (
     VSCODE_EXTENSION_ID,
     RenderError,
     build_vscode_vsix,
+    render_dircolors_sh,
     render_ghostty,
     render_shell,
     render_starship,
@@ -153,6 +154,14 @@ class TargetContext:
     @property
     def starship_base_path(self) -> Path:
         return self.repo_root / "starship" / "starship.toml"
+
+    @property
+    def dircolors_sh_path(self) -> Path:
+        return self.xdg_config_home / "dot" / "dircolors.sh"
+
+    @property
+    def dircolors_base_path(self) -> Path:
+        return self.repo_root / "shell" / ".dircolors"
 
     @property
     def delta_gitconfig_path(self) -> Path:
@@ -474,11 +483,23 @@ def _render_starship_bytes(
     return render_starship(base_text, palette, prompt_roles).encode("utf-8")
 
 
+def _render_dircolors_bytes(
+    ctx: TargetContext,
+    palette: Palette,
+    dircolor_roles: Optional[Mapping[str, str]] = None,
+) -> Optional[bytes]:
+    if not ctx.dircolors_base_path.is_file():
+        return None
+    base_text = ctx.dircolors_base_path.read_text(encoding="utf-8")
+    return render_dircolors_sh(base_text, palette, dircolor_roles).encode("utf-8")
+
+
 def _apply_shell(
     ctx: TargetContext,
     palette: Palette,
     *,
     prompt_roles: Optional[Mapping[str, str]] = None,
+    dircolor_roles: Optional[Mapping[str, str]] = None,
 ) -> TargetResult:
     content = render_shell(palette).encode("utf-8")
 
@@ -488,7 +509,7 @@ def _apply_shell(
             return
         res = ctx.run_cmd([bash, "-n", str(tmp_path)])
         if res.returncode != 0:
-            raise ThemeIOError(f"generated palette.sh failed bash -n: {res.stderr.strip()}")
+            raise ThemeIOError(f"generated shell script failed bash -n: {res.stderr.strip()}")
 
     changed_pal = safe_atomic_write(
         ctx.shell_palette_path,
@@ -513,16 +534,26 @@ def _apply_shell(
             validator=_validate_toml,
         )
 
-    detail = (
-        f"{ctx.shell_palette_path}, {ctx.starship_config_path}"
-        if ss_bytes is not None
-        else str(ctx.shell_palette_path)
-    )
+    changed_dc = False
+    dc_bytes = _render_dircolors_bytes(ctx, palette, dircolor_roles)
+    if dc_bytes is not None:
+        changed_dc = safe_atomic_write(
+            ctx.dircolors_sh_path,
+            dc_bytes,
+            repo_root=ctx.repo_root,
+            validator=_validate_bash,
+        )
+
+    parts = [str(ctx.shell_palette_path)]
+    if ss_bytes is not None:
+        parts.append(str(ctx.starship_config_path))
+    if dc_bytes is not None:
+        parts.append(str(ctx.dircolors_sh_path))
     return TargetResult(
         app="shell",
         palette_id=palette.id,
-        status="applied" if (changed_pal or changed_ss) else "unchanged",
-        detail=detail,
+        status="applied" if (changed_pal or changed_ss or changed_dc) else "unchanged",
+        detail=", ".join(parts),
     )
 
 
@@ -854,7 +885,16 @@ def _unmanage_ghostty(ctx: TargetContext) -> TargetResult:
 def _unmanage_shell(ctx: TargetContext) -> TargetResult:
     r1 = _unlink_if_regular(ctx.shell_palette_path, repo_root=ctx.repo_root)
     r2 = _unlink_if_regular(ctx.starship_config_path, repo_root=ctx.repo_root)
-    removed = [str(p) for p, ok in ((ctx.shell_palette_path, r1), (ctx.starship_config_path, r2)) if ok]
+    r3 = _unlink_if_regular(ctx.dircolors_sh_path, repo_root=ctx.repo_root)
+    removed = [
+        str(p)
+        for p, ok in (
+            (ctx.shell_palette_path, r1),
+            (ctx.starship_config_path, r2),
+            (ctx.dircolors_sh_path, r3),
+        )
+        if ok
+    ]
     detail = f"removed {', '.join(removed)}" if removed else "app default (unmanaged)"
     return TargetResult(app="shell", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
 
@@ -931,13 +971,19 @@ def _probe_shell(
     _t3b: str,
     _warns: List[str],
     prompt_roles: Optional[Mapping[str, str]] = None,
+    dircolor_roles: Optional[Mapping[str, str]] = None,
 ) -> str:
     st = _bytes_state(ctx.shell_palette_path, render_shell(palette).encode("utf-8"))
     if st != "synced":
         return st
     ss_bytes = _render_starship_bytes(ctx, palette, prompt_roles)
     if ss_bytes is not None:
-        return _bytes_state(ctx.starship_config_path, ss_bytes)
+        st_ss = _bytes_state(ctx.starship_config_path, ss_bytes)
+        if st_ss != "synced":
+            return st_ss
+    dc_bytes = _render_dircolors_bytes(ctx, palette, dircolor_roles)
+    if dc_bytes is not None:
+        return _bytes_state(ctx.dircolors_sh_path, dc_bytes)
     return "synced"
 
 
@@ -945,6 +991,8 @@ def _shell_managed_paths(ctx: TargetContext) -> List[Path]:
     paths = [ctx.shell_palette_path]
     if ctx.starship_base_path.is_file():
         paths.append(ctx.starship_config_path)
+    if ctx.dircolors_base_path.is_file():
+        paths.append(ctx.dircolors_sh_path)
     return paths
 
 
@@ -1100,6 +1148,7 @@ def apply_single_target(
     *,
     t3_base: str = DEFAULT_T3_BASE,
     prompt_roles: Optional[Mapping[str, str]] = None,
+    dircolor_roles: Optional[Mapping[str, str]] = None,
     reload_apps: bool = True,
     include_hints: bool = True,
 ) -> TargetResult:
@@ -1108,7 +1157,12 @@ def apply_single_target(
         if adapter is None:
             raise ValueError(f"unknown app target: {app!r}")
         if app == "shell":
-            return _apply_shell(ctx, palette, prompt_roles=prompt_roles)
+            return _apply_shell(
+                ctx,
+                palette,
+                prompt_roles=prompt_roles,
+                dircolor_roles=dircolor_roles,
+            )
         return adapter.apply_fn(ctx, palette, t3_base, reload_apps, include_hints)
     except Exception as exc:
         return TargetResult(app=app, palette_id=palette.id, status="error", detail=str(exc))
@@ -1155,6 +1209,7 @@ def apply_effective(
                 pal,
                 t3_base=effective.t3_base,
                 prompt_roles=effective.prompt_roles,
+                dircolor_roles=effective.dircolor_roles,
                 reload_apps=reload_apps,
                 include_hints=include_hints,
             )
@@ -1246,6 +1301,9 @@ def plan_target_diffs(
             ss_bytes = _render_starship_bytes(ctx, pal, effective.prompt_roles)
             if ss_bytes is not None:
                 pairs.append((ctx.starship_config_path, ss_bytes))
+            dc_bytes = _render_dircolors_bytes(ctx, pal, effective.dircolor_roles)
+            if dc_bytes is not None:
+                pairs.append((ctx.dircolors_sh_path, dc_bytes))
         elif app in ("zed", "sublime", "t3"):
             try:
                 pairs, _det, _w = render_preview_artifacts(ctx, app, pal, effective.t3_base)
@@ -1387,7 +1445,14 @@ def collect_status_diagnostics(
             continue
         pal = catalog.palettes[pid]
         if app == "shell":
-            state = _probe_shell(ctx, pal, effective.t3_base, warnings, prompt_roles=effective.prompt_roles)
+            state = _probe_shell(
+                ctx,
+                pal,
+                effective.t3_base,
+                warnings,
+                prompt_roles=effective.prompt_roles,
+                dircolor_roles=effective.dircolor_roles,
+            )
         else:
             state = TARGET_REGISTRY[app].probe_state(ctx, pal, effective.t3_base, warnings)
         if state == "synced" and app in inactive_reasons:

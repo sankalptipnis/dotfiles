@@ -12,6 +12,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from theme.config import (
     APP_GROUPS,
+    DIRCOLOR_PRESET_MAP,
+    DIRCOLOR_SEGMENT_IDS,
+    DIRCOLOR_SEGMENT_SET,
     PROMPT_PRESET_MAP,
     PROMPT_SEGMENT_IDS,
     PROMPT_SEGMENT_SET,
@@ -116,6 +119,8 @@ def build_state_payload(
         "localMalformed": effective.local_malformed,
         "prompt": dict(effective.prompt_roles),
         "promptOverrides": dict(effective.prompt_overrides),
+        "dircolors": dict(effective.dircolor_roles),
+        "dircolorOverrides": dict(effective.dircolor_overrides),
     }
 
 
@@ -511,6 +516,8 @@ def set_prompt_action(
                 warnings=tuple(list(effective.warnings) + extra_warns),
                 prompt_roles=effective.prompt_roles,
                 prompt_overrides=effective.prompt_overrides,
+                dircolor_roles=effective.dircolor_roles,
+                dircolor_overrides=effective.dircolor_overrides,
             )
 
         return _build_outcome(
@@ -521,6 +528,111 @@ def set_prompt_action(
                 f"Saved {desc}, but shell apply failed"
                 if errs
                 else (f"{desc} (Starship synced)" if changed else f"{desc} (already up to date)")
+            ),
+            public_only=public_only,
+        )
+
+
+def set_dircolors_action(
+    ctx: TargetContext,
+    dircolor_updates: Optional[Mapping[str, str]] = None,
+    *,
+    preset: Optional[str] = None,
+    reset: bool = False,
+    label_prefix: str = "dircolors",
+    public_only: bool = False,
+) -> ActionOutcome:
+    """Update local `[dircolors]` LS_COLORS category styles, record history, and regenerate dircolors.sh."""
+    if sum(bool(x) for x in (reset, preset is not None, dircolor_updates is not None)) != 1:
+        raise ConfigError("specify exactly one of dircolor_updates, preset, or reset")
+
+    updates: Optional[Dict[str, str]] = None
+    if preset is not None:
+        preset_key = preset.strip().lower()
+        if preset_key not in DIRCOLOR_PRESET_MAP:
+            valid = ", ".join(DIRCOLOR_PRESET_MAP.keys())
+            raise ConfigError(f"unknown dircolors preset {preset!r} (valid: {valid})")
+        updates = dict(DIRCOLOR_PRESET_MAP[preset_key])
+    elif dircolor_updates is not None:
+        if not dircolor_updates:
+            raise ConfigError("specify at least one dircolors category to update")
+        updates = {}
+        for seg, spec in dircolor_updates.items():
+            seg_k = str(seg).strip().lower()
+            if seg_k not in DIRCOLOR_SEGMENT_SET:
+                raise ConfigError(
+                    f"unknown dircolors category {seg!r} (valid: {', '.join(DIRCOLOR_SEGMENT_IDS)})"
+                )
+            updates[seg_k] = normalize_prompt_style(spec, label=f"dircolors.{seg_k}")
+
+    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
+        catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
+        _assert_writable(ctx, local)
+
+        if reset:
+            new_local = with_updated_selection(local, reset_dircolors=True)
+            lbl = f"{label_prefix} reset"
+            desc = "File colors → Classic"
+        else:
+            assert updates is not None
+            base_local = materialize_local(seed, local) if (preset != "default" or cur_eff.local_exists) else local
+            if preset is not None:
+                new_local = with_updated_selection(base_local, reset_dircolors=True, dircolor_updates=updates)
+                lbl = f"{label_prefix} {preset.strip().lower()}"
+                desc = f"File colors → {preset.strip().lower()}"
+            else:
+                new_local = with_updated_selection(base_local, dircolor_updates=updates)
+                lbl = f"{label_prefix} custom"
+                n = len(updates)
+                desc = f"Updated {n} file color" + ("" if n == 1 else "s")
+
+        push_history(
+            ctx.xdg_state_home,
+            ctx.repo_root,
+            local,
+            local_existed=cur_eff.local_exists,
+            label=lbl,
+        )
+        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
+        effective = resolve_effective(
+            seed,
+            new_local,
+            catalog,
+            local_exists=local_config_path(ctx.xdg_config_home).exists(),
+        )
+        results = apply_effective(ctx, effective, catalog, apps=("shell",))
+
+        if effective.per_app["shell"] == UNMANAGED_VALUE:
+            effective = EffectiveSelection(
+                main_palette=effective.main_palette,
+                main_source=effective.main_source,
+                per_app=effective.per_app,
+                per_app_source=effective.per_app_source,
+                exceptions=effective.exceptions,
+                t3_base=effective.t3_base,
+                t3_base_source=effective.t3_base_source,
+                seed=effective.seed,
+                local=effective.local,
+                local_exists=effective.local_exists,
+                local_malformed=effective.local_malformed,
+                warnings=tuple(
+                    list(effective.warnings)
+                    + ["shell is currently unmanaged (App default) — re-enable shell to write ~/.config/dot/dircolors.sh"]
+                ),
+                prompt_roles=effective.prompt_roles,
+                prompt_overrides=effective.prompt_overrides,
+                dircolor_roles=effective.dircolor_roles,
+                dircolor_overrides=effective.dircolor_overrides,
+            )
+
+        return _build_outcome(
+            effective=effective,
+            catalog=catalog,
+            results=results,
+            message_fn=lambda errs, _a, changed: (
+                f"Saved {desc}, but shell apply failed"
+                if errs
+                else (f"{desc} (LS_COLORS synced)" if changed else f"{desc} (already up to date)")
             ),
             public_only=public_only,
         )

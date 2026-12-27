@@ -15,7 +15,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from theme.config import (
+    DEFAULT_DIRCOLOR_ROLES,
     DEFAULT_PROMPT_ROLES,
+    DIRCOLOR_PRESETS,
+    DIRCOLOR_SEGMENTS,
     PROMPT_PRESETS,
     PROMPT_SEGMENTS,
     PROMPT_TOKENS,
@@ -179,6 +182,17 @@ def render_gallery_html(
         "roles": dict(effective.prompt_roles),
         "overrides": dict(effective.prompt_overrides),
     }
+    dircolors_meta = {
+        "segments": [{"id": seg_id, "label": label} for seg_id, label in DIRCOLOR_SEGMENTS],
+        "tokens": [{"id": tid, "label": label} for tid, label, _tbl in PROMPT_TOKENS],
+        "defaults": dict(DEFAULT_DIRCOLOR_ROLES),
+        "presets": [
+            {"id": pid, "label": label, "description": desc, "roles": dict(roles)}
+            for pid, label, desc, roles in DIRCOLOR_PRESETS
+        ],
+        "roles": dict(effective.dircolor_roles),
+        "overrides": dict(effective.dircolor_overrides),
+    }
     payload = {
         "roles": roles,
         "langs": langs,
@@ -187,6 +201,7 @@ def render_gallery_html(
         "initialTheme": selected,
         "shellSchemes": [s.to_payload() for s in schemes],
         "prompt": prompt_meta,
+        "dircolors": dircolors_meta,
         "studio": studio_config or {"live": False},
     }
     count = len(palettes_data)

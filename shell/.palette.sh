@@ -79,8 +79,24 @@ _dot_sync_starship_config() {
 	fi
 }
 
-# Fork-free PROMPT_COMMAND check (<0.2 ms): re-applies OSC 4 whenever `bin/theme`
-# bumps ~/.local/state/dot/theme.gen so open VS Code / T3 / Terminal tabs stay synced.
+_dot_sync_dircolors() {
+	local df="${XDG_CONFIG_HOME:-$HOME/.config}/dot/dircolors.sh"
+	if [[ -f "$df" && ! -L "$df" && -O "$df" ]]; then
+		local mode=''
+		if [[ "${OSTYPE:-}" == darwin* ]]; then
+			mode="$(stat -f '%Lp' "$df" 2> /dev/null)" || mode=''
+		else
+			mode="$(stat -c '%a' "$df" 2> /dev/null)" || mode=''
+		fi
+		if [[ "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 8#002) == 0 )); then
+			# shellcheck source=/dev/null
+			source "$df" 2> /dev/null
+		fi
+	fi
+}
+
+# Fork-free PROMPT_COMMAND check (<0.2 ms): re-applies OSC 4 and LS_COLORS whenever
+# `bin/theme` bumps ~/.local/state/dot/theme.gen so open tabs stay synced.
 _dot_sync_palette_if_stale() {
 	_dot_sync_starship_config
 	local _DOT_THEME_GEN_NEXT=""
@@ -88,11 +104,22 @@ _dot_sync_palette_if_stale() {
 	if [[ -n "$_DOT_THEME_GEN_NEXT" && "$_DOT_THEME_GEN_NEXT" != "$_DOT_THEME_GEN" ]]; then
 		_DOT_THEME_GEN="$_DOT_THEME_GEN_NEXT"
 		apply_palette
+		_dot_sync_dircolors
+	fi
+}
+
+_dot_sync_shell_if_stale() {
+	_dot_sync_starship_config
+	local _DOT_THEME_GEN_NEXT=""
+	_dot_read_theme_gen
+	if [[ -n "$_DOT_THEME_GEN_NEXT" && "$_DOT_THEME_GEN_NEXT" != "$_DOT_THEME_GEN" ]]; then
+		_DOT_THEME_GEN="$_DOT_THEME_GEN_NEXT"
+		_dot_sync_dircolors
 	fi
 }
 
 # Always point Starship at the palette-synced config in interactive shells (including Ghostty)
-# when ~/.config/dot/starship.toml exists, and keep it in sync across prompts without forks.
+# when ~/.config/dot/starship.toml exists, and keep it + LS_COLORS synced across prompts.
 if [[ $- == *i* ]]; then
 	_dot_sync_starship_config
 fi
@@ -118,8 +145,12 @@ if [[ $- == *i* && "${TERM_PROGRAM:-}" != "ghostty" && -z "${SSH_CONNECTION:-}" 
 			;;
 	esac
 elif [[ $- == *i* && -n "${BASH_VERSION:-}" ]]; then
+	_DOT_THEME_GEN_NEXT=""
+	_dot_read_theme_gen
+	_DOT_THEME_GEN="$_DOT_THEME_GEN_NEXT"
+	unset _DOT_THEME_GEN_NEXT
 	case ";${PROMPT_COMMAND:-};" in
-		*";_dot_sync_starship_config;"*|*";_dot_sync_palette_if_stale;"*) ;;
-		*) PROMPT_COMMAND="_dot_sync_starship_config${PROMPT_COMMAND:+;${PROMPT_COMMAND}}" ;;
+		*";_dot_sync_shell_if_stale;"*|*";_dot_sync_palette_if_stale;"*) ;;
+		*) PROMPT_COMMAND="_dot_sync_shell_if_stale${PROMPT_COMMAND:+;${PROMPT_COMMAND}}" ;;
 	esac
 fi
