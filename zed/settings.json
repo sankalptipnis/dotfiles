@@ -1,4 +1,6 @@
 {
+  "base_keymap": "SublimeText",
+  "disable_ai": true,
   "buffer_font_family": "FiraCode Nerd Font",
   "buffer_font_size": 16,
   "buffer_font_features": {
@@ -14,22 +16,37 @@
   "autosave": "on_focus_change",
   "ensure_final_newline_on_save": true,
   "remove_trailing_whitespace_on_save": true,
-  "format_on_save": "on",
+  "format_on_save": "off",
   "soft_wrap": "editor_width",
   "tab_size": 2,
   "relative_line_numbers": "disabled",
   "scroll_beyond_last_line": "one_page",
+  "preview_tabs": {
+    "enabled": false
+  },
+  "tabs": {
+    "file_icons": true,
+    "git_status": true
+  },
+  "auto_install_extensions": {
+    "html": true,
+    "toml": true,
+    "dockerfile": true,
+    "latex": true
+  },
   "telemetry": {
     "diagnostics": false,
     "metrics": false
   },
   "terminal": {
     "font_family": "FiraCode Nerd Font",
-    "font_size": 14,
+    "font_size": 13,
     "font_features": {
       "calt": false,
       "liga": false
     },
+    "cursor_shape": "bar",
+    "blinking": "on",
     "copy_on_select": false
   },
   "languages": {
@@ -59,7 +76,10 @@
         "texlab": {
           "build": {
             "executable": "latexmk",
-            "args": ["-pdf", "-interaction=nonstopmode", "-synctex=1", "%f"],
+            "args": ["-pdf", "-interaction=nonstopmode", "-synctex=1", "-outdir=build", "%f"],
+            "auxDirectory": "build",
+            "logDirectory": "build",
+            "pdfDirectory": "build",
             "onSave": false
           },
           "forwardSearch": {

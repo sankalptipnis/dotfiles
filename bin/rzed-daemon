@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""On-demand macOS launchd socket handler for `rzed` (inetdCompatibility).
+
+Reads one JSON request from stdin, strictly validates host & paths, and opens
+them in local Zed via `zed ssh://<host><path>`. Exits immediately (0 MB idle).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.parse
+from pathlib import Path
+from typing import Any, List, Optional, Tuple
+
+MAX_REQUEST_BYTES = 8192
+MAX_PATHS = 20
+_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$")
+_POS_RE = re.compile(r"^(.*?)(:\d+(?::\d+)?)$")
+
+
+def find_zed_cli() -> Optional[str]:
+    for candidate in (
+        "/opt/homebrew/bin/zed",
+        "/usr/local/bin/zed",
+        "/Applications/Zed.app/Contents/MacOS/cli",
+    ):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return shutil.which("zed")
+
+
+def build_ssh_uris(req: Any) -> Tuple[List[str], List[str]]:
+    if not isinstance(req, dict):
+        raise ValueError("request must be a JSON object")
+
+    host = req.get("host")
+    if not isinstance(host, str) or not _HOST_RE.match(host):
+        raise ValueError(f"invalid SSH host: {host!r}")
+
+    raw_paths = req.get("paths")
+    if not isinstance(raw_paths, list) or not raw_paths or len(raw_paths) > MAX_PATHS:
+        raise ValueError(f"paths must be a non-empty list of at most {MAX_PATHS} paths")
+
+    uris: List[str] = []
+    for item in raw_paths:
+        if not isinstance(item, str) or not item.startswith("/"):
+            raise ValueError(f"path must be absolute: {item!r}")
+        if any(ord(ch) < 32 or ch == "\x7f" for ch in item):
+            raise ValueError("path contains control characters")
+        m = _POS_RE.match(item)
+        if m and m.group(1).startswith("/"):
+            base_path, pos = m.group(1), m.group(2)
+        else:
+            base_path, pos = item, ""
+        encoded = urllib.parse.quote(base_path, safe="/")
+        uris.append(f"ssh://{host}{encoded}{pos}")
+
+    flags: List[str] = []
+    if req.get("new_window") is True:
+        flags.append("-n")
+    elif req.get("add") is True:
+        flags.append("-a")
+    return flags, uris
+
+
+def handle_stream(raw_bytes: bytes, *, zed_cli: Optional[str] = None) -> str:
+    if not raw_bytes:
+        return "ERR empty request"
+    if len(raw_bytes) > MAX_REQUEST_BYTES:
+        return "ERR request too large"
+    try:
+        req = json.loads(raw_bytes.decode("utf-8"))
+        flags, uris = build_ssh_uris(req)
+    except (UnicodeDecodeError, ValueError) as exc:
+        return f"ERR {exc}"
+
+    cli = zed_cli or find_zed_cli()
+    if not cli:
+        return "ERR zed CLI not found on local Mac"
+
+    res = subprocess.run(
+        [cli, *flags, *uris],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or f"rc={res.returncode}").strip().splitlines()[0]
+        return f"ERR zed failed: {err}"
+    return "OK"
+
+
+def main() -> int:
+    raw = sys.stdin.buffer.readline(MAX_REQUEST_BYTES + 1)
+    reply = handle_stream(raw)
+    try:
+        sys.stdout.buffer.write((reply + "\n").encode("utf-8"))
+        sys.stdout.buffer.flush()
+    except OSError:
+        pass
+    return 0 if reply == "OK" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

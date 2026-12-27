@@ -53,7 +53,7 @@ Create these only on machines that need them:
    - **File Provider / Background Items:** `Google Drive`, `OrbStack`, `SoundSource` *(ARK — no Reduced Security/kext needed)*, `1Password`
 10. **First-Run App Notes:**
    - **Ghostty:** If `macos-icon = retro` doesn't update on a Dock-pinned icon (macOS 27 Liquid Glass cache quirk), right-click Ghostty in the Dock → **Options → uncheck Keep in Dock**, quit & reopen Ghostty, then re-pin.
-   - **Zed:** Close the first-run Welcome tab (`Cmd+W`) without clicking a theme card so symlinked `zed/settings.json` stays on `"Global Theme"`.
+   - **Zed:** Close the first-run Welcome tab (`Cmd+W`) without clicking a theme card so symlinked `zed/settings.json` stays on `"Global Theme"`. For remote-to-local `rzed`, run `rzed --install-agent` once and add `Host <remote>\n  RemoteForward 127.0.0.1:52699 %d/.local/state/rzed/rzed.sock` to `~/.ssh/config.local` (use `rzed --copy-to <host>` on servers without `~/dotfiles`).
    - **OrbStack:** Open once after install to finish initial setup.
 11. **Manual App Installs (not in Homebrew / MAS):**
    - **Amphetamine Enhancer** — DMG download (enables closed-lid awake on battery via PowerProtect; note PowerProtect installs `/etc/sudoers.d/amphetamine_PowerProtect` — run `sudo chmod 0440 /etc/sudoers.d/amphetamine_PowerProtect` if you want `visudo -c` warning-free).
