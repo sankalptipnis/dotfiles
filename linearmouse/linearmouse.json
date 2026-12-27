@@ -1,24 +1,24 @@
 {
-  "$schema": "https://schema.linearmouse.app/0.14.0",
-  "schemes": [
+  "$schema" : "https:\/\/schema.linearmouse.app\/0.14.0",
+  "schemes" : [
     {
-      "if": {
-        "device": {
-          "category": "mouse"
+      "buttons" : {
+        "universalBackForward" : true
+      },
+      "if" : {
+        "device" : {
+          "category" : "mouse"
         }
       },
-      "pointer": {
-        "acceleration": "unset",
-        "disableAcceleration": false,
-        "speed": "unset"
+      "pointer" : {
+        "acceleration" : 2.2,
+        "disableAcceleration" : false,
+        "speed" : 0.075
       },
-      "scrolling": {
-        "reverse": {
-          "vertical": false
+      "scrolling" : {
+        "reverse" : {
+          "vertical" : false
         }
-      },
-      "buttons": {
-        "universalBackForward": true
       }
     }
   ]
