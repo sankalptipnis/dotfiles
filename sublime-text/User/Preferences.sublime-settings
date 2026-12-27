@@ -4,7 +4,7 @@
 		"Vintage",
 	],
 	"theme": "Adaptive.sublime-theme",
-	"font_face": "FiraCode Nerd Font",
+	"font_face": "MesloLGM Nerd Font",
 	"font_size": 16,
 	"font_options": ["no_liga", "no_clig", "no_calt"],
 	"hardware_acceleration": "opengl",

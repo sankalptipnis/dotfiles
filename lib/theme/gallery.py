@@ -162,7 +162,7 @@ def render_gallery_html(
   .tag {{ font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; opacity: 0.72; font-weight: 400; }}
   pre {{
     margin: 0; padding: 12px 14px;
-    font-family: "FiraCode Nerd Font", ui-monospace, Menlo, monospace;
+    font-family: "MesloLGM Nerd Font", ui-monospace, Menlo, monospace;
     font-size: 11.5px; line-height: 1.5; overflow-x: auto; font-variant-ligatures: none;
   }}
   .ln {{ display: inline-block; width: 20px; text-align: right; margin-right: 10px; opacity: 0.45; user-select: none; }}
@@ -179,7 +179,7 @@ def render_gallery_html(
   .ansi-meta {{ min-width: 0; line-height: 1.25; }}
   .ansi-lbl {{ font-weight: 600; display: block; white-space: nowrap; }}
   .ansi-hex {{ opacity: 0.68; font-size: 9.5px; }}
-  .legend-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; font-family: "FiraCode Nerd Font", ui-monospace, Menlo, monospace; font-size: 11px; }}
+  .legend-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; font-family: "MesloLGM Nerd Font", ui-monospace, Menlo, monospace; font-size: 11px; }}
   .legend-row {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }}
 </style>
 </head>

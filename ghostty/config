@@ -1,7 +1,7 @@
 # Ghostty terminal configuration (~/.config/ghostty/config)
 
 # ─── Typography ──────────────────────────────────────────────────────────────
-font-family = FiraCode Nerd Font
+font-family = MesloLGM Nerd Font
 font-size = 13
 font-thicken = false
 font-feature = -calt
