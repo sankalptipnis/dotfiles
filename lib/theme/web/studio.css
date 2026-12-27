@@ -407,6 +407,7 @@ kbd {
   max-width: 1160px;
   width: 100%;
   margin: 0 auto;
+  flex: none;
   border-radius: 10px;
   border: 1px solid var(--border);
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14);
@@ -422,6 +423,10 @@ kbd {
 .workbench > .wb-term-head,
 .workbench > .term-pre {
   flex: none;
+}
+.workbench.shell-wb > .term-pre {
+  max-height: min(440px, 52vh);
+  overflow-y: auto;
 }
 .workbench.hero-wb > .code-pre {
   flex: 1 1 auto;
@@ -529,8 +534,8 @@ kbd {
 @media (max-width: 960px) { .split-grid { grid-template-columns: 1fr; } }
 .workbench.span2 { grid-column: 1 / -1; }
 
-/* Prompt Colors (Starship) customizer card */
-.prompt-card {
+/* Prompt Colors (Starship) collapsible customizer drawer */
+details.prompt-card {
   max-width: 1160px;
   width: 100%;
   margin: 0 auto;
@@ -540,15 +545,44 @@ kbd {
   background: var(--surface);
   overflow: visible;
 }
+details.prompt-card > summary.prompt-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  user-select: none;
+  border-radius: 10px;
+}
+details.prompt-card[open] > summary.prompt-summary {
+  border-bottom: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
+}
+details.prompt-card > summary.prompt-summary::-webkit-details-marker { display: none; }
+details.prompt-card > summary.prompt-summary:hover .prompt-chevron { color: var(--fg); }
+.prompt-chevron {
+  font-size: var(--t-sm);
+  color: var(--fg-muted);
+}
 .prompt-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  border-radius: 10px 10px 0 0;
+  padding: 10px 14px 4px;
+}
+.prompt-note {
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+  line-height: 1.45;
+}
+.prompt-note code {
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  color: var(--fg);
 }
 .prompt-title-group {
   display: flex;

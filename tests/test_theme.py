@@ -2479,10 +2479,12 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         fg = _safe_accent_fg("#777777", "#FFFFFF", "#FFFFFF")
         self.assertGreaterEqual(contrast_ratio("#777777", fg), 4.5)
 
-        # 2) CSS contracts: [hidden] beats display:flex; hero terminal never clips
+        # 2) CSS contracts: [hidden] beats display:flex; hero terminal never clips; shell preview scrolls
         css_text = (REPO_ROOT / "lib" / "theme" / "web" / "studio.css").read_text(encoding="utf-8")
         self.assertIn("[hidden] { display: none !important; }", css_text)
         self.assertIn(".workbench > .term-pre", css_text)
+        self.assertIn(".workbench.shell-wb > .term-pre", css_text)
+        self.assertIn("details.prompt-card", css_text)
         self.assertIn("color-scheme:", css_text)
 
         # 3) Single-pass template substitution survives literal __JS__ / __CSS__ in palette metadata
