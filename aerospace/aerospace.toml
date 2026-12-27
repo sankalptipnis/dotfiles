@@ -65,11 +65,11 @@ alt-shift-7 = 'move-node-to-workspace 7'
 alt-shift-8 = 'move-node-to-workspace 8'
 alt-shift-9 = 'move-node-to-workspace 9'
 
-# Note: alt-tab is owned by AltTab; use alt-backtick for workspace switching
-alt-backtick = 'workspace-back-and-forth'
-alt-shift-backtick = 'move-workspace-to-monitor --wrap-around next'
+# Note: alt-tab and alt-backtick are owned by AltTab; use alt-semicolon on home row
+alt-semicolon = 'workspace-back-and-forth'
+alt-shift-semicolon = 'move-workspace-to-monitor --wrap-around next'
 
-# Float utility & dialog apps cleanly
+# Float utility, dialog, and menu-bar preference apps cleanly
 [[on-window-detected]]
 if.app-id = 'com.apple.finder'
 run = 'layout floating'
@@ -83,9 +83,49 @@ if.app-id = 'com.apple.Preview'
 run = 'layout floating'
 
 [[on-window-detected]]
+if.app-id = 'com.apple.calculator'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.apple.ActivityMonitor'
+run = 'layout floating'
+
+[[on-window-detected]]
 if.app-id = 'com.1password.1password'
 run = 'layout floating'
 
 [[on-window-detected]]
 if.app-id = 'pl.maketheweb.cleanshotx'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.brassmonkery.Multitouch'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.ethanbills.DockDoor'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.lujjjh.LinearMouse'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.rogueamoeba.soundsource'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'pro.betterdisplay.BetterDisplay'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.sarensx.MacPacker'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.stonerl.Thaw'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.lwouis.alt-tab-macos'
 run = 'layout floating'
