@@ -47,6 +47,7 @@ from theme.picker_view import (
     render_picker_frame,
 )
 from theme.renderers import RenderError
+from theme.shell_specimen import load_live_shell_scheme
 from theme.targets import (
     LIVE_PREVIEW_APPS,
     TargetContext,
@@ -99,7 +100,8 @@ def detect_osc_mode(env: Mapping[str, str], targeted_apps: Iterable[str]) -> str
 def build_osc_palette_seq(palette: Palette, mode: str) -> str:
     if mode == "none":
         return ""
-    parts = [f"\x1b]4;{i};{palette.ansi[f'c{i}']}\x07" for i in range(16)]
+    ansi = palette.terminal_ansi
+    parts = [f"\x1b]4;{i};{ansi[f'c{i}']}\x07" for i in range(16)]
     if mode == "ghostty":
         parts.append(f"\x1b]10;{palette.ui['fg']}\x07")
         parts.append(f"\x1b]11;{palette.ui['bg']}\x07")
@@ -485,6 +487,7 @@ def run_picker(
         )
         error_msg: Optional[str] = None
         notice_msg: Optional[str] = None
+        live_shell_scheme = load_live_shell_scheme(ctx.repo_root)
         pending_preview_at: Optional[float] = None
         osc_touched = False
         last_osc_mode = "none"
@@ -640,6 +643,7 @@ def run_picker(
                     notice_msg=notice_msg,
                     show_help=show_help,
                     error_msg=error_msg or malformed_msg,
+                    shell_scheme=live_shell_scheme,
                 )
                 _safe_write_tty(out_stream, frame)
 

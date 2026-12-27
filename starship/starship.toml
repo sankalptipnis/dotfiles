@@ -21,33 +21,33 @@ $character"""
 
 [username]
 show_always = false
-style_user = "bold yellow"
+style_user = "yellow"
 style_root = "bold red"
 format = "[$user]($style)@"
 
 [hostname]
 ssh_only = true
-style = "bold cyan"
+style = "bold yellow"
 format = "[$hostname]($style) "
 
 [directory]
-style = "bold blue"
+style = "bold cyan"
 truncation_length = 4
 truncate_to_repo = true
 read_only = " 󰌾"
 
 [git_branch]
 symbol = " "
-style = "bold purple"
+style = "purple"
 format = "on [$symbol$branch(:$remote_branch)]($style) "
 
 [git_status]
-style = "bold red"
+style = "yellow"
 format = "([$all_status$ahead_behind]($style) )"
 
 [python]
 symbol = " "
-style = "bold green"
+style = "green"
 format = 'via [${symbol}${pyenv_prefix}(${version} )(\($virtualenv\) )]($style)'
 detect_extensions = []
 detect_files = ["pyproject.toml", ".python-version", "uv.lock"]
@@ -58,12 +58,12 @@ format = '[\[$symbol$loaded/$allowed\]]($style) '
 
 [jobs]
 symbol = "✦"
-style = "bold blue"
+style = "blue"
 format = "[$symbol$number]($style) "
 
 [cmd_duration]
 min_time = 2000
-style = "dimmed white"
+style = "bright-black"
 format = "took [$duration]($style)"
 
 [character]

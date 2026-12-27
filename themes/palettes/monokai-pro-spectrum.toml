@@ -55,3 +55,14 @@ c12 = "#FD9353"
 c13 = "#948AE3"
 c14 = "#5AD4E6"
 c15 = "#F7F1FF"
+
+[terminal]
+# Real blue c4/c12 + WCAG c8 + distinct brights (keeps upstream [ansi] verbatim above)
+c4 = "#6AB4E8"
+c8 = "#828086"
+c9 = "#FF85A7"
+c10 = "#9CE4AB"
+c11 = "#FFED8E"
+c12 = "#8ECAF2"
+c13 = "#B1A8EC"
+c14 = "#83E2F0"

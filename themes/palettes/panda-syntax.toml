@@ -55,3 +55,9 @@ c12 = "#6FC1FF"
 c13 = "#FF9AC1"
 c14 = "#6BFBE4"
 c15 = "#E6E6E6"
+
+[terminal]
+# Harmonized WCAG AA + distinct brights (keeps upstream [ansi] verbatim above)
+c1 = "#FF5C8D"
+c9 = "#FF84A9"
+c10 = "#62FBE3"

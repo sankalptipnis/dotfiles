@@ -53,15 +53,15 @@
 	ui = true
 
 [color "status"]
-	added = brightgreen bold
-	changed = brightred bold
-	untracked = brightmagenta bold
-	deleted = brightblue bold
+	added = green
+	changed = yellow
+	untracked = magenta
+	deleted = red bold
 
 [color "decorate"]
-	head = brightcyan bold
-	branch = brightgreen bold
-	remoteBranch = brightred bold
+	head = cyan bold
+	branch = green
+	remoteBranch = yellow
 
 [delta]
 	features = decorations
@@ -75,15 +75,15 @@
 	keep-plus-minus-markers = false
 
 [delta "decorations"]
-	line-numbers-left-style = 245
-	line-numbers-right-style = 245
-	commit-decoration-style = brightblue ol
+	line-numbers-left-style = brightblack
+	line-numbers-right-style = brightblack
+	commit-decoration-style = cyan ol
 	commit-style = raw
 	file-style = brightwhite bold
 	file-decoration-style = brightwhite ol ul
 	hunk-header-decoration-style = white box
-	hunk-header-file-style = brightred bold
-	hunk-header-line-number-style = brightred bold
+	hunk-header-file-style = cyan bold
+	hunk-header-line-number-style = brightblack
 	hunk-header-style = file line-number
 
 [include]

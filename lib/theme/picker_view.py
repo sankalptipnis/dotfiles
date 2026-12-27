@@ -8,6 +8,7 @@ from typing import List, Mapping, Optional, Sequence, Tuple
 
 from theme.config import VALID_APPS
 from theme.palettes import Palette, PaletteCatalog, hex_to_rgb
+from theme.shell_specimen import CALM_SCHEME, ShellScheme, render_picker_shell_lines
 from theme.targets import LIVE_PREVIEW_APPS
 
 FOLLOW_MAIN_ROW = "__follow_main__"
@@ -211,17 +212,15 @@ def _build_diff_preview(pal: Palette, inner_w: int) -> List[str]:
     ]
 
 
-def _build_terminal_preview(pal: Palette) -> List[str]:
-    u = pal.ui
-    a = pal.ansi
-    s = pal.syntax
-    mu = _fg(u["fg_muted"])
-    fg = _fg(u["fg"])
-    return [
-        f" {_fg(a['c6'])}{_BOLD}host{_RESET} {_fg(a['c4'])}~/project{_RESET} {_fg(a['c5'])}on main{_RESET} {_fg(a['c2'])}❯{_RESET} {fg}eza -la --git",
-        f" {_fg(a['c4'])}drwxr-xr-x{_RESET}  {mu}4.2K  {_fg(a['c4'])}lib/{_RESET}  {_fg(a['c3'])}● 3 modified{_RESET}  {_fg(a['c2'])}+42{_RESET} {_fg(a['c1'])}-8{_RESET}  {_fg(a['c1'])}✗ 0 errors",
-        f" {_fg(s['property'])}\"default\"{_fg(s['punctuation'])}: {_fg(s['string'])}\"{pal.id}\"{_fg(s['punctuation'])},  {_fg(s['property'])}\"ansi\"{_fg(s['punctuation'])}: {_fg(s['number'])}16{_fg(s['punctuation'])},  {_fg(s['property'])}\"ready\"{_fg(s['punctuation'])}: {_fg(s['constant'])}true",
-    ]
+def _build_terminal_preview(pal: Palette, shell_scheme: Optional[ShellScheme] = None) -> List[str]:
+    scheme = shell_scheme or CALM_SCHEME
+    lines = render_picker_shell_lines(
+        pal,
+        scheme,
+        bg_esc=_bg(pal.ui["bg"]),
+        fg_esc=_fg(pal.ui["fg"]),
+    )
+    return [f" {ln}" for ln in lines]
 
 
 def _render_tab_bar(
@@ -332,7 +331,7 @@ def _build_left_sidebar(
 ) -> List[str]:
     u = pal.ui
     s = pal.syntax
-    a = pal.ansi
+    a = pal.terminal_ansi
     bg = u["bg_chrome"]
     rows: List[str] = []
 
@@ -439,7 +438,8 @@ def _build_left_sidebar(
 
     if show_ansi:
         rows.append(_fill(f" {_fg(u['border'])}{'─' * max(1, width - 2)}", width, bg))
-        rows.append(_fill(f" {_fg(u['fg_muted'])}{_BOLD}ANSI 0..15", width, bg))
+        ansi_hdr = "ANSI 0..15 [terminal]" if pal.has_terminal_overrides else "ANSI 0..15"
+        rows.append(_fill(f" {_fg(u['fg_muted'])}{_BOLD}{ansi_hdr}", width, bg))
         row_lo = " ".join(
             f"{_bg(a[f'c{i}'])}{_fg(u['fg'] if i == 0 else u['bg_chrome'])}{i:02d}{_bg(bg)}"
             for i in range(8)
@@ -461,6 +461,7 @@ def _build_right_preview(
     pal: Palette,
     width: int,
     height: int,
+    shell_scheme: Optional[ShellScheme] = None,
 ) -> List[str]:
     u = pal.ui
     s = pal.syntax
@@ -471,7 +472,7 @@ def _build_right_preview(
 
     py_lines = _build_python_preview(pal, inner_w)
     diff_lines = _build_diff_preview(pal, inner_w)
-    term_lines = _build_terminal_preview(pal)
+    term_lines = _build_terminal_preview(pal, shell_scheme)
 
     include_term = height >= 26
     include_diff = height >= 16
@@ -512,8 +513,8 @@ def _build_right_preview(
         rows.append(_fill("", width, bg))
         term_budget = max(2, height - len(rows) - 3)
         term_card = _box_card(
-            f"{_fg(u['fg'])}{_BOLD}terminal & config{_RESET}  {_fg(u['fg_muted'])}bash · theme.toml",
-            f"{_fg(u['fg_subtle'])}ANSI + JSON",
+            f"{_fg(u['fg'])}{_BOLD}terminal & shell{_RESET}  {_fg(u['fg_muted'])}starship · eza · git",
+            f"{_fg(u['fg_subtle'])}{(shell_scheme.label if shell_scheme else CALM_SCHEME.label)}",
             term_lines[: min(len(term_lines), term_budget)],
             width=card_w,
             palette=pal,
@@ -713,6 +714,7 @@ def render_picker_frame(
     show_help: bool = False,
     error_msg: Optional[str] = None,
     size: Optional[Tuple[int, int]] = None,
+    shell_scheme: Optional[ShellScheme] = None,
 ) -> str:
     tab_app = TABS[tab_idx]
     staged = staged_tabs or {}
@@ -781,7 +783,7 @@ def render_picker_frame(
             height=body_h,
             pal=pal,
         )
-        right_rows = _build_right_preview(pal=pal, width=right_w, height=body_h)
+        right_rows = _build_right_preview(pal=pal, width=right_w, height=body_h, shell_scheme=shell_scheme)
         sep = f"{_bg(u['bg_chrome'])}{_fg(u['border'])}│{_RESET}"
         for lr, rr in zip(left_rows, right_rows):
             body_rows.append(f"{lr}{sep}{rr}")
@@ -802,7 +804,7 @@ def render_picker_frame(
                 pal=pal,
             )
         )
-        body_rows.extend(_build_right_preview(pal=pal, width=cols, height=bot_h))
+        body_rows.extend(_build_right_preview(pal=pal, width=cols, height=bot_h, shell_scheme=shell_scheme))
     else:
         body_rows.extend(
             _build_left_sidebar(

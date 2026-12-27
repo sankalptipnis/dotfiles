@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import os
 import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
@@ -12,6 +13,7 @@ from theme.config import (
     VALID_APPS,
     VALID_APP_SET,
     ConfigError,
+    EffectiveSelection,
     SelectionDoc,
     load_state,
     local_config_path,
@@ -41,10 +43,11 @@ from theme.output import (
     style as _style,
     use_color as _use_color,
 )
-from theme.palettes import PaletteError
+from theme.palettes import PaletteCatalog, PaletteError, lint_catalog, lint_palette
 from theme.renderers import RenderError, render_t3
 from theme.targets import (
     TargetContext,
+    TargetResult,
     apply_effective,
     collect_status_diagnostics,
     is_repo_t3_base,
@@ -417,6 +420,96 @@ def _cmd_verify(
     )
 
 
+def _cmd_lint(
+    ctx: TargetContext,
+    *,
+    palette_ids: Optional[Sequence[str]],
+    raw_ansi: bool,
+    strict: bool,
+) -> int:
+    catalog, _seed, _local, effective = _load_state(ctx)
+    _print_warnings(effective.warnings, home=ctx.home)
+
+    if palette_ids:
+        for pid in palette_ids:
+            if pid not in catalog.palettes:
+                raise PaletteError(f"unknown palette '{pid}' (run 'theme list' to see available palettes)")
+        ids = list(palette_ids)
+    else:
+        ids = list(catalog.ordered_ids())
+
+    results = lint_catalog(catalog, palette_ids=ids, use_terminal=not raw_ansi)
+    mode_lbl = "raw [ansi]" if raw_ansi else "effective [terminal]/[ansi]"
+    print(_style(f"Palette ANSI lint ({mode_lbl})", _BOLD))
+
+    err_count = 0
+    warn_count = 0
+    for pid in ids:
+        pal = catalog.palettes[pid]
+        issues = results[pid]
+        tag = _style(" [terminal]", _CYAN) if (pal.has_terminal_overrides and not raw_ansi) else ""
+        if not issues:
+            print(f"  {_style('✓', _GREEN)} {pid:<28} {_style('clean', _GREEN)}{tag}")
+            continue
+        has_err = any(i.severity == "error" for i in issues)
+        icon = _style("✗", _RED, _BOLD) if has_err else _style("!", _YELLOW, _BOLD)
+        print(f"  {icon} {pid:<28} {len(issues)} issue(s){tag}")
+        for issue in issues:
+            if issue.severity == "error":
+                err_count += 1
+                col = _RED
+            else:
+                warn_count += 1
+                col = _YELLOW
+            print(f"      {_style(issue.severity, col)} [{issue.code}] {issue.message}")
+
+    # Also check effective mixed pairs: embedded terminals (vscode, zed, t3) pair host bg with shell ANSI
+    if not palette_ids:
+        shell_pid = effective.per_app["shell"]
+        shell_pal = catalog.palettes[shell_pid]
+        pair_issues = []
+        for host_app in ("vscode", "zed", "t3"):
+            host_pid = effective.per_app[host_app]
+            if host_pid == shell_pid:
+                continue
+            host_pal = catalog.palettes[host_pid]
+            p_issues = lint_palette(
+                shell_pal,
+                bg_override=host_pal.ui["bg"],
+                use_terminal=not raw_ansi,
+            )
+            pair_issues.append((host_app, host_pid, shell_pid, p_issues))
+        if pair_issues:
+            print("")
+            print(_style("Embedded terminal pairs (shell ANSI × host bg)", _BOLD))
+            for host_app, host_pid, sh_pid, p_issues in pair_issues:
+                pair_lbl = f"{host_app}({host_pid}) + shell({sh_pid})"
+                if not p_issues:
+                    print(f"  {_style('✓', _GREEN)} {pair_lbl:<44} {_style('clean', _GREEN)}")
+                else:
+                    has_err = any(i.severity == "error" for i in p_issues)
+                    icon = _style("✗", _RED, _BOLD) if has_err else _style("!", _YELLOW, _BOLD)
+                    print(f"  {icon} {pair_lbl:<44} {len(p_issues)} issue(s)")
+                    for issue in p_issues:
+                        if issue.severity == "error":
+                            err_count += 1
+                            col = _RED
+                        else:
+                            warn_count += 1
+                            col = _YELLOW
+                        print(f"      {_style(issue.severity, col)} [{issue.code}] {issue.message}")
+
+    print("")
+    if err_count == 0 and warn_count == 0:
+        print(_style(f"All {len(ids)} palette(s) passed ANSI contrast & hue checks.", _GREEN, _BOLD))
+        return 0
+    summary = f"{err_count} error(s), {warn_count} warning(s)"
+    print(_style(summary, _RED if err_count else _YELLOW, _BOLD))
+    if err_count > 0 or (strict and warn_count > 0):
+        return 1
+    return 0
+
+
 def _cmd_index(
     ctx: TargetContext,
     *,
@@ -477,7 +570,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(
         dest="cmd",
-        metavar="{pick,set,follow,reset,seed,apply,list,status,verify,index,t3-base}",
+        metavar="{pick,set,follow,reset,seed,apply,list,status,lint,verify,index,t3-base}",
     )
 
     p_pick = sub.add_parser("pick", help="Open interactive full-window theme switcher (default)")
@@ -509,6 +602,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--no-swatch", action="store_true", help="Show plain text descriptions without swatches")
 
     sub.add_parser("status", help="Show main theme, per-app exceptions, T3 UI base, and diagnostics")
+
+    p_lint = sub.add_parser(
+        "lint",
+        aliases=["audit"],
+        help="Audit ANSI contrast (WCAG), bright distinctness, blue hue, and embedded terminal pairs",
+    )
+    p_lint.add_argument("--palette", action="append", metavar="ID", help="Lint only specific palette ID(s)")
+    p_lint.add_argument("--raw-ansi", action="store_true", help="Audit raw upstream [ansi] ignoring [terminal] overrides")
+    p_lint.add_argument("--strict", action="store_true", help="Exit non-zero on warnings as well as errors")
 
     p_verify = sub.add_parser(
         "verify",
@@ -557,6 +659,13 @@ def main(
             return _cmd_list(ctx, show_swatch=show_swatch)
         if cmd == "status":
             return _cmd_status(ctx)
+        if cmd in ("lint", "audit"):
+            return _cmd_lint(
+                ctx,
+                palette_ids=args.palette,
+                raw_ansi=args.raw_ansi,
+                strict=args.strict,
+            )
         if cmd == "verify":
             return _cmd_verify(
                 ctx,

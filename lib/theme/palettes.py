@@ -1,4 +1,4 @@
-"""Immutable TOML palette loader, strict validator, and contrast helpers."""
+"""Immutable TOML palette loader, `extends` resolver, `[terminal]` overrides, and WCAG/ANSI linter."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Dict, FrozenSet, List, Mapping, Optional, Tuple
+from typing import Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 try:
     import tomllib  # type: ignore[import-not-found]
@@ -19,7 +19,10 @@ T3_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 HEX_RE = re.compile(r"^#[0-9A-F]{6}$")
 
 REQUIRED_TABLES = frozenset({"meta", "ui", "syntax", "ansi"})
-META_KEYS = frozenset({"id", "name", "appearance", "description"})
+ALLOWED_TABLES = frozenset({"meta", "ui", "syntax", "ansi", "terminal"})
+META_REQUIRED_KEYS = frozenset({"id", "name", "appearance", "description"})
+META_ALLOWED_KEYS = frozenset({"id", "name", "appearance", "description", "extends"})
+META_KEYS = META_REQUIRED_KEYS  # backwards-compatible alias
 UI_KEYS = frozenset(
     {
         "bg",
@@ -88,9 +91,25 @@ class Palette:
     ui: Mapping[str, str]
     syntax: Mapping[str, str]
     ansi: Mapping[str, str]
+    terminal: Mapping[str, str] = MappingProxyType({})
+    extends: Optional[str] = None
 
-    def ansi_list(self) -> Tuple[str, ...]:
-        return tuple(self.ansi[f"c{i}"] for i in range(16))
+    @property
+    def has_terminal_overrides(self) -> bool:
+        return bool(self.terminal)
+
+    @property
+    def terminal_ansi(self) -> Mapping[str, str]:
+        """Effective 16-slot ANSI palette for terminals (`[terminal]` overrides `[ansi]`)."""
+        if not self.terminal:
+            return self.ansi
+        merged = dict(self.ansi)
+        merged.update(self.terminal)
+        return MappingProxyType(merged)
+
+    def ansi_list(self, *, use_terminal: bool = True) -> Tuple[str, ...]:
+        src = self.terminal_ansi if use_terminal else self.ansi
+        return tuple(src[f"c{i}"] for i in range(16))
 
 
 @dataclass(frozen=True)
@@ -116,19 +135,22 @@ def _validate_color_table(
     expected_keys: FrozenSet[str],
     table_name: str,
     path: Path,
+    *,
+    allow_partial: bool = False,
 ) -> Mapping[str, str]:
     if not isinstance(raw, dict):
         raise PaletteError(f"{path}: [{table_name}] must be a table")
     keys = set(raw.keys())
-    missing = sorted(expected_keys - keys)
     extra = sorted(keys - expected_keys)
-    if missing:
-        raise PaletteError(f"{path}: [{table_name}] missing keys: {', '.join(missing)}")
     if extra:
         raise PaletteError(f"{path}: [{table_name}] unknown keys: {', '.join(extra)}")
+    if not allow_partial:
+        missing = sorted(expected_keys - keys)
+        if missing:
+            raise PaletteError(f"{path}: [{table_name}] missing keys: {', '.join(missing)}")
 
     cleaned: Dict[str, str] = {}
-    for k in sorted(expected_keys):
+    for k in sorted(keys):
         v = raw[k]
         if not isinstance(v, str) or not HEX_RE.fullmatch(v):
             raise PaletteError(
@@ -138,7 +160,22 @@ def _validate_color_table(
     return MappingProxyType(cleaned)
 
 
-def parse_palette_file(path: Path, *, source: str) -> Palette:
+@dataclass(frozen=True)
+class _RawPaletteDoc:
+    id: str
+    name: str
+    appearance: str
+    description: str
+    source: str
+    path: Path
+    extends: Optional[str]
+    ui: Mapping[str, str]
+    syntax: Mapping[str, str]
+    ansi: Mapping[str, str]
+    terminal: Mapping[str, str]
+
+
+def _parse_raw_palette_file(path: Path, *, source: str) -> _RawPaletteDoc:
     if source not in ("repo", "private"):
         raise ValueError(f"invalid palette source: {source!r}")
     stem = path.stem
@@ -153,33 +190,45 @@ def parse_palette_file(path: Path, *, source: str) -> Palette:
         raise PaletteError(f"{path}: failed to parse TOML: {exc}") from exc
 
     top_keys = set(raw.keys())
-    missing_t = sorted(REQUIRED_TABLES - top_keys)
-    extra_t = sorted(top_keys - REQUIRED_TABLES)
-    if missing_t:
-        raise PaletteError(f"{path}: missing required tables: {', '.join(missing_t)}")
+    extra_t = sorted(top_keys - ALLOWED_TABLES)
     if extra_t:
         raise PaletteError(f"{path}: unknown top-level tables: {', '.join(extra_t)}")
+    if "meta" not in top_keys:
+        raise PaletteError(f"{path}: missing required tables: meta")
 
     meta = raw["meta"]
     if not isinstance(meta, dict):
         raise PaletteError(f"{path}: [meta] must be a table")
     mk = set(meta.keys())
-    missing_m = sorted(META_KEYS - mk)
-    extra_m = sorted(mk - META_KEYS)
-    if missing_m:
-        raise PaletteError(f"{path}: [meta] missing keys: {', '.join(missing_m)}")
+    extra_m = sorted(mk - META_ALLOWED_KEYS)
     if extra_m:
         raise PaletteError(f"{path}: [meta] unknown keys: {', '.join(extra_m)}")
 
+    extends_raw = meta.get("extends")
+    extends: Optional[str] = None
+    if extends_raw is not None:
+        if not isinstance(extends_raw, str) or not SLUG_RE.fullmatch(extends_raw):
+            raise PaletteError(f"{path}: [meta].extends {extends_raw!r} must match ^[a-z0-9][a-z0-9-]*$")
+        extends = extends_raw
+
+    required_m = frozenset({"id", "name"}) if extends is not None else META_REQUIRED_KEYS
+    missing_m = sorted(required_m - mk)
+    if missing_m:
+        raise PaletteError(f"{path}: [meta] missing keys: {', '.join(missing_m)}")
+
     pid = meta["id"]
     name = meta["name"]
-    appearance = meta["appearance"]
-    desc = meta["description"]
-    for field_name, val in (("id", pid), ("name", name), ("appearance", appearance), ("description", desc)):
+    appearance = meta.get("appearance", "dark" if extends is not None else "")
+    desc = meta.get("description", "" if extends is not None else "")
+    for field_name, val in (("id", pid), ("name", name), ("appearance", appearance)):
         if not isinstance(val, str) or not val.strip():
             raise PaletteError(f"{path}: [meta].{field_name} must be a non-empty string")
         if _has_control_chars(val):
             raise PaletteError(f"{path}: [meta].{field_name} contains control characters")
+    if not isinstance(desc, str) or (extends is None and not desc.strip()):
+        raise PaletteError(f"{path}: [meta].description must be a non-empty string")
+    if _has_control_chars(desc):
+        raise PaletteError(f"{path}: [meta].description contains control characters")
 
     if not SLUG_RE.fullmatch(pid):
         raise PaletteError(f"{path}: [meta].id {pid!r} must match ^[a-z0-9][a-z0-9-]*$")
@@ -187,22 +236,131 @@ def parse_palette_file(path: Path, *, source: str) -> Palette:
         raise PaletteError(f"{path}: [meta].id {pid!r} does not match filename stem {stem!r}")
     if appearance != "dark":
         raise PaletteError(f"{path}: only appearance = 'dark' is supported in v1 (got {appearance!r})")
+    if extends == pid:
+        raise PaletteError(f"{path}: [meta].extends cannot reference itself ({pid!r})")
 
-    ui = _validate_color_table(raw["ui"], UI_KEYS, "ui", path)
-    syntax = _validate_color_table(raw["syntax"], SYNTAX_KEYS, "syntax", path)
-    ansi = _validate_color_table(raw["ansi"], ANSI_KEYS, "ansi", path)
+    if extends is None:
+        missing_t = sorted(REQUIRED_TABLES - top_keys)
+        if missing_t:
+            raise PaletteError(f"{path}: missing required tables: {', '.join(missing_t)}")
 
-    return Palette(
+    allow_partial = extends is not None
+    ui = _validate_color_table(raw["ui"], UI_KEYS, "ui", path, allow_partial=allow_partial) if "ui" in raw else MappingProxyType({})
+    syntax = _validate_color_table(raw["syntax"], SYNTAX_KEYS, "syntax", path, allow_partial=allow_partial) if "syntax" in raw else MappingProxyType({})
+    ansi = _validate_color_table(raw["ansi"], ANSI_KEYS, "ansi", path, allow_partial=allow_partial) if "ansi" in raw else MappingProxyType({})
+    terminal = (
+        _validate_color_table(raw["terminal"], ANSI_KEYS, "terminal", path, allow_partial=True)
+        if "terminal" in raw
+        else MappingProxyType({})
+    )
+
+    return _RawPaletteDoc(
         id=pid,
         name=name,
         appearance=appearance,
         description=desc,
         source=source,
         path=path,
+        extends=extends,
         ui=ui,
         syntax=syntax,
         ansi=ansi,
+        terminal=terminal,
     )
+
+
+def parse_palette_file(path: Path, *, source: str) -> Palette:
+    """Parse a standalone palette TOML file (rejects unresolved `extends`)."""
+    doc = _parse_raw_palette_file(path, source=source)
+    if doc.extends is not None:
+        raise PaletteError(f"{path}: palette extends '{doc.extends}' and must be resolved via load_catalog()")
+    return Palette(
+        id=doc.id,
+        name=doc.name,
+        appearance=doc.appearance,
+        description=doc.description,
+        source=doc.source,
+        path=doc.path,
+        ui=doc.ui,
+        syntax=doc.syntax,
+        ansi=doc.ansi,
+        terminal=doc.terminal,
+        extends=None,
+    )
+
+
+def _resolve_raw_docs(
+    raw_docs: Mapping[str, _RawPaletteDoc],
+    *,
+    strict_ids: FrozenSet[str],
+) -> Tuple[Dict[str, Palette], List[str]]:
+    resolved: Dict[str, Palette] = {}
+    warnings: List[str] = []
+
+    def _resolve_one(pid: str, stack: List[str]) -> Palette:
+        if pid in resolved:
+            return resolved[pid]
+        if pid in stack:
+            cycle = " -> ".join(stack[stack.index(pid) :] + [pid])
+            raise PaletteError(f"circular palette extends chain: {cycle}")
+        doc = raw_docs[pid]
+        if doc.extends is None:
+            pal = Palette(
+                id=doc.id,
+                name=doc.name,
+                appearance=doc.appearance,
+                description=doc.description,
+                source=doc.source,
+                path=doc.path,
+                ui=doc.ui,
+                syntax=doc.syntax,
+                ansi=doc.ansi,
+                terminal=doc.terminal,
+                extends=None,
+            )
+            resolved[pid] = pal
+            return pal
+
+        if doc.extends not in raw_docs:
+            raise PaletteError(f"{doc.path}: extends unknown base palette '{doc.extends}'")
+        if doc.source == "repo" and raw_docs[doc.extends].source != "repo":
+            raise PaletteError(f"{doc.path}: repo palette cannot extend private palette '{doc.extends}'")
+
+        base = _resolve_one(doc.extends, stack + [pid])
+        ui = dict(base.ui)
+        ui.update(doc.ui)
+        syntax = dict(base.syntax)
+        syntax.update(doc.syntax)
+        ansi = dict(base.ansi)
+        ansi.update(doc.ansi)
+        terminal = dict(base.terminal)
+        terminal.update(doc.terminal)
+
+        pal = Palette(
+            id=doc.id,
+            name=doc.name,
+            appearance=doc.appearance,
+            description=doc.description or base.description,
+            source=doc.source,
+            path=doc.path,
+            ui=MappingProxyType(ui),
+            syntax=MappingProxyType(syntax),
+            ansi=MappingProxyType(ansi),
+            terminal=MappingProxyType(terminal),
+            extends=doc.extends,
+        )
+        resolved[pid] = pal
+        return pal
+
+    for pid in sorted(raw_docs.keys()):
+        try:
+            _resolve_one(pid, [])
+        except PaletteError as exc:
+            if pid in strict_ids:
+                raise
+            warnings.append(f"skipping invalid private palette {raw_docs[pid].path.name}: {exc}")
+
+    return resolved, warnings
 
 
 def load_catalog(repo_root: Path, xdg_config_home: Path) -> PaletteCatalog:
@@ -210,40 +368,53 @@ def load_catalog(repo_root: Path, xdg_config_home: Path) -> PaletteCatalog:
     if not repo_dir.is_dir():
         raise PaletteError(f"repository palettes directory missing: {repo_dir}")
 
-    palettes: Dict[str, Palette] = {}
+    raw_docs: Dict[str, _RawPaletteDoc] = {}
     repo_ids: set[str] = set()
     private_ids: set[str] = set()
     shadowed_ids: set[str] = set()
     warnings: List[str] = []
 
     for path in sorted(repo_dir.glob("*.toml")):
-        pal = parse_palette_file(path, source="repo")
-        palettes[pal.id] = pal
-        repo_ids.add(pal.id)
+        doc = _parse_raw_palette_file(path, source="repo")
+        raw_docs[doc.id] = doc
+        repo_ids.add(doc.id)
 
     if not repo_ids:
         raise PaletteError(f"no palettes found in {repo_dir}")
 
+    # Resolve repo palettes first so broken private shadows cannot corrupt repo validation
+    repo_resolved, _ = _resolve_raw_docs(raw_docs, strict_ids=frozenset(repo_ids))
+
     priv_dir = xdg_config_home / "dot" / "palettes"
+    priv_raw: Dict[str, _RawPaletteDoc] = dict(raw_docs)
     if priv_dir.is_dir():
         for path in sorted(priv_dir.glob("*.toml")):
             try:
-                pal = parse_palette_file(path, source="private")
+                doc = _parse_raw_palette_file(path, source="private")
             except PaletteError as exc:
                 warnings.append(f"skipping invalid private palette {path.name}: {exc}")
                 continue
-            if pal.id in repo_ids:
-                shadowed_ids.add(pal.id)
+            if doc.id in repo_ids:
+                shadowed_ids.add(doc.id)
                 warnings.append(
-                    f"private palette '{pal.id}' ({path}) shadows repo palette of the same ID"
+                    f"private palette '{doc.id}' ({path}) shadows repo palette of the same ID"
                 )
-            palettes[pal.id] = pal
-            private_ids.add(pal.id)
+            priv_raw[doc.id] = doc
+            private_ids.add(doc.id)
+
+    all_resolved, res_warnings = _resolve_raw_docs(priv_raw, strict_ids=frozenset(repo_ids - shadowed_ids))
+    warnings.extend(res_warnings)
+    # Restore any shadowed repo palette whose private replacement failed to resolve
+    for pid in sorted(shadowed_ids):
+        if pid not in all_resolved and pid in repo_resolved:
+            all_resolved[pid] = repo_resolved[pid]
+            private_ids.discard(pid)
+            shadowed_ids.discard(pid)
 
     return PaletteCatalog(
-        palettes=MappingProxyType(palettes),
+        palettes=MappingProxyType(all_resolved),
         repo_ids=frozenset(repo_ids),
-        private_ids=frozenset(private_ids),
+        private_ids=frozenset(private_ids & set(all_resolved.keys())),
         shadowed_ids=frozenset(shadowed_ids),
         warnings=tuple(warnings),
     )
@@ -269,3 +440,98 @@ def contrast_ratio(hex_a: str, hex_b: str) -> float:
     lb = relative_luminance(hex_b)
     hi, lo = (la, lb) if la >= lb else (lb, la)
     return (hi + 0.05) / (lo + 0.05)
+
+
+# ─── ANSI & Surface Contrast Linter (`theme lint`) ───────────────────────────
+
+
+@dataclass(frozen=True)
+class LintIssue:
+    palette_id: str
+    severity: str  # "error" or "warn"
+    code: str
+    message: str
+
+
+def lint_palette(
+    palette: Palette,
+    *,
+    bg_override: Optional[str] = None,
+    use_terminal: bool = True,
+) -> List[LintIssue]:
+    """Audit a palette's terminal ANSI contract (WCAG contrast, hue sanity, bright distinctness)."""
+    issues: List[LintIssue] = []
+    bg = bg_override or palette.ui["bg"]
+    ansi = palette.terminal_ansi if use_terminal else palette.ansi
+
+    # 1. Core readability: c1..c6 & c9..c14 >= 4.5:1; c8 (metadata/dim) >= 3.0:1
+    for idx in range(1, 7):
+        key = f"c{idx}"
+        cr = contrast_ratio(ansi[key], bg)
+        if cr < 4.5:
+            issues.append(
+                LintIssue(
+                    palette_id=palette.id,
+                    severity="error" if cr < 3.5 else "warn",
+                    code="ansi-contrast",
+                    message=f"{key} ({ansi[key]}) contrast {cr:.2f}:1 vs {bg} (< 4.5:1)",
+                )
+            )
+    cr8 = contrast_ratio(ansi["c8"], bg)
+    if cr8 < 3.0:
+        issues.append(
+            LintIssue(
+                palette_id=palette.id,
+                severity="warn",
+                code="ansi-c8-contrast",
+                message=f"c8 ({ansi['c8']}) metadata contrast {cr8:.2f}:1 vs {bg} (< 3.0:1)",
+            )
+        )
+    for idx in range(9, 15):
+        key = f"c{idx}"
+        cr = contrast_ratio(ansi[key], bg)
+        if cr < 4.5:
+            issues.append(
+                LintIssue(
+                    palette_id=palette.id,
+                    severity="error" if cr < 3.5 else "warn",
+                    code="ansi-bright-contrast",
+                    message=f"{key} ({ansi[key]}) contrast {cr:.2f}:1 vs {bg} (< 4.5:1)",
+                )
+            )
+
+    # 2. Normal vs bright distinctness (avoid collapsed c1..c6 == c9..c14)
+    collapsed = [f"c{i}/c{i+8}" for i in range(1, 7) if ansi[f"c{i}"] == ansi[f"c{i+8}"]]
+    if collapsed:
+        issues.append(
+            LintIssue(
+                palette_id=palette.id,
+                severity="warn",
+                code="ansi-collapsed-brights",
+                message=f"normal and bright slots identical: {', '.join(collapsed)}",
+            )
+        )
+
+    # 3. Hue sanity for c4 ("blue") — catch orange/red masquerading as blue
+    r4, _g4, b4 = hex_to_rgb(ansi["c4"])
+    if r4 > b4 + 40:
+        issues.append(
+            LintIssue(
+                palette_id=palette.id,
+                severity="warn",
+                code="ansi-blue-hue",
+                message=f"c4 'blue' ({ansi['c4']}) is warm/orange (R={r4} > B={b4}); breaks blue dirs/git",
+            )
+        )
+
+    return issues
+
+
+def lint_catalog(
+    catalog: PaletteCatalog,
+    *,
+    palette_ids: Optional[Sequence[str]] = None,
+    use_terminal: bool = True,
+) -> Dict[str, List[LintIssue]]:
+    ids = list(palette_ids) if palette_ids is not None else list(catalog.ordered_ids())
+    return {pid: lint_palette(catalog.palettes[pid], use_terminal=use_terminal) for pid in ids}

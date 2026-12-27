@@ -55,3 +55,11 @@ c12 = "#819AFF"
 c13 = "#AE81FF"
 c14 = "#66D9EF"
 c15 = "#F8F8F2"
+
+[terminal]
+# Harmonized WCAG AA terminal overrides (keeps upstream [ansi] verbatim above)
+c1 = "#F25A8B"
+c4 = "#7A92DF"
+c5 = "#A685E0"
+c8 = "#7D7D7D"
+c9 = "#FF79A4"

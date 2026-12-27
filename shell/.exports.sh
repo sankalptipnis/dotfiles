@@ -40,12 +40,12 @@ export BASH_SILENCE_DEPRECATION_WARNING=1
 # Highlight grep matches in bold bright red
 export GREP_COLORS='ms=01;91'
 
-# Dimmed metadata in `eza` so filenames ($LS_COLORS), file sizes, and git status stand out
-export EZA_COLORS='uu=38;5;245:uR=38;5;245:un=38;5;245:gu=38;5;245:gR=38;5;245:gn=38;5;245:da=38;5;245:ur=38;5;245:uw=38;5;245:ux=38;5;245:ue=38;5;245:gr=38;5;245:gw=38;5;245:gx=38;5;245:tr=38;5;245:tw=38;5;245:tx=38;5;245:su=38;5;245:sf=38;5;245:xa=38;5;245:lc=38;5;245:lm=38;5;245:in=38;5;245:bl=38;5;245:hd=38;5;245:lp=38;5;245:cc=38;5;245:bO=38;5;245:xx=38;5;245'
+# Dimmed metadata in `eza` using ANSI slot 8 (follows active terminal palette)
+export EZA_COLORS='uu=38;5;8:uR=38;5;8:un=38;5;8:gu=38;5;8:gR=38;5;8:gn=38;5;8:da=38;5;8:ur=38;5;8:uw=38;5;8:ux=38;5;8:ue=38;5;8:gr=38;5;8:gw=38;5;8:gx=38;5;8:tr=38;5;8:tw=38;5;8:tx=38;5;8:su=38;5;8:sf=38;5;8:xa=38;5;8:lc=38;5;8:lm=38;5;8:in=38;5;8:bl=38;5;8:hd=38;5;8:lp=38;5;8:cc=38;5;8:bO=38;5;8:xx=38;5;8'
 
-# fzf: inline drawer + depth-ordered `fd` search + shared preview commands
+# fzf: inline drawer + 16-slot ANSI palette inheritance + depth-ordered `fd` search
 export FZF_COMPLETION_TRIGGER=','
-export FZF_DEFAULT_OPTS='--height 40% --layout=reverse --border'
+export FZF_DEFAULT_OPTS='--height 40% --layout=reverse --border --color=16'
 
 if command -v fd >/dev/null 2>&1; then
 	_fzf_fd_opts='--hidden --follow --exclude .git --strip-cwd-prefix'

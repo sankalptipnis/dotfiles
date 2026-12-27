@@ -11,12 +11,13 @@ from __future__ import annotations
 import html
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from theme.config import EffectiveSelection, load_state
 from theme.io_safety import ThemeIOError, safe_atomic_write
 from theme.output import BOLD, CYAN, DIM, GREEN, YELLOW, print_warnings, short_path, style
-from theme.palettes import PaletteCatalog, PaletteError
+from theme.palettes import PaletteCatalog, PaletteError, contrast_ratio, lint_palette
+from theme.shell_specimen import BALANCED_SCHEME, CALM_SCHEME, ShellScheme, load_live_shell_scheme
 from theme.targets import TargetContext
 
 TOKENS_FILENAME = "gallery-tokens.json"
@@ -57,6 +58,16 @@ def _build_palette_entries(
         if public_only and pal.source != "repo":
             continue
         role_colors = [pal.ui["fg"] if r == "fg" else pal.syntax[r] for r in roles]
+        eff_ansi = [pal.terminal_ansi[f"c{i}"] for i in range(16)]
+        raw_ansi = [pal.ansi[f"c{i}"] for i in range(16)]
+        eff_lint = [
+            {"severity": i.severity, "code": i.code, "message": i.message}
+            for i in lint_palette(pal, use_terminal=True)
+        ]
+        raw_lint = [
+            {"severity": i.severity, "code": i.code, "message": i.message}
+            for i in lint_palette(pal, use_terminal=False)
+        ]
         entries.append(
             {
                 "id": pal.id,
@@ -72,7 +83,13 @@ def _build_palette_entries(
                 "fg_subtle": pal.ui["fg_subtle"],
                 "cursor": pal.ui["cursor"],
                 "selection": pal.ui["selection"],
-                "ansi": [pal.ansi[f"c{i}"] for i in range(16)],
+                "ansi": eff_ansi,
+                "ansiRaw": raw_ansi,
+                "hasTerminalOverrides": pal.has_terminal_overrides,
+                "ansiContrast": [round(contrast_ratio(c, pal.ui["bg"]), 2) for c in eff_ansi],
+                "ansiRawContrast": [round(contrast_ratio(c, pal.ui["bg"]), 2) for c in raw_ansi],
+                "lint": eff_lint,
+                "lintRaw": raw_lint,
                 "dots": [
                     pal.ui["bg"],
                     pal.ui["accent"],
@@ -94,6 +111,7 @@ def render_gallery_html(
     *,
     initial_theme: Optional[str] = None,
     public_only: bool = False,
+    shell_schemes: Optional[Sequence[ShellScheme]] = None,
 ) -> str:
     """Render a self-contained HTML comparison gallery for all available palettes."""
     roles: List[str] = list(tokens_doc["roles"])
@@ -111,12 +129,14 @@ def render_gallery_html(
             )
         selected = palettes_data[0]["id"] if palettes_data else selected
 
+    schemes = list(shell_schemes) if shell_schemes is not None else [CALM_SCHEME, BALANCED_SCHEME]
     payload = {
         "roles": roles,
         "langs": langs,
         "palettes": palettes_data,
         "tokens": tokens_doc["tokens"],
         "initialTheme": selected,
+        "shellSchemes": [s.to_payload() for s in schemes],
     }
     count = len(palettes_data)
     lang_count = len(tokens_doc["langs"])
@@ -191,6 +211,24 @@ def render_gallery_html(
   .ansi-meta {{ min-width: 0; line-height: 1.25; }}
   .ansi-lbl {{ font-weight: 600; display: block; white-space: nowrap; }}
   .ansi-hex {{ opacity: 0.68; font-size: 9.5px; }}
+  .ansi-cr {{ font-size: 9px; font-weight: 600; margin-left: 4px; }}
+  .cr-ok {{ color: #7ee787; }}
+  .cr-warn {{ color: #e3b341; }}
+  .cr-bad {{ color: #f85149; }}
+  .shell-ctrl {{ display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; margin-bottom: 10px; grid-column: 1 / -1; }}
+  .pill-group {{ display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }}
+  .pill-lbl {{ font-size: 11px; color: #8c8c8c; margin-right: 3px; }}
+  .pbtn {{
+    border: 1px solid #2d2d2d; background: #1b1b1b; color: #bdbdbd;
+    padding: 4px 9px; border-radius: 999px; font-size: 11px; cursor: pointer;
+    font-family: ui-monospace, Menlo, monospace;
+  }}
+  .pbtn:hover {{ background: #262626; color: #fff; }}
+  .pbtn.active {{ background: #e5e5e5; color: #141414; border-color: #e5e5e5; font-weight: 600; }}
+  .lint-box {{ font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; padding: 8px 10px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.09); }}
+  .lint-ok {{ color: #7ee787; }}
+  .lint-warn {{ color: #e3b341; }}
+  .lint-err {{ color: #f85149; }}
   .legend-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; font-family: "MesloLGM Nerd Font", ui-monospace, Menlo, monospace; font-size: 11px; }}
   .legend-row {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }}
 </style>
@@ -221,6 +259,8 @@ def render_gallery_html(
 const DATA = JSON.parse(document.getElementById("gallery-data").textContent);
 let themeIdx = Math.max(0, DATA.palettes.findIndex(p => p.id === DATA.initialTheme));
 let langIdx = 0;
+let shellSchemeIdx = 0;
+let ansiMode = "terminal";
 
 function esc(s) {{
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -251,58 +291,75 @@ function sSpan(text, fg, opts) {{
   if (o.bg) st.push("background:" + o.bg + ";padding:0 2px;border-radius:2px");
   if (o.bold) st.push("font-weight:700");
   if (o.dim) st.push("opacity:0.58");
+  if (o.underline) st.push("text-decoration:underline");
   const e = esc(text);
   return st.length ? `<span style="${{st.join(";")}}">${{e}}</span>` : e;
 }}
 
+function roleSpan(text, role, pal, a) {{
+  const fg = (role.slot === null || role.slot === undefined) ? pal.fg : a[role.slot];
+  const bg = (role.bg_slot === null || role.bg_slot === undefined) ? null : a[role.bg_slot];
+  return sSpan(text, fg, {{ bold: role.bold, dim: role.dim, underline: role.underline, bg }});
+}}
+
+function describeRole(role) {{
+  const parts = [];
+  parts.push((role.slot === null || role.slot === undefined) ? "fg" : ("c" + role.slot));
+  if (role.bold) parts.push("bold");
+  if (role.dim) parts.push("dim");
+  if (role.underline) parts.push("ul");
+  if (role.bg_slot !== null && role.bg_slot !== undefined) parts.push("on c" + role.bg_slot);
+  return parts.join(" ");
+}}
+
 function renderShellView(pal) {{
-  const a = pal.ansi;
-  const meta = "#8a8a8a";
-  const sz = a[2];
+  const useRaw = (ansiMode === "raw" && pal.hasTerminalOverrides);
+  const a = useRaw ? pal.ansiRaw : pal.ansi;
+  const crs = useRaw ? pal.ansiRawContrast : pal.ansiContrast;
+  const lints = useRaw ? pal.lintRaw : pal.lint;
+  const scheme = (DATA.shellSchemes && DATA.shellSchemes[shellSchemeIdx]) || DATA.shellSchemes[0];
+  const r = scheme.roles;
+  const rs = (txt, key) => roleSpan(txt, r[key], pal, a);
   const sel = pal.selection;
 
   const lines = [
-    sSpan("~/dotfiles", a[4], {{bold:1}}) + " on " +
-    sSpan(" main", a[5], {{bold:1}}) + " " +
-    sSpan("[!+?]", a[1], {{bold:1}}) + " via " +
-    sSpan("🐍 3.15.0 (.venv)", a[2], {{bold:1}}),
+    rs("~/dotfiles", "prompt_dir") + " on " +
+    rs(" main", "prompt_branch") + " " +
+    rs("[!+?]", "prompt_status") + " via " +
+    rs("🐍 3.15.0 (.venv)", "prompt_python"),
 
-    sSpan("$", a[2], {{bold:1}}) + " " + sSpan("eza -la --git", pal.fg),
+    rs("$", "prompt_ok") + " " + sSpan("eza -la --git", pal.fg),
 
-    sSpan("drwxr-xr-x", meta) + " " + sSpan("     -", meta) + " " + sSpan("sankalp 25 Dec 12:04", meta) + " " + sSpan("--", meta) + " " + sSpan(".git/", a[9], {{bold:1}}),
-    sSpan("drwxr-xr-x", meta) + " " + sSpan("     -", meta) + " " + sSpan("sankalp 25 Dec 11:42", meta) + " " + sSpan("-M", a[3]) + " " + sSpan("bin/", a[9], {{bold:1}}),
-    sSpan("drwxr-xr-x", meta) + " " + sSpan("     -", meta) + " " + sSpan("sankalp 25 Dec 11:58", meta) + " " + sSpan("MM", a[3]) + " " + sSpan("lib/", a[9], {{bold:1}}),
-    sSpan("drwxr-xr-t", meta) + " " + sSpan("     -", meta) + " " + sSpan("sankalp 24 Dec 18:10", meta) + " " + sSpan("--", meta) + " " + sSpan("tmp-sticky/", a[12], {{bold:1}}),
-    sSpan("drwxrwxrwt", meta) + " " + sSpan("     -", meta) + " " + sSpan("sankalp 24 Dec 18:10", meta) + " " + sSpan("--", meta) + " " + sSpan("shared-tmp/", a[10], {{bold:1, bg:a[8]}}),
-    sSpan("-rwxr-xr-x", meta) + " " + sSpan("  4.2k", sz)   + " " + sSpan("sankalp 25 Dec 10:15", meta) + " " + sSpan("--", meta) + " " + sSpan("dot", a[10], {{bold:1}}) + sSpan("*", meta),
-    sSpan("-rwxr-xr-x", meta) + " " + sSpan("  1.8k", sz)   + " " + sSpan("sankalp 22 Dec 20:54", meta) + " " + sSpan("-N", a[2]) + " " + sSpan("bootstrap.sh", a[2], {{bold:1}}),
-    sSpan("-rw-r--r--", meta) + " " + sSpan(" 19.4k", sz)   + " " + sSpan("sankalp 25 Dec 11:58", meta) + " " + sSpan("M-", a[3]) + " " + sSpan("renderers.py", a[2], {{bold:1}}),
-    sSpan("-rw-r--r--", meta) + " " + sSpan("  6.1k", sz)   + " " + sSpan("sankalp 24 Dec 21:03", meta) + " " + sSpan("--", meta) + " " + sSpan("README.md", a[2], {{bold:1}}),
-    sSpan("-rw-r--r--", meta) + " " + sSpan("  2.3k", sz)   + " " + sSpan("sankalp 25 Dec 11:12", meta) + " " + sSpan("-M", a[3]) + " " + sSpan("dark-modern.toml", a[13]),
-    sSpan("-rw-r--r--", meta) + " " + sSpan("  1.1k", sz)   + " " + sSpan("sankalp 24 Dec 15:40", meta) + " " + sSpan("--", meta) + " " + sSpan("settings.json", a[13]),
-    sSpan("-rw-r--r--", meta) + " " + sSpan("  842k", sz)   + " " + sSpan("sankalp 20 Dec 09:30", meta) + " " + sSpan("--", meta) + " " + sSpan("architecture.pdf", a[14]),
-    sSpan("-rw-r--r--", meta) + " " + sSpan(" 12.6M", sz)   + " " + sSpan("sankalp 19 Dec 22:18", meta) + " " + sSpan("--", meta) + " " + sSpan("backup-v2.tar.gz", a[3], {{bold:1}}),
-    sSpan("-rw-r--r--", meta) + " " + sSpan("  318k", sz)   + " " + sSpan("sankalp 23 Dec 23:43", meta) + " " + sSpan("-N", a[2]) + " " + sSpan("screenshot.png", a[4]),
-    sSpan("-rw-r--r--", meta) + " " + sSpan(" 42.1M", sz)   + " " + sSpan("sankalp 18 Dec 14:05", meta) + " " + sSpan("--", meta) + " " + sSpan("demo-walkthrough.mp4", a[4]),
-    sSpan("lrwxr-xr-x", meta) + " " + sSpan("    10", sz)   + " " + sSpan("sankalp 20 Dec 12:36", meta) + " " + sSpan("--", meta) + " " + sSpan("CLAUDE.md", a[14], {{bold:1}}) + " " + sSpan("->", meta) + " " + sSpan("AGENTS.md", a[2], {{bold:1}}),
-    sSpan("lrwxr-xr-x", meta) + " " + sSpan("    15", sz)   + " " + sSpan("sankalp 21 Dec 19:20", meta) + " " + sSpan("--", meta) + " " + sSpan("old.json", a[15], {{bold:1, bg:a[1]}}) + " " + sSpan("->", meta) + " " + sSpan("dot-active.json", a[9], {{bold:1}}),
-    sSpan("srwxr-xr-x", meta) + " " + sSpan("     0", sz)   + " " + sSpan("sankalp 25 Dec 08:00", meta) + " " + sSpan("--", meta) + " " + sSpan("agent.sock", a[2]),
-    sSpan("prw-r--r--", meta) + " " + sSpan("     0", sz)   + " " + sSpan("sankalp 25 Dec 08:00", meta) + " " + sSpan("--", meta) + " " + sSpan("events.fifo", a[11], {{bold:1, bg:a[4]}}),
-    sSpan("-rw-r--r--", meta) + " " + sSpan("  9.8k", sz)   + " " + sSpan("sankalp 25 Dec 09:11", meta) + " " + sSpan("I-", meta) + " " + sSpan("build-debug.log", a[15], {{dim:1}}),
-    sSpan("-rw-r--r--", meta) + " " + sSpan("  1.0k", sz)   + " " + sSpan("sankalp 20 Dec 00:00", meta) + " " + sSpan("--", meta) + " " + sSpan("LICENSE", pal.fg),
+    rs("drwxr-xr-x", "meta") + " " + rs("     -", "meta") + " " + rs("sankalp 25 Dec 12:04", "meta") + " " + rs("--", "meta") + " " + rs(".git/", "dir"),
+    rs("drwxr-xr-x", "meta") + " " + rs("     -", "meta") + " " + rs("sankalp 25 Dec 11:42", "meta") + " " + rs("-M", "git_changed") + " " + rs("bin/", "dir"),
+    rs("drwxr-xr-x", "meta") + " " + rs("     -", "meta") + " " + rs("sankalp 25 Dec 11:58", "meta") + " " + rs("MM", "git_changed") + " " + rs("lib/", "dir"),
+    rs("-rwxr-xr-x", "meta") + " " + rs("  4.2k", "meta") + " " + rs("sankalp 25 Dec 10:15", "meta") + " " + rs("--", "meta") + " " + rs("dot", "executable") + rs("*", "meta"),
+    rs("-rwxr-xr-x", "meta") + " " + rs("  1.8k", "meta") + " " + rs("sankalp 22 Dec 20:54", "meta") + " " + rs("-N", "git_added") + " " + rs("bootstrap.sh", "executable"),
+    rs("-rw-r--r--", "meta") + " " + rs(" 19.4k", "meta") + " " + rs("sankalp 25 Dec 11:58", "meta") + " " + rs("M-", "git_changed") + " " + rs("renderers.py", "code"),
+    rs("-rw-r--r--", "meta") + " " + rs("  6.1k", "meta") + " " + rs("sankalp 24 Dec 21:03", "meta") + " " + rs("--", "meta") + " " + rs("README.md", "doc"),
+    rs("-rw-r--r--", "meta") + " " + rs("  2.3k", "meta") + " " + rs("sankalp 25 Dec 11:12", "meta") + " " + rs("-M", "git_changed") + " " + rs("dark-modern.toml", "data"),
+    rs("-rw-r--r--", "meta") + " " + rs("  1.1k", "meta") + " " + rs("sankalp 24 Dec 15:40", "meta") + " " + rs("--", "meta") + " " + rs("settings.json", "data"),
+    rs("-rw-r--r--", "meta") + " " + rs("  842k", "meta") + " " + rs("sankalp 20 Dec 09:30", "meta") + " " + rs("--", "meta") + " " + rs("architecture.pdf", "doc"),
+    rs("-rw-r--r--", "meta") + " " + rs(" 12.6M", "meta") + " " + rs("sankalp 19 Dec 22:18", "meta") + " " + rs("--", "meta") + " " + rs("backup-v2.tar.gz", "archive"),
+    rs("-rw-r--r--", "meta") + " " + rs("  318k", "meta") + " " + rs("sankalp 23 Dec 23:43", "meta") + " " + rs("-N", "git_added") + " " + rs("screenshot.png", "media"),
+    rs("lrwxr-xr-x", "meta") + " " + rs("    10", "meta") + " " + rs("sankalp 20 Dec 12:36", "meta") + " " + rs("--", "meta") + " " + rs("CLAUDE.md", "link") + " " + rs("->", "meta") + " " + rs("AGENTS.md", "doc"),
+    rs("lrwxr-xr-x", "meta") + " " + rs("    15", "meta") + " " + rs("sankalp 21 Dec 19:20", "meta") + " " + rs("--", "meta") + " " + rs("old.json", "orphan") + " " + rs("->", "meta") + " " + rs("missing.json", "orphan"),
+    rs("-rw-r--r--", "meta") + " " + rs("  9.8k", "meta") + " " + rs("sankalp 25 Dec 09:11", "meta") + " " + rs("I-", "meta") + " " + rs("build-debug.log", "log"),
+    rs("-rw-r--r--", "meta") + " " + rs("  1.0k", "meta") + " " + rs("sankalp 20 Dec 00:00", "meta") + " " + rs("--", "meta") + " " + sSpan("LICENSE", pal.fg),
     "",
 
-    sSpan("~/dotfiles", a[4], {{bold:1}}) + " on " + sSpan(" main", a[5], {{bold:1}}) + " " + sSpan("[!+?]", a[1], {{bold:1}}),
-    sSpan("$", a[2], {{bold:1}}) + " " + sSpan("ls", pal.fg),
-    sSpan("bin/", a[9], {{bold:1}}) + "   " + sSpan("lib/", a[9], {{bold:1}}) + "   " + sSpan("themes/", a[9], {{bold:1}}) + "   " + sSpan("dot*", a[10], {{bold:1}}) + "   " + sSpan("renderers.py", a[2], {{bold:1}}),
-    sSpan("dark-modern.toml", a[13]) + "   " + sSpan("architecture.pdf", a[14]) + "   " + sSpan("backup.tar.gz", a[3], {{bold:1}}) + "   " + sSpan("shot.png", a[4]),
-    sSpan("CLAUDE.md@", a[14], {{bold:1}}) + "   " + sSpan("old.json@", a[15], {{bold:1, bg:a[1]}}) + "   " + sSpan("debug.log", a[15], {{dim:1}}) + "   " + sSpan("LICENSE", pal.fg),
+    rs("$", "prompt_ok") + " " + sSpan("git status -sb", pal.fg),
+    rs("## main...origin/main [ahead 1]", "prompt_branch"),
+    rs("A ", "git_added") + " " + sSpan("lib/theme/shell_specimen.py", pal.fg),
+    rs("M ", "git_changed") + " " + sSpan("shell/.dircolors", pal.fg),
+    rs("D ", "git_deleted") + " " + sSpan("legacy/old-colors.sh", pal.fg),
+    rs("??", "git_untracked") + " " + sSpan("scratch-notes.md", pal.fg),
     "",
 
-    sSpan("stipnis", a[3], {{bold:1}}) + "@" + sSpan("atlas", a[6], {{bold:1}}) + " " +
-    sSpan("~/olympus", a[4], {{bold:1}}) + " on " + sSpan(" main", a[5], {{bold:1}}) + " " +
-    sSpan("[⇡1]", a[1], {{bold:1}}) + " took " + sSpan("3s", a[7], {{dim:1}}),
-    sSpan("$", a[1], {{bold:1}}) + " " + sSpan("theme status", pal.fg, {{bg:sel}}) + " " + `<span class="cur-blk" style="background:${{pal.cursor}}"></span>`,
+    rs("stipnis", "prompt_user") + "@" + rs("atlas", "prompt_host") + " " +
+    rs("~/olympus", "prompt_dir") + " on " + rs(" main", "prompt_branch") + " " +
+    rs("[⇡1]", "prompt_status") + " took " + rs("3s", "prompt_duration"),
+    rs("$", "prompt_err") + " " + sSpan("theme lint", pal.fg, {{bg:sel}}) + " " + `<span class="cur-blk" style="background:${{pal.cursor}}"></span>`,
   ];
 
   const ansiNames = [
@@ -313,10 +370,15 @@ function renderShellView(pal) {{
   ];
 
   const chips = (start, end) => ansiNames.slice(start, end).map(([k, nm], idx) => {{
-    const hx = a[start + idx];
+    const slot = start + idx;
+    const hx = a[slot];
+    const cr = crs[slot];
+    const threshold = (slot === 8) ? 3.0 : (slot === 0 ? 1.0 : 4.5);
+    const crCls = slot === 0 ? "cr-ok" : (cr >= threshold ? "cr-ok" : (cr >= 3.0 ? "cr-warn" : "cr-bad"));
+    const crTag = slot === 0 ? "" : `<span class="ansi-cr ${{crCls}}">${{cr.toFixed(1)}}:1</span>`;
     return `<div class="ansi-chip" style="background:${{pal.bg_surface}};border-color:${{pal.border}}">
       <span class="ansi-dot" style="background:${{hx}}"></span>
-      <span class="ansi-meta"><span class="ansi-lbl">${{k}} ${{nm}}</span><span class="ansi-hex">${{hx}}</span></span>
+      <span class="ansi-meta"><span class="ansi-lbl">${{k}} ${{nm}}${{crTag}}</span><span class="ansi-hex">${{hx}}</span></span>
     </div>`;
   }}).join("");
 
@@ -328,36 +390,58 @@ function renderShellView(pal) {{
   </div>`).join("");
 
   const legend = [
-    [sSpan("Directories (DIR)", a[9], {{bold:1}}), "c9 bold"],
-    [sSpan("Executables (EXEC)", a[10], {{bold:1}}), "c10 bold"],
-    [sSpan("Code / Shell (.py .sh)", a[2], {{bold:1}}), "c2 bold"],
-    [sSpan("Data (.toml .json)", a[13]), "c13"],
-    [sSpan("Symlinks / Docs (.pdf)", a[14], {{bold:1}}), "c14"],
-    [sSpan("Archives (.tar.gz)", a[3], {{bold:1}}), "c3 bold"],
-    [sSpan("Media (.png .mp4)", a[4]), "c4"],
-    [sSpan("Broken link (ORPHAN)", a[15], {{bold:1, bg:a[1]}}), "c15 on c1"],
-    [sSpan("Logs / Backups (.log)", a[15], {{dim:1}}), "c15 dim"],
-    [sSpan("Starship dir", a[4], {{bold:1}}) + " / " + sSpan("branch", a[5], {{bold:1}}), "c4 / c5"],
-    [sSpan("Starship git status", a[1], {{bold:1}}), "c1 bold"],
-    [sSpan("ssh user", a[3], {{bold:1}}) + "@" + sSpan("host", a[6], {{bold:1}}), "c3 / c6"],
+    [rs("Directories (DIR)", "dir"), describeRole(r.dir)],
+    [rs("Executables (EXEC)", "executable"), describeRole(r.executable)],
+    [rs("Code (.py .sh)", "code"), describeRole(r.code)],
+    [rs("Data (.toml .json)", "data"), describeRole(r.data)],
+    [rs("Docs (.md .pdf)", "doc"), describeRole(r.doc)],
+    [rs("Symlinks (LINK)", "link"), describeRole(r.link)],
+    [rs("Broken link (ORPHAN)", "orphan"), describeRole(r.orphan)],
+    [rs("Archives (.tar.gz)", "archive"), describeRole(r.archive)],
+    [rs("Media (.png .mp4)", "media"), describeRole(r.media)],
+    [rs("Logs / Meta", "log"), describeRole(r.log)],
+    [rs("Prompt dir", "prompt_dir") + " / " + rs("branch", "prompt_branch"), describeRole(r.prompt_dir) + " / " + describeRole(r.prompt_branch)],
+    [rs("Prompt status", "prompt_status") + " / " + rs("SSH host", "prompt_host"), describeRole(r.prompt_status) + " / " + describeRole(r.prompt_host)],
   ].map(([rendered, slot]) =>
     `<div class="legend-row"><span>${{rendered}}</span><span style="opacity:.6;font-size:10px">${{esc(slot)}}</span></div>`
   ).join("");
 
+  const schemeBtns = (DATA.shellSchemes || []).map((sc, i) =>
+    `<button type="button" class="pbtn${{i === shellSchemeIdx ? " active" : ""}}" data-scheme="${{i}}" title="${{esc(sc.description)}}">${{esc(sc.label)}}</button>`
+  ).join("");
+
+  const ansiToggle = pal.hasTerminalOverrides ? `
+    <div class="pill-group">
+      <span class="pill-lbl">ANSI:</span>
+      <button type="button" class="pbtn${{!useRaw ? " active" : ""}}" data-ansimode="terminal">Effective [terminal]</button>
+      <button type="button" class="pbtn${{useRaw ? " active" : ""}}" data-ansimode="raw">Raw [ansi]</button>
+    </div>` : `<div class="pill-group"><span class="pill-lbl">ANSI: upstream [ansi] verbatim</span></div>`;
+
+  const lintHtml = lints.length === 0
+    ? `<div class="lint-box lint-ok" style="background:${{pal.bg_surface}};border-color:${{pal.border}}">✓ ANSI contract clean (WCAG ≥4.5:1 on c1–c6/c9–c14, c8 ≥3:1, distinct brights, blue hue OK)</div>`
+    : `<div class="lint-box" style="background:${{pal.bg_surface}};border-color:${{pal.border}}">${{lints.map(i => `<div class="${{i.severity === "error" ? "lint-err" : "lint-warn"}}">${{i.severity === "error" ? "✗" : "!"}} ${{esc(i.message)}}</div>`).join("")}}</div>`;
+
+  const ansiBadge = useRaw ? "raw [ansi] c0..c15" : (pal.hasTerminalOverrides ? "effective [terminal] overrides" : "[ansi] c0..c15");
+
   return `
+    <div class="shell-ctrl">
+      <div class="pill-group"><span class="pill-lbl">Shell Mapping:</span>${{schemeBtns}}</div>
+      ${{ansiToggle}}
+    </div>
     <div class="card" style="background:${{pal.bg}};border-color:${{pal.border}};">
       <div class="card-bar" style="background:${{pal.bg_chrome}};color:${{pal.fg}};">
-        <span>Ghostty — Starship + eza / ls</span>
-        <span class="tag">starship.toml + .dircolors + EZA_COLORS</span>
+        <span>Ghostty — Starship + eza + git status</span>
+        <span class="tag">${{esc(scheme.label)}}</span>
       </div>
       <pre class="shell-pre" style="color:${{pal.fg}};">${{lines.join("\\n")}}</pre>
     </div>
     <div class="card" style="background:${{pal.bg}};border-color:${{pal.border}};">
       <div class="card-bar" style="background:${{pal.bg_chrome}};color:${{pal.fg}};">
-        <span>ANSI 0–15 Paint Pots</span>
-        <span class="tag">[ansi] c0..c15 + terminal surfaces</span>
+        <span>ANSI 0–15 Paint Pots &amp; WCAG Audit</span>
+        <span class="tag">${{esc(ansiBadge)}}</span>
       </div>
       <div class="ansi-wrap" style="color:${{pal.fg}};">
+        ${{lintHtml}}
         <div>
           <div class="ansi-sec-title">Normal (0–7)</div>
           <div class="ansi-grid">${{chips(0, 8)}}</div>
@@ -371,7 +455,7 @@ function renderShellView(pal) {{
           <div class="ansi-grid">${{termChips}}</div>
         </div>
         <div>
-          <div class="ansi-sec-title">Prompt &amp; .dircolors Mapping</div>
+          <div class="ansi-sec-title">Active Role Mapping (${{esc(scheme.label)}})</div>
           <div class="legend-grid">${{legend}}</div>
         </div>
       </div>
@@ -416,6 +500,12 @@ function render() {{
   const cardsEl = document.getElementById("cards");
   if (lang.id === "shell") {{
     cardsEl.innerHTML = renderShellView(pal);
+    cardsEl.querySelectorAll("[data-scheme]").forEach(btn => {{
+      btn.addEventListener("click", () => {{ shellSchemeIdx = Number(btn.dataset.scheme); render(); }});
+    }});
+    cardsEl.querySelectorAll("[data-ansimode]").forEach(btn => {{
+      btn.addEventListener("click", () => {{ ansiMode = btn.dataset.ansimode; render(); }});
+    }});
     return;
   }}
 
@@ -520,12 +610,14 @@ def run_index(
     effective_public = public_only or (external_out and not include_private)
 
     tokens_doc = load_gallery_tokens(ctx.repo_root)
+    live_scheme = load_live_shell_scheme(ctx.repo_root)
     html_text = render_gallery_html(
         catalog,
         effective,
         tokens_doc,
         initial_theme=theme_id,
         public_only=effective_public,
+        shell_schemes=[live_scheme, CALM_SCHEME, BALANCED_SCHEME],
     )
     safe_atomic_write(target, html_text.encode("utf-8"), repo_root=ctx.repo_root)
 
