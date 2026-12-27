@@ -406,8 +406,8 @@ def _cmd_prompt(
         presets_txt = ", ".join(pid for pid, _l, _d, _r in PROMPT_PRESETS)
         tokens_txt = ", ".join(tid for tid, _l, _t in PROMPT_TOKENS)
         print(_style(f"  Presets: {presets_txt}   (e.g. 'theme prompt preset calm')", _DIM))
-        print(_style(f"  Set one: 'theme prompt set directory bold accent'   •   Reset: 'theme prompt reset'", _DIM))
-        print(_style(f"  Tokens : {tokens_txt}", _DIM))
+        print(_style(f"  Set one: 'theme prompt set directory bold cyan'   •   Reset: 'theme prompt reset'", _DIM))
+        print(_style(f"  Colors : {tokens_txt}", _DIM))
         return 0
 
     if action == "reset":
@@ -886,7 +886,7 @@ def build_parser() -> argparse.ArgumentParser:
         "prompt_action",
         nargs="?",
         choices=("show", "set", "preset", "reset"),
-        help="Action: show (default), set <segment> <style>, preset <default|calm|classic>, or reset",
+        help="Action: show (default), set <segment> <style>, preset <default|calm|bright>, or reset",
     )
     p_prompt.add_argument("prompt_args", nargs="*", help="Arguments for 'set' or 'preset'")
 

@@ -52,82 +52,91 @@ PROMPT_SEGMENT_IDS: Tuple[str, ...] = tuple(k for k, _ in PROMPT_SEGMENTS)
 PROMPT_SEGMENT_SET = frozenset(PROMPT_SEGMENT_IDS)
 
 PROMPT_TOKENS: Tuple[Tuple[str, str, str], ...] = (
-    ("accent", "Accent", "ui"),
-    ("type", "Type", "syntax"),
-    ("constant", "Constant", "syntax"),
-    ("keyword", "Keyword", "syntax"),
-    ("function", "Function", "syntax"),
-    ("string", "String", "syntax"),
-    ("number", "Number", "syntax"),
-    ("parameter", "Parameter", "syntax"),
-    ("property", "Property", "syntax"),
-    ("operator", "Operator", "syntax"),
-    ("added", "Added", "syntax"),
-    ("modified", "Modified", "syntax"),
-    ("deleted", "Deleted", "syntax"),
-    ("warning", "Warning", "syntax"),
-    ("error", "Error", "syntax"),
-    ("fg", "Foreground", "ui"),
-    ("fg_muted", "Muted", "ui"),
-    ("fg_subtle", "Subtle", "ui"),
-    ("comment", "Comment", "syntax"),
+    ("red", "Red", "ansi:c1"),
+    ("green", "Green", "ansi:c2"),
+    ("yellow", "Yellow", "ansi:c3"),
+    ("blue", "Blue", "ansi:c4"),
+    ("magenta", "Magenta", "ansi:c5"),
+    ("cyan", "Cyan", "ansi:c6"),
+    ("white", "White", "ansi:c7"),
+    ("bright_black", "Bright Black", "ansi:c8"),
+    ("bright_red", "Bright Red", "ansi:c9"),
+    ("bright_green", "Bright Green", "ansi:c10"),
+    ("bright_yellow", "Bright Yellow", "ansi:c11"),
+    ("bright_blue", "Bright Blue", "ansi:c12"),
+    ("bright_magenta", "Bright Magenta", "ansi:c13"),
+    ("bright_cyan", "Bright Cyan", "ansi:c14"),
+    ("bright_white", "Bright White", "ansi:c15"),
+    ("fg", "Default", "ui:fg"),
+    ("accent", "Accent", "ui:accent"),
 )
-PROMPT_TOKEN_TABLES: Mapping[str, str] = {tid: tbl for tid, _lbl, tbl in PROMPT_TOKENS}
+PROMPT_TOKEN_SOURCES: Mapping[str, str] = MappingProxyType(
+    {tid: src for tid, _lbl, src in PROMPT_TOKENS}
+)
+_PROMPT_TOKEN_ALIASES: Mapping[str, str] = MappingProxyType(
+    {
+        "purple": "magenta",
+        "bright_purple": "bright_magenta",
+        "gray": "bright_black",
+        "grey": "bright_black",
+        "default": "fg",
+    }
+)
 
 DEFAULT_PROMPT_ROLES: Mapping[str, str] = MappingProxyType(
     {
-        "directory": "bold type",
-        "git_branch": "constant",
-        "git_status": "warning",
-        "python": "added",
-        "character_ok": "bold added",
-        "character_err": "bold error",
-        "username": "warning",
-        "hostname": "type",
-        "jobs": "accent",
-        "cmd_duration": "dimmed fg_muted",
+        "directory": "bold blue",
+        "git_branch": "bold magenta",
+        "git_status": "bold red",
+        "python": "bold green",
+        "character_ok": "bold green",
+        "character_err": "bold red",
+        "username": "bold yellow",
+        "hostname": "bold cyan",
+        "jobs": "bold blue",
+        "cmd_duration": "dimmed white",
     }
 )
 
 PROMPT_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
     (
         "default",
-        "Palette Default",
-        "Balanced editor-matched prompt colors",
+        "Classic",
+        "Matches tracked starship.toml layout and ANSI paint pots",
         DEFAULT_PROMPT_ROLES,
     ),
     (
         "calm",
         "Calm",
-        "Quiet metadata with bold only on path and $",
+        "Quiet metadata with bold only on directory and $",
         {
-            "directory": "bold type",
-            "git_branch": "fg_muted",
-            "git_status": "warning",
-            "python": "fg_muted",
-            "character_ok": "bold added",
-            "character_err": "bold error",
-            "username": "fg_muted",
-            "hostname": "fg",
-            "jobs": "fg_muted",
-            "cmd_duration": "dimmed fg_subtle",
+            "directory": "bold cyan",
+            "git_branch": "magenta",
+            "git_status": "yellow",
+            "python": "green",
+            "character_ok": "bold green",
+            "character_err": "bold red",
+            "username": "yellow",
+            "hostname": "cyan",
+            "jobs": "blue",
+            "cmd_duration": "bright_black",
         },
     ),
     (
-        "classic",
-        "Classic Bold",
-        "Bold multi-color prompt matching classic Starship",
+        "bright",
+        "Bright",
+        "Uses the bright ANSI paint pots across segments",
         {
-            "directory": "bold constant",
-            "git_branch": "bold keyword",
-            "git_status": "bold error",
-            "python": "bold added",
-            "character_ok": "bold added",
-            "character_err": "bold error",
-            "username": "bold warning",
-            "hostname": "bold type",
-            "jobs": "bold accent",
-            "cmd_duration": "dimmed fg_muted",
+            "directory": "bold bright_blue",
+            "git_branch": "bold bright_magenta",
+            "git_status": "bold bright_yellow",
+            "python": "bold bright_green",
+            "character_ok": "bold bright_green",
+            "character_err": "bold bright_red",
+            "username": "bold bright_yellow",
+            "hostname": "bold bright_cyan",
+            "jobs": "bold bright_blue",
+            "cmd_duration": "bright_black",
         },
     ),
 )
@@ -135,26 +144,30 @@ PROMPT_PRESET_MAP: Mapping[str, Mapping[str, str]] = {pid: roles for pid, _lbl, 
 
 
 def parse_prompt_style(spec: str, label: str = "prompt style") -> Tuple[str, bool, bool]:
-    """Parse a prompt style string like 'bold type' or 'dimmed fg_muted' into (token, bold, dimmed)."""
+    """Parse a prompt style string like 'bold blue' or 'bright_red' into (token, bold, dimmed)."""
     if not isinstance(spec, str) or not spec.strip():
-        raise ConfigError(f"{label} must be a non-empty string (e.g. 'bold type')")
+        raise ConfigError(f"{label} must be a non-empty string (e.g. 'bold blue')")
     bold = False
     dimmed = False
     token: Optional[str] = None
-    for raw in spec.strip().lower().split():
+    for raw_part in spec.strip().lower().split():
+        raw = raw_part.replace("-", "_")
         if raw == "bold":
             bold = True
-        elif raw in ("dim", "dimmed"):
+            continue
+        if raw in ("dim", "dimmed"):
             dimmed = True
-        elif raw in PROMPT_TOKEN_TABLES:
+            continue
+        raw = _PROMPT_TOKEN_ALIASES.get(raw, raw)
+        if raw in PROMPT_TOKEN_SOURCES:
             if token is not None:
                 raise ConfigError(f"{label} cannot specify multiple color tokens ({token!r}, {raw!r})")
             token = raw
         else:
-            valid = ", ".join(PROMPT_TOKEN_TABLES.keys())
-            raise ConfigError(f"{label} contains unknown token {raw!r} (valid modifiers: bold, dimmed; tokens: {valid})")
+            valid = ", ".join(PROMPT_TOKEN_SOURCES.keys())
+            raise ConfigError(f"{label} contains unknown color {raw_part!r} (valid modifiers: bold, dimmed; colors: {valid})")
     if token is None:
-        raise ConfigError(f"{label} must include a color token (got {spec!r})")
+        raise ConfigError(f"{label} must include a color (got {spec!r})")
     return token, bold, dimmed
 
 
@@ -171,13 +184,17 @@ def normalize_prompt_style(spec: str, label: str = "prompt style") -> str:
 
 
 def resolve_prompt_token_hex(palette: Palette, token: str) -> str:
-    """Resolve a semantic prompt token to its #RRGGBB hex color in `palette`."""
-    table = PROMPT_TOKEN_TABLES.get(token)
+    """Resolve a prompt paint pot token to its #RRGGBB hex color in `palette`."""
+    norm = _PROMPT_TOKEN_ALIASES.get(token.replace("-", "_"), token.replace("-", "_"))
+    src = PROMPT_TOKEN_SOURCES.get(norm)
+    if src is None:
+        raise ConfigError(f"unknown prompt color token: {token!r}")
+    table, key = src.split(":", 1)
+    if table == "ansi":
+        return palette.terminal_ansi[key]
     if table == "ui":
-        return palette.ui[token]
-    if table == "syntax":
-        return palette.syntax[token]
-    raise ConfigError(f"unknown prompt color token: {token!r}")
+        return palette.ui[key]
+    return palette.syntax[key]
 
 
 class ConfigError(ValueError):

@@ -124,7 +124,7 @@ def render_starship(
         palette_entries.append((pal_key, resolve_prompt_token_hex(palette, token)))
         section_key_style[(section, key)] = (_starship_style_expr(spec, pal_key), is_sym)
 
-    palette_entries.append(("prompt_root", palette.syntax["error"]))
+    palette_entries.append(("prompt_root", palette.terminal_ansi["c1"]))
     section_key_style[("username", "style_root")] = ("bold prompt_root", False)
 
     out_lines: List[str] = [

@@ -2515,7 +2515,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         rendered = render_starship(
             base_text,
             pal,
-            {"directory": "bold accent", "git_branch": "keyword", "cmd_duration": "dimmed fg_subtle"},
+            {"directory": "bold cyan", "git_branch": "bright_magenta", "cmd_duration": "dimmed bright_black"},
         )
         with tempfile.TemporaryDirectory() as td:
             out_p = Path(td) / "starship.toml"
@@ -2531,12 +2531,12 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         self.assertEqual(parsed["character"]["success_symbol"], "[\\$](bold prompt_ok)")
         self.assertEqual(parsed["character"]["error_symbol"], "[\\$](bold prompt_err)")
         gp = parsed["palettes"]["global"]
-        self.assertEqual(gp["prompt_dir"], pal.ui["accent"])
-        self.assertEqual(gp["prompt_branch"], pal.syntax["keyword"])
-        self.assertEqual(gp["prompt_duration"], pal.ui["fg_subtle"])
-        self.assertEqual(gp["prompt_ok"], pal.syntax["added"])
-        self.assertEqual(gp["prompt_err"], pal.syntax["error"])
-        self.assertEqual(gp["prompt_root"], pal.syntax["error"])
+        self.assertEqual(gp["prompt_dir"], pal.terminal_ansi["c6"])
+        self.assertEqual(gp["prompt_branch"], pal.terminal_ansi["c13"])
+        self.assertEqual(gp["prompt_duration"], pal.terminal_ansi["c8"])
+        self.assertEqual(gp["prompt_ok"], pal.terminal_ansi["c2"])
+        self.assertEqual(gp["prompt_err"], pal.terminal_ansi["c1"])
+        self.assertEqual(gp["prompt_root"], pal.terminal_ansi["c1"])
 
     def test_prompt_config_persistence_shell_target_and_undo_roundtrip(self) -> None:
         from theme.actions import set_prompt_action, set_theme_action, undo_theme_action
@@ -2555,17 +2555,17 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertTrue(ctx.shell_palette_path.is_file())
             self.assertTrue(ctx.starship_config_path.is_file())
             p0 = load_toml_file(ctx.starship_config_path)
-            self.assertEqual(p0["palettes"]["global"]["prompt_dir"], out0.catalog.palettes["monokai-pro-spectrum"].syntax["type"])
+            self.assertEqual(p0["palettes"]["global"]["prompt_dir"], out0.catalog.palettes["monokai-pro-spectrum"].terminal_ansi["c4"])
 
             # Customizing prompt persists ONLY non-default overrides in [prompt] and regenerates starship.toml
-            out1 = set_prompt_action(ctx, {"directory": "bold accent", "git_branch": "bold keyword"})
+            out1 = set_prompt_action(ctx, {"directory": "bold cyan", "git_branch": "bold bright_red"})
             self.assertTrue(out1.ok)
-            self.assertEqual(out1.effective.prompt_overrides, {"directory": "bold accent", "git_branch": "bold keyword"})
+            self.assertEqual(out1.effective.prompt_overrides, {"directory": "bold cyan", "git_branch": "bold bright_red"})
             ltext = local_config_path(ctx.xdg_config_home).read_text(encoding="utf-8")
             self.assertIn("[prompt]", ltext)
-            self.assertIn('directory = "bold accent"', ltext)
+            self.assertIn('directory = "bold cyan"', ltext)
             p1 = load_toml_file(ctx.starship_config_path)
-            self.assertEqual(p1["palettes"]["global"]["prompt_dir"], out1.catalog.palettes["monokai-pro-spectrum"].ui["accent"])
+            self.assertEqual(p1["palettes"]["global"]["prompt_dir"], out1.catalog.palettes["monokai-pro-spectrum"].terminal_ansi["c6"])
             self.assertEqual(p1["git_branch"]["style"], "bold prompt_branch")
 
             # Status probe detects starship.toml drift & diff reports update
@@ -2577,13 +2577,13 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             diffs = plan_target_diffs(ctx, eff, cat, apps=("shell",))
             self.assertTrue(any(d.path == ctx.starship_config_path and d.action == "update" for d in diffs))
 
-            # Undo reverts [prompt] overrides AND restores starship.toml to Palette Default
+            # Undo reverts [prompt] overrides AND restores starship.toml to Classic default
             undone = undo_theme_action(ctx)
             self.assertTrue(undone.ok)
             self.assertEqual(dict(undone.effective.prompt_overrides), {})
             self.assertEqual(dict(undone.effective.prompt_roles), dict(DEFAULT_PROMPT_ROLES))
             p2 = load_toml_file(ctx.starship_config_path)
-            self.assertEqual(p2["palettes"]["global"]["prompt_dir"], undone.catalog.palettes["monokai-pro-spectrum"].syntax["type"])
+            self.assertEqual(p2["palettes"]["global"]["prompt_dir"], undone.catalog.palettes["monokai-pro-spectrum"].terminal_ansi["c4"])
 
             # Unmanaging shell removes BOTH palette.sh and starship.toml
             out_unm = set_theme_action(ctx, "default", apps=("shell",))
@@ -2665,11 +2665,12 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 st_bad_tok, _ = _post("/api/prompt", {"roles": {"directory": "not_a_token"}}, token)
                 self.assertEqual(st_bad_tok, 400)
 
-                # Valid custom update succeeds
-                st_ok, j_ok = _post("/api/prompt", {"roles": {"directory": "bold keyword"}}, token)
+                # Valid custom update succeeds (supports bright_red and hyphen/purple aliases)
+                st_ok, j_ok = _post("/api/prompt", {"roles": {"directory": "bold bright-red", "git_branch": "purple"}}, token)
                 self.assertEqual(st_ok, 200)
                 self.assertTrue(j_ok["ok"])
-                self.assertEqual(j_ok["state"]["prompt"]["directory"], "bold keyword")
+                self.assertEqual(j_ok["state"]["prompt"]["directory"], "bold bright_red")
+                self.assertEqual(j_ok["state"]["prompt"]["git_branch"], "magenta")
 
                 # Reset succeeds
                 st_rst, j_rst = _post("/api/prompt", {"reset": True}, token)

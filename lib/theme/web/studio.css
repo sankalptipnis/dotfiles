@@ -538,7 +538,7 @@ kbd {
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface);
-  overflow: hidden;
+  overflow: visible;
 }
 .prompt-head {
   display: flex;
@@ -548,6 +548,7 @@ kbd {
   flex-wrap: wrap;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
 }
 .prompt-title-group {
   display: flex;
@@ -619,15 +620,91 @@ kbd {
   gap: 5px;
   flex: 0 0 auto;
 }
-.prompt-sel {
+.color-pick {
+  position: relative;
+}
+.color-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 138px;
+  justify-content: space-between;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--fg);
-  padding: 3px 7px;
+  padding: 3px 8px;
   border-radius: 6px;
   font-size: var(--t-xs);
   font-family: var(--sans);
   cursor: pointer;
+  transition: background var(--ease), border-color var(--ease);
+}
+.color-pick-btn:hover { background: var(--hover); }
+.color-pick-btn[aria-expanded="true"] { border-color: var(--accent); }
+.color-pick-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.color-pick-caret {
+  color: var(--fg-muted);
+  font-size: 10px;
+}
+.color-pick-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  width: 184px;
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--chrome);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+  z-index: 60;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.color-pick-menu.flip-up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.color-opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--t-xs);
+  font-family: var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+.color-opt:hover,
+.color-opt:focus-visible {
+  background: var(--surface);
+  color: var(--fg);
+}
+.color-opt.selected {
+  background: var(--surface);
+  color: var(--fg);
+  font-weight: 600;
+}
+.color-opt-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.color-opt-chk {
+  color: var(--accent);
+  font-size: 11px;
 }
 .prompt-bold-btn {
   width: 24px;
