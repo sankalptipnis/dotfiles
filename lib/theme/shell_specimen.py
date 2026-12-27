@@ -483,12 +483,12 @@ def render_picker_shell_lines(
         return f"{st.to_ansi_escape(palette)}{text}{rst}"
 
     return [
-        f"{_s(scheme.prompt_user, 'stipnis')}@{_s(scheme.prompt_host, 'atlas')} "
-        f"{_s(scheme.prompt_dir, '~/olympus')} "
+        f"{_s(scheme.prompt_user, 'dev')}@{_s(scheme.prompt_host, 'box')} "
+        f"{_s(scheme.prompt_dir, '~/project')} "
         f"on {_s(scheme.prompt_branch, 'main')} {_s(scheme.prompt_status, '[!+]')} "
         f"via {_s(scheme.prompt_python, 'py 3.13')}",
         f"{_s(scheme.prompt_ok, '$')} eza -la",
-        f"{_s(scheme.meta, 'drwxr-xr-x  -  27 Dec')} {_s(scheme.dir, 'atlas/')}",
+        f"{_s(scheme.meta, 'drwxr-xr-x  -  27 Dec')} {_s(scheme.dir, 'src/')}",
         f"{_s(scheme.meta, '-rwxr-xr-x 2k  27 Dec')} {_s(scheme.executable, 'dot')}",
         f"{_s(scheme.meta, '-rw-r--r-- 4k  27 Dec')} {_s(scheme.code, 'main.py')}  "
         f"{_s(scheme.data, 'manifest.toml')}  {_s(scheme.doc, 'paper.pdf')}",

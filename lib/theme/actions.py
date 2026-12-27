@@ -1,8 +1,8 @@
 """Unified, transaction-safe theme mutation service shared by CLI and Theme Studio.
 
 Centralizes FileLock acquisition, input validation before history mutation,
-peek-then-consume undo safety, structured per-app outcomes, and public-mode
-state redaction so CLI and Studio never drift.
+peek-then-consume undo safety, retry-without-history-pollution, structured
+per-app outcomes, and complete public-mode redaction so CLI and Studio never drift.
 """
 
 from __future__ import annotations
@@ -52,9 +52,30 @@ class ActionOutcome:
     results: Tuple[TargetResult, ...]
     errors: Tuple[str, ...]
     warnings: Tuple[str, ...]
+    hints: Tuple[str, ...]
     attention: Tuple[Dict[str, str], ...]
+    failed_apps: Tuple[str, ...]
     changed_apps: Tuple[str, ...]
     noop: bool = False
+
+
+def _redact_id(pid: str, catalog: PaletteCatalog, *, public_only: bool) -> str:
+    if not public_only or pid == UNMANAGED_VALUE:
+        return pid
+    pal = catalog.get(pid)
+    if pal is not None and pal.source != "repo":
+        return "(private)"
+    return pid
+
+
+def _redact_text(text: str, catalog: PaletteCatalog, *, public_only: bool) -> str:
+    if not public_only or not text:
+        return text
+    out = text
+    for pid in sorted(catalog.private_ids, key=len, reverse=True):
+        if pid in out:
+            out = out.replace(pid, "(private)")
+    return out
 
 
 def build_state_payload(
@@ -72,19 +93,15 @@ def build_state_payload(
         unmanaged=effective.unmanaged_apps(),
     )
 
-    def _safe_id(pid: str) -> str:
-        if not public_only or pid == UNMANAGED_VALUE:
-            return pid
-        pal = catalog.get(pid)
-        if pal is not None and pal.source != "repo":
-            return "(private)"
-        return pid
-
-    exceptions_safe = {a: _safe_id(v) for a, v in effective.exceptions.items()}
-    per_app_safe = {a: _safe_id(v) for a, v in effective.per_app.items()}
+    exceptions_safe = {
+        a: _redact_id(v, catalog, public_only=public_only) for a, v in effective.exceptions.items()
+    }
+    per_app_safe = {
+        a: _redact_id(v, catalog, public_only=public_only) for a, v in effective.per_app.items()
+    }
 
     return {
-        "main": _safe_id(effective.main_palette),
+        "main": _redact_id(effective.main_palette, catalog, public_only=public_only),
         "exceptions": exceptions_safe,
         "perApp": per_app_safe,
         "perAppSource": dict(effective.per_app_source),
@@ -97,30 +114,51 @@ def build_state_payload(
 
 
 def _summarize_results(
-    ctx: TargetContext,
     results: Sequence[TargetResult],
-) -> Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[Dict[str, str], ...], Tuple[str, ...]]:
+    catalog: PaletteCatalog,
+    *,
+    public_only: bool = False,
+) -> Tuple[
+    Tuple[str, ...],
+    Tuple[str, ...],
+    Tuple[str, ...],
+    Tuple[Dict[str, str], ...],
+    Tuple[str, ...],
+    Tuple[str, ...],
+]:
     errors: List[str] = []
     warnings: List[str] = []
+    hints: List[str] = []
     attention: List[Dict[str, str]] = []
+    failed_apps: List[str] = []
     changed: List[str] = []
 
     for r in results:
         if r.status in ("applied", "unmanaged"):
             changed.append(r.app)
         if r.status == "error":
-            msg = f"{r.app}: {r.detail}"
-            errors.append(msg)
-            attention.append({"app": r.app, "kind": "error", "detail": r.detail})
+            detail = _redact_text(r.detail, catalog, public_only=public_only)
+            errors.append(f"{r.app}: {detail}")
+            failed_apps.append(r.app)
+            attention.append({"app": r.app, "kind": "error", "detail": detail})
         elif r.inactive_reason:
             attention.append({"app": r.app, "kind": "inactive", "detail": r.inactive_reason})
         for w in r.warnings:
-            if w not in warnings:
-                warnings.append(w)
+            clean_w = _redact_text(w, catalog, public_only=public_only)
+            if clean_w not in warnings:
+                warnings.append(clean_w)
         for h in r.hints:
-            attention.append({"app": r.app, "kind": "hint", "detail": f"Reload {h}"})
+            if h not in hints:
+                hints.append(h)
 
-    return tuple(errors), tuple(warnings), tuple(attention), tuple(changed)
+    return (
+        tuple(errors),
+        tuple(warnings),
+        tuple(hints),
+        tuple(attention),
+        tuple(failed_apps),
+        tuple(changed),
+    )
 
 
 def _assert_writable(ctx: TargetContext, local: SelectionDoc) -> None:
@@ -152,6 +190,7 @@ def set_theme_action(
     apps: Optional[Tuple[str, ...]] = None,
     clear_all_exceptions: bool = False,
     label_prefix: str = "set",
+    public_only: bool = False,
 ) -> ActionOutcome:
     """Validate, record history, persist local config, and apply target(s) atomically under FileLock."""
     if clear_all_exceptions and apps is not None:
@@ -168,7 +207,9 @@ def set_theme_action(
                     "'default' (unmanaged mode) requires --app (e.g. 'theme set default --app zed')"
                 )
         else:
-            validate_palette_for_save(palette_id, catalog, shared=False)
+            pal = validate_palette_for_save(palette_id, catalog, shared=False)
+            if public_only and pal.source != "repo":
+                raise ConfigError(f"palette '{palette_id}' is private and hidden in --public mode")
 
         base_local = materialize_local(seed, local)
         if apps is None:
@@ -177,13 +218,14 @@ def set_theme_action(
                 palette_id=palette_id,
                 clear_apps=clear_all_exceptions,
             )
-            desc = f"Main → {palette_id}" + (" (all apps)" if clear_all_exceptions else "")
+            safe_id = _redact_id(palette_id, catalog, public_only=public_only)
+            desc = f"Main → {safe_id}" + (" (all apps)" if clear_all_exceptions else "")
         else:
             new_local = with_updated_selection(base_local, palette_id=palette_id, apps=apps)
             target_lbl = "Terminal" if apps == APP_GROUPS.get("terminal") else ", ".join(apps)
-            desc = f"{target_lbl} → App default" if is_unmanaged else f"{target_lbl} → {palette_id}"
+            safe_id = _redact_id(palette_id, catalog, public_only=public_only)
+            desc = f"{target_lbl} → App default" if is_unmanaged else f"{target_lbl} → {safe_id}"
 
-        # Validate & construct next config BEFORE pushing history
         push_history(
             ctx.xdg_state_home,
             ctx.repo_root,
@@ -194,7 +236,9 @@ def set_theme_action(
         save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
         effective = resolve_effective(seed, new_local, catalog, local_exists=True)
         results = tuple(apply_effective(ctx, effective, catalog, apps=apps))
-        errors, warnings, attention, changed = _summarize_results(ctx, results)
+        errors, warnings, hints, attention, failed_apps, changed = _summarize_results(
+            results, catalog, public_only=public_only
+        )
 
         if errors:
             msg = f"Saved {desc}, but {len(errors)} app(s) failed"
@@ -213,8 +257,13 @@ def set_theme_action(
             catalog=catalog,
             results=results,
             errors=errors,
-            warnings=tuple(list(effective.warnings) + list(warnings)),
+            warnings=tuple(
+                _redact_text(w, catalog, public_only=public_only)
+                for w in list(effective.warnings) + list(warnings)
+            ),
+            hints=hints,
             attention=attention,
+            failed_apps=failed_apps,
             changed_apps=changed,
         )
 
@@ -225,6 +274,7 @@ def follow_theme_action(
     apps: Optional[Tuple[str, ...]] = None,
     follow_all: bool = False,
     label_prefix: str = "follow",
+    public_only: bool = False,
 ) -> ActionOutcome:
     """Clear app exception(s) so target(s) follow Main, matching CLI & Studio behavior identically."""
     if not follow_all and not apps:
@@ -259,13 +309,13 @@ def follow_theme_action(
             local_exists=local_config_path(ctx.xdg_config_home).exists(),
         )
         results = tuple(apply_effective(ctx, effective, catalog, apps=apply_apps))
-        errors, warnings, attention, changed = _summarize_results(ctx, results)
+        errors, warnings, hints, attention, failed_apps, changed = _summarize_results(
+            results, catalog, public_only=public_only
+        )
 
-        desc = f"{label} → Main ({effective.main_palette})"
-        if errors:
-            msg = f"Saved {desc}, but {len(errors)} app(s) failed"
-        else:
-            msg = f"Updated {desc}"
+        safe_main = _redact_id(effective.main_palette, catalog, public_only=public_only)
+        desc = f"{label} → Main ({safe_main})"
+        msg = f"Saved {desc}, but {len(errors)} app(s) failed" if errors else f"Updated {desc}"
 
         return ActionOutcome(
             ok=len(errors) == 0,
@@ -274,13 +324,18 @@ def follow_theme_action(
             catalog=catalog,
             results=results,
             errors=errors,
-            warnings=tuple(list(effective.warnings) + list(warnings)),
+            warnings=tuple(
+                _redact_text(w, catalog, public_only=public_only)
+                for w in list(effective.warnings) + list(warnings)
+            ),
+            hints=hints,
             attention=attention,
+            failed_apps=failed_apps,
             changed_apps=changed,
         )
 
 
-def undo_theme_action(ctx: TargetContext) -> ActionOutcome:
+def undo_theme_action(ctx: TargetContext, *, public_only: bool = False) -> ActionOutcome:
     """Peek latest history snapshot, restore config FIRST, and pop history ONLY after persistence succeeds."""
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         entries = peek_history(ctx.xdg_state_home)
@@ -293,15 +348,18 @@ def undo_theme_action(ctx: TargetContext) -> ActionOutcome:
                 catalog=catalog,
                 results=(),
                 errors=(),
-                warnings=effective.warnings,
+                warnings=tuple(
+                    _redact_text(w, catalog, public_only=public_only) for w in effective.warnings
+                ),
+                hints=(),
                 attention=(),
+                failed_apps=(),
                 changed_apps=(),
                 noop=True,
             )
 
         entry = entries[-1]
         prev_doc, existed = snapshot_to_doc(entry)
-        # Persist restored config BEFORE consuming the history entry
         if existed and not prev_doc.is_empty():
             save_local_config(ctx.xdg_config_home, ctx.repo_root, prev_doc)
         else:
@@ -311,13 +369,18 @@ def undo_theme_action(ctx: TargetContext) -> ActionOutcome:
 
         catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
         results = tuple(apply_effective(ctx, effective, catalog))
-        errors, warnings, attention, changed = _summarize_results(ctx, results)
+        errors, warnings, hints, attention, failed_apps, changed = _summarize_results(
+            results, catalog, public_only=public_only
+        )
 
-        lbl = f" (before {entry.get('label')})" if entry.get("label") else ""
+        raw_lbl = str(entry.get("label") or "")
+        safe_lbl = _redact_text(raw_lbl, catalog, public_only=public_only)
+        lbl = f" (before {safe_lbl})" if (safe_lbl and not public_only) else ""
+        safe_main = _redact_id(effective.main_palette, catalog, public_only=public_only)
         if errors:
             msg = f"Restored config{lbl}, but {len(errors)} app(s) failed"
         else:
-            msg = f"Undid change{lbl} → {effective.main_palette}"
+            msg = f"Undid change{lbl} → {safe_main}"
 
         return ActionOutcome(
             ok=len(errors) == 0,
@@ -326,7 +389,56 @@ def undo_theme_action(ctx: TargetContext) -> ActionOutcome:
             catalog=catalog,
             results=results,
             errors=errors,
-            warnings=tuple(list(effective.warnings) + list(warnings)),
+            warnings=tuple(
+                _redact_text(w, catalog, public_only=public_only)
+                for w in list(effective.warnings) + list(warnings)
+            ),
+            hints=hints,
             attention=attention,
+            failed_apps=failed_apps,
+            changed_apps=changed,
+        )
+
+
+def retry_targets_action(
+    ctx: TargetContext,
+    apps: Optional[Sequence[str]] = None,
+    *,
+    public_only: bool = False,
+) -> ActionOutcome:
+    """Re-apply current config to specific target(s) without mutating theme.toml or history."""
+    clean_apps: Optional[Tuple[str, ...]] = None
+    if apps:
+        valid = [a for a in apps if a in VALID_APP_SET]
+        if not valid:
+            raise ConfigError("no valid app targets to retry")
+        clean_apps = tuple(a for a in VALID_APPS if a in valid)
+
+    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
+        catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
+        results = tuple(apply_effective(ctx, effective, catalog, apps=clean_apps))
+        errors, warnings, hints, attention, failed_apps, changed = _summarize_results(
+            results, catalog, public_only=public_only
+        )
+        scope_lbl = ", ".join(clean_apps) if clean_apps else "all apps"
+        if errors:
+            msg = f"Retry failed for {len(errors)} app(s)"
+        else:
+            msg = f"Retried {scope_lbl} successfully"
+
+        return ActionOutcome(
+            ok=len(errors) == 0,
+            message=msg,
+            effective=effective,
+            catalog=catalog,
+            results=results,
+            errors=errors,
+            warnings=tuple(
+                _redact_text(w, catalog, public_only=public_only)
+                for w in list(effective.warnings) + list(warnings)
+            ),
+            hints=hints,
+            attention=attention,
+            failed_apps=failed_apps,
             changed_apps=changed,
         )

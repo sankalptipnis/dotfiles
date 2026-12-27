@@ -22,6 +22,25 @@ from theme.config import (
     VALID_APPS,
     EffectiveSelection,
 )
+from theme.discovery import (
+    BatPaths,
+    _common_bin_dirs,
+    _find_bat,
+    _find_delta,
+    _find_ghostty,
+    _find_sublime,
+    _find_t3,
+    _find_vscode,
+    _find_zed,
+    _ghostty_supports_sigusr2,
+    _has_macos_app,
+    _is_ghostty_installed,
+    _is_sublime_installed,
+    _is_vscode_installed,
+    _is_zed_installed,
+    _read_jsonc_dict,
+    resolve_bat_paths,
+)
 from theme.io_safety import (
     ThemeIOError,
     assert_not_symlink_or_nonregular,
@@ -280,95 +299,7 @@ def resolve_t3_base(
     return "default", synthetic_t3_default_base(palette), "synthetic", warnings
 
 
-# ─── Binary & App Discovery ──────────────────────────────────────────────────
-
-
-def _common_bin_dirs(ctx: TargetContext, *extra: Path) -> Tuple[Path, ...]:
-    base: List[Path] = list(extra)
-    base.extend(
-        [
-            Path("/opt/homebrew/bin"),
-            Path("/usr/local/bin"),
-            ctx.home / ".local" / "bin",
-        ]
-    )
-    if ctx.os_name != "macos":
-        base.append(Path("/snap/bin"))
-    base.append(Path("/usr/bin"))
-    return tuple(base)
-
-
-def _has_macos_app(ctx: TargetContext, app_bundle: str) -> bool:
-    if ctx.os_name != "macos":
-        return False
-    return any((d / app_bundle).is_dir() for d in ctx.app_dirs)
-
-
-def _find_bat(ctx: TargetContext) -> Optional[str]:
-    dirs = _common_bin_dirs(ctx)
-    return ctx.which("bat", dirs) or ctx.which("batcat", dirs)
-
-
-def _find_delta(ctx: TargetContext) -> Optional[str]:
-    return ctx.which("delta", _common_bin_dirs(ctx))
-
-
-def _find_vscode(ctx: TargetContext) -> Optional[str]:
-    app_bins = tuple(d / "Visual Studio Code.app" / "Contents" / "Resources" / "app" / "bin" for d in ctx.app_dirs)
-    return ctx.which("code", _common_bin_dirs(ctx, *app_bins))
-
-
-def _find_ghostty(ctx: TargetContext) -> Optional[str]:
-    app_bins = tuple(d / "Ghostty.app" / "Contents" / "MacOS" for d in ctx.app_dirs)
-    return ctx.which("ghostty", _common_bin_dirs(ctx, *app_bins))
-
-
-def _find_zed(ctx: TargetContext) -> Optional[str]:
-    app_bins = tuple(d / "Zed.app" / "Contents" / "MacOS" for d in ctx.app_dirs)
-    dirs = _common_bin_dirs(ctx, *app_bins)
-    found = ctx.which("zed", dirs) or ctx.which("zeditor", dirs)
-    if found:
-        return found
-    for bdir in app_bins:
-        cand = bdir / "cli"
-        if cand.is_file() and os.access(str(cand), os.X_OK):
-            return str(cand)
-    return None
-
-
-def _find_sublime(ctx: TargetContext) -> Optional[str]:
-    app_bins = tuple(d / "Sublime Text.app" / "Contents" / "SharedSupport" / "bin" for d in ctx.app_dirs)
-    extra = app_bins + ((Path("/opt/sublime_text"),) if ctx.os_name != "macos" else ())
-    dirs = _common_bin_dirs(ctx, *extra)
-    return ctx.which("subl", dirs) or ctx.which("sublime_text", dirs)
-
-
-def _find_t3(ctx: TargetContext) -> Optional[str]:
-    return ctx.which("t3", _common_bin_dirs(ctx))
-
-
-def _is_ghostty_installed(ctx: TargetContext) -> bool:
-    return bool(_find_ghostty(ctx) or _has_macos_app(ctx, "Ghostty.app"))
-
-
-def _is_zed_installed(ctx: TargetContext) -> bool:
-    if _find_zed(ctx):
-        return True
-    if _has_macos_app(ctx, "Zed.app"):
-        return True
-    return ctx.os_name != "macos" and (ctx.home / ".local" / "zed.app").is_dir()
-
-
-def _is_sublime_installed(ctx: TargetContext) -> bool:
-    if _find_sublime(ctx):
-        return True
-    if _has_macos_app(ctx, "Sublime Text.app"):
-        return True
-    return ctx.os_name != "macos" and Path("/opt/sublime_text/sublime_text").is_file()
-
-
-def _is_vscode_installed(ctx: TargetContext) -> bool:
-    return bool(_find_vscode(ctx) or _has_macos_app(ctx, "Visual Studio Code.app"))
+# ─── Binary & App Discovery (re-exported from theme.discovery) ───────────────
 
 
 def detect_installed_apps(ctx: TargetContext) -> Dict[str, bool]:
@@ -376,35 +307,7 @@ def detect_installed_apps(ctx: TargetContext) -> Dict[str, bool]:
     return {app: TARGET_REGISTRY[app].is_installed(ctx) for app in VALID_APPS}
 
 
-def _ghostty_supports_sigusr2(ctx: TargetContext) -> bool:
-    """Return True only on Linux Ghostty >= 1.2 (SIGUSR2 config reload is Linux-only)."""
-    if ctx.os_name != "linux":
-        return False
-    gbin = _find_ghostty(ctx)
-    if not gbin:
-        return False
-    res = ctx.run_cmd([gbin, "+version"])
-    if res.returncode != 0:
-        return False
-    m = re.search(r"(\d+)\.(\d+)", res.stdout or "")
-    if not m:
-        return False
-    return (int(m.group(1)), int(m.group(2))) >= (1, 2)
-
-
 # ─── Active-Theme Drift Detection (Single Source of Truth) ───────────────────
-
-
-def _read_jsonc_dict(path: Path, label: str) -> Tuple[Optional[Dict[str, Any]], List[str]]:
-    if not path.is_file():
-        return None, []
-    try:
-        parsed = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
-    except Exception as exc:
-        return None, [f"{label}: could not parse {path} ({exc})"]
-    if not isinstance(parsed, dict):
-        return None, []
-    return parsed, []
 
 
 def _detect_app_inactive(ctx: TargetContext, app: str) -> Tuple[str, List[str]]:
@@ -775,30 +678,13 @@ def _apply_bat(ctx: TargetContext, palette: Palette, *, include_hints: bool = Tr
     if not bat_bin:
         return TargetResult(app="bat", palette_id=palette.id, status="skipped", detail="not installed")
 
-    cfg_dir_res = ctx.run_cmd([bat_bin, "--config-dir"])
-    cfg_file_res = ctx.run_cmd([bat_bin, "--config-file"])
-    cache_dir_res = ctx.run_cmd([bat_bin, "--cache-dir"])
-    if cfg_dir_res.returncode != 0 or not cfg_dir_res.stdout.strip():
-        return TargetResult(
-            app="bat",
-            palette_id=palette.id,
-            status="error",
-            detail=f"failed to query bat --config-dir: {cfg_dir_res.stderr.strip()}",
-        )
+    bat_paths, err = resolve_bat_paths(ctx, bat_bin, need_cache=True)
+    if bat_paths is None:
+        return TargetResult(app="bat", palette_id=palette.id, status="error", detail=err or "bat --config-dir failed")
 
-    bat_config_dir = Path(cfg_dir_res.stdout.strip())
-    bat_config_file = (
-        Path(cfg_file_res.stdout.strip())
-        if cfg_file_res.returncode == 0 and cfg_file_res.stdout.strip()
-        else bat_config_dir / "config"
-    )
-    bat_cache_dir = (
-        Path(cache_dir_res.stdout.strip())
-        if cache_dir_res.returncode == 0 and cache_dir_res.stdout.strip()
-        else None
-    )
-
-    tmtheme_path = bat_config_dir / "themes" / "global-theme.tmTheme"
+    bat_config_file = bat_paths.config_file
+    bat_cache_dir = bat_paths.cache_dir
+    tmtheme_path = bat_paths.tmtheme_path
     tm_changed = safe_atomic_write(tmtheme_path, render_tmtheme(palette), repo_root=ctx.repo_root)
 
     warnings: List[str] = []
@@ -961,20 +847,13 @@ def _unmanage_bat(ctx: TargetContext) -> TargetResult:
     removed_any = False
     bat_bin = _find_bat(ctx)
     if bat_bin:
-        cfg_dir_res = ctx.run_cmd([bat_bin, "--config-dir"])
-        cfg_file_res = ctx.run_cmd([bat_bin, "--config-file"])
-        if cfg_dir_res.returncode == 0 and cfg_dir_res.stdout.strip():
-            bat_config_dir = Path(cfg_dir_res.stdout.strip())
-            bat_config_file = (
-                Path(cfg_file_res.stdout.strip())
-                if cfg_file_res.returncode == 0 and cfg_file_res.stdout.strip()
-                else bat_config_dir / "config"
-            )
-            tm_removed = _unlink_if_regular(bat_config_dir / "themes" / "global-theme.tmTheme", repo_root=ctx.repo_root)
+        bat_paths, _err = resolve_bat_paths(ctx, bat_bin)
+        if bat_paths is not None:
+            tm_removed = _unlink_if_regular(bat_paths.tmtheme_path, repo_root=ctx.repo_root)
             removed_any = removed_any or tm_removed
-            if bat_config_file.is_file() and not bat_config_file.is_symlink():
-                if bat_config_file.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER):
-                    removed_any = safe_unlink(bat_config_file, repo_root=ctx.repo_root) or removed_any
+            if bat_paths.config_file.is_file() and not bat_paths.config_file.is_symlink():
+                if bat_paths.config_file.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER):
+                    removed_any = safe_unlink(bat_paths.config_file, repo_root=ctx.repo_root) or removed_any
             if tm_removed:
                 ctx.run_cmd([bat_bin, "cache", "--build"])
     if ctx.delta_gitconfig_path.is_file() and not ctx.delta_gitconfig_path.is_symlink():
@@ -988,16 +867,76 @@ def _bat_managed_paths(ctx: TargetContext) -> List[Path]:
     paths: List[Path] = []
     bat_bin = _find_bat(ctx)
     if bat_bin:
-        cfg_dir_res = ctx.run_cmd([bat_bin, "--config-dir"])
-        cfg_file_res = ctx.run_cmd([bat_bin, "--config-file"])
-        if cfg_dir_res.returncode == 0 and cfg_dir_res.stdout.strip():
-            bdir = Path(cfg_dir_res.stdout.strip())
-            paths.append(bdir / "themes" / "global-theme.tmTheme")
-            if cfg_file_res.returncode == 0 and cfg_file_res.stdout.strip():
-                paths.append(Path(cfg_file_res.stdout.strip()))
+        bat_paths, _err = resolve_bat_paths(ctx, bat_bin)
+        if bat_paths is not None:
+            paths.extend([bat_paths.tmtheme_path, bat_paths.config_file])
     if _find_delta(ctx):
         paths.append(ctx.delta_gitconfig_path)
     return paths
+
+
+def _probe_ghostty(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List[str]) -> str:
+    if not _is_ghostty_installed(ctx):
+        return "skipped (not installed)"
+    return _bytes_state(ctx.ghostty_theme_path, render_ghostty(palette).encode("utf-8"))
+
+
+def _probe_shell(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List[str]) -> str:
+    return _bytes_state(ctx.shell_palette_path, render_shell(palette).encode("utf-8"))
+
+
+def _probe_artifact_target(
+    ctx: TargetContext,
+    app: str,
+    installed_fn: Callable[[TargetContext], bool],
+    palette: Palette,
+    t3_base: str,
+    warnings: List[str],
+) -> str:
+    if not installed_fn(ctx):
+        return "skipped (not installed)"
+    try:
+        artifacts, _detail, bwarns = render_preview_artifacts(ctx, app, palette, t3_base)
+        warnings.extend(bwarns)
+    except (RenderError, ThemeIOError, ValueError, OSError) as exc:
+        return f"error ({exc})"
+    for p, data in artifacts:
+        st = _bytes_state(p, data)
+        if st != "synced":
+            return st
+    return "synced"
+
+
+def _probe_vscode(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List[str]) -> str:
+    code_bin = _find_vscode(ctx)
+    if not code_bin:
+        reason = "code CLI not in PATH" if _has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
+        return f"skipped ({reason})"
+    expected_pkg = render_vscode_package_json()
+    ext_dir = _locate_vscode_ext_dir(ctx, code_bin, expected_pkg=expected_pkg)
+    if ext_dir is None:
+        return "missing (VSIX not installed)"
+    if not _vscode_manifest_matches(ext_dir, expected_pkg):
+        return "drifted (manifest)"
+    return _bytes_state(ext_dir / "themes" / "global-theme.json", render_vscode_theme(palette).encode("utf-8"))
+
+
+def _probe_bat(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List[str]) -> str:
+    bat_bin = _find_bat(ctx)
+    if not bat_bin:
+        return "skipped (not installed)"
+    bat_paths, _err = resolve_bat_paths(ctx, bat_bin)
+    if bat_paths is None:
+        return "error (bat --config-dir)"
+    st = _bytes_state(bat_paths.tmtheme_path, render_tmtheme(palette))
+    if st != "synced":
+        return st
+    bat_themes = _bat_list_themes(ctx, bat_bin)
+    if bat_themes is None or "global-theme" not in bat_themes:
+        return "drifted (cache rebuild needed; run 'theme apply --app bat')"
+    if not bat_paths.config_file.exists() and not bat_paths.config_file.is_symlink():
+        return "missing (bat config; run 'theme apply --app bat')"
+    return "synced"
 
 
 def _vscode_managed_paths(ctx: TargetContext) -> List[Path]:
@@ -1017,7 +956,7 @@ TARGET_REGISTRY: Dict[str, TargetAdapter] = {
         is_installed=_is_ghostty_installed,
         preview_paths=lambda _ctx: [],
         apply_fn=lambda ctx, pal, _t3b, reload_app, _hints: _apply_ghostty(ctx, pal, reload_app=reload_app),
-        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "ghostty", pal, t3b, warns),
+        probe_state=_probe_ghostty,
         detect_inactive=lambda _ctx: ("", []),
         unmanage=_unmanage_ghostty,
         managed_paths=lambda ctx: [ctx.ghostty_theme_path],
@@ -1028,7 +967,7 @@ TARGET_REGISTRY: Dict[str, TargetAdapter] = {
         is_installed=lambda _ctx: True,
         preview_paths=lambda _ctx: [],
         apply_fn=lambda ctx, pal, _t3b, _reload, _hints: _apply_shell(ctx, pal),
-        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "shell", pal, t3b, warns),
+        probe_state=_probe_shell,
         detect_inactive=lambda _ctx: ("", []),
         unmanage=_unmanage_shell,
         managed_paths=lambda ctx: [ctx.shell_palette_path],
@@ -1039,7 +978,7 @@ TARGET_REGISTRY: Dict[str, TargetAdapter] = {
         is_installed=lambda ctx: bool(_find_bat(ctx)),
         preview_paths=lambda _ctx: [],
         apply_fn=lambda ctx, pal, _t3b, _reload, hints: _apply_bat(ctx, pal, include_hints=hints),
-        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "bat", pal, t3b, warns),
+        probe_state=_probe_bat,
         detect_inactive=lambda ctx: _detect_app_inactive(ctx, "bat"),
         unmanage=_unmanage_bat,
         managed_paths=_bat_managed_paths,
@@ -1050,7 +989,7 @@ TARGET_REGISTRY: Dict[str, TargetAdapter] = {
         is_installed=_is_zed_installed,
         preview_paths=lambda ctx: [ctx.zed_theme_path] if _is_zed_installed(ctx) else [],
         apply_fn=lambda ctx, pal, t3b, _reload, hints: _apply_artifact_target(ctx, "zed", pal, t3_base=t3b, include_hints=hints),
-        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "zed", pal, t3b, warns),
+        probe_state=lambda ctx, pal, t3b, warns: _probe_artifact_target(ctx, "zed", _is_zed_installed, pal, t3b, warns),
         detect_inactive=lambda ctx: _detect_app_inactive(ctx, "zed"),
         unmanage=_unmanage_zed,
         managed_paths=lambda ctx: [ctx.zed_theme_path],
@@ -1061,7 +1000,7 @@ TARGET_REGISTRY: Dict[str, TargetAdapter] = {
         is_installed=_is_sublime_installed,
         preview_paths=lambda ctx: [ctx.sublime_scheme_path, ctx.sublime_prefs_path] if _is_sublime_installed(ctx) else [],
         apply_fn=lambda ctx, pal, t3b, _reload, hints: _apply_artifact_target(ctx, "sublime", pal, t3_base=t3b, include_hints=hints),
-        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "sublime", pal, t3b, warns),
+        probe_state=lambda ctx, pal, t3b, warns: _probe_artifact_target(ctx, "sublime", _is_sublime_installed, pal, t3b, warns),
         detect_inactive=lambda ctx: _detect_app_inactive(ctx, "sublime"),
         unmanage=_unmanage_sublime,
         managed_paths=lambda ctx: [ctx.sublime_scheme_path, ctx.sublime_prefs_path],
@@ -1072,7 +1011,7 @@ TARGET_REGISTRY: Dict[str, TargetAdapter] = {
         is_installed=_is_vscode_installed,
         preview_paths=lambda _ctx: [],
         apply_fn=lambda ctx, pal, _t3b, _reload, hints: _apply_vscode(ctx, pal, include_hints=hints),
-        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "vscode", pal, t3b, warns),
+        probe_state=_probe_vscode,
         detect_inactive=lambda ctx: _detect_app_inactive(ctx, "vscode"),
         unmanage=_unmanage_vscode,
         managed_paths=_vscode_managed_paths,
@@ -1083,7 +1022,7 @@ TARGET_REGISTRY: Dict[str, TargetAdapter] = {
         is_installed=lambda ctx: ctx.t3_userdata_dir.is_dir(),
         preview_paths=lambda ctx: [ctx.t3_active_path] if ctx.t3_userdata_dir.is_dir() else [],
         apply_fn=lambda ctx, pal, t3b, _reload, hints: _apply_artifact_target(ctx, "t3", pal, t3_base=t3b, include_hints=hints),
-        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "t3", pal, t3b, warns),
+        probe_state=lambda ctx, pal, t3b, warns: _probe_artifact_target(ctx, "t3", lambda c: c.t3_userdata_dir.is_dir(), pal, t3b, warns),
         detect_inactive=lambda ctx: _detect_app_inactive(ctx, "t3"),
         unmanage=_unmanage_t3,
         managed_paths=lambda ctx: [ctx.t3_active_path],
@@ -1428,67 +1367,6 @@ def collect_status_diagnostics(
                 pass
 
     return rows, warnings
-
-
-def _probe_target_state(
-    ctx: TargetContext,
-    app: str,
-    palette: Palette,
-    t3_base: str,
-    warnings: List[str],
-) -> str:
-    if app == "ghostty":
-        if not _is_ghostty_installed(ctx):
-            return "skipped (not installed)"
-        return _bytes_state(ctx.ghostty_theme_path, render_ghostty(palette).encode("utf-8"))
-    if app == "shell":
-        return _bytes_state(ctx.shell_palette_path, render_shell(palette).encode("utf-8"))
-    if app in ("zed", "sublime", "t3"):
-        installed = {
-            "zed": _is_zed_installed(ctx),
-            "sublime": _is_sublime_installed(ctx),
-            "t3": ctx.t3_userdata_dir.is_dir(),
-        }[app]
-        if not installed:
-            return "skipped (not installed)"
-        try:
-            artifacts, _detail, bwarns = render_preview_artifacts(ctx, app, palette, t3_base)
-            warnings.extend(bwarns)
-        except (RenderError, ThemeIOError, ValueError, OSError) as exc:
-            return f"error ({exc})"
-        states = [_bytes_state(p, data) for p, data in artifacts]
-        for st in states:
-            if st != "synced":
-                return st
-        return "synced"
-    if app == "vscode":
-        code_bin = _find_vscode(ctx)
-        if not code_bin:
-            reason = "code CLI not in PATH" if _has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
-            return f"skipped ({reason})"
-        expected_pkg = render_vscode_package_json()
-        ext_dir = _locate_vscode_ext_dir(ctx, code_bin, expected_pkg=expected_pkg)
-        if ext_dir is None:
-            return "missing (VSIX not installed)"
-        if not _vscode_manifest_matches(ext_dir, expected_pkg):
-            return "drifted (manifest)"
-        return _bytes_state(ext_dir / "themes" / "global-theme.json", render_vscode_theme(palette).encode("utf-8"))
-    if app == "bat":
-        bat_bin = _find_bat(ctx)
-        if not bat_bin:
-            return "skipped (not installed)"
-        cfg_dir_res = ctx.run_cmd([bat_bin, "--config-dir"])
-        if cfg_dir_res.returncode != 0 or not cfg_dir_res.stdout.strip():
-            return "error (bat --config-dir)"
-        tm_path = Path(cfg_dir_res.stdout.strip()) / "themes" / "global-theme.tmTheme"
-        st = _bytes_state(tm_path, render_tmtheme(palette))
-        if st != "synced":
-            return st
-        bat_themes = _bat_list_themes(ctx, bat_bin)
-        if bat_themes is None or "global-theme" not in bat_themes:
-            return "drifted (cache rebuild needed; run 'theme apply --app bat')"
-        return "synced"
-    return "unknown"
 
 
 def _bytes_state(path: Path, expected: bytes) -> str:

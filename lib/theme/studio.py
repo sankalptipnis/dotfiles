@@ -24,6 +24,7 @@ from theme.actions import (
     build_state_payload,
     follow_theme_action,
     resolve_scope_apps,
+    retry_targets_action,
     set_theme_action,
     undo_theme_action,
 )
@@ -102,7 +103,9 @@ def _outcome_json(ctx: TargetContext, outcome: ActionOutcome, *, public_only: bo
         "message": outcome.message,
         "errors": list(outcome.errors),
         "warnings": list(outcome.warnings),
+        "hints": list(outcome.hints),
         "attention": list(outcome.attention),
+        "failedApps": list(outcome.failed_apps),
         "state": build_state_payload(ctx, outcome.effective, outcome.catalog, public_only=public_only),
     }
 
@@ -248,12 +251,27 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/undo":
             with self.server._mutation_lock:
                 try:
-                    outcome = undo_theme_action(ctx)
+                    outcome = undo_theme_action(ctx, public_only=self.server.public_only)
                     self._send_json(
                         HTTPStatus.OK,
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
                 except (ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/retry":
+            with self.server._mutation_lock:
+                try:
+                    body = self._read_json_body()
+                    raw_apps = body.get("apps")
+                    apps_list = [str(a).strip().lower() for a in raw_apps] if isinstance(raw_apps, list) else None
+                    outcome = retry_targets_action(ctx, apps_list, public_only=self.server.public_only)
+                    self._send_json(
+                        HTTPStatus.OK,
+                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
+                    )
+                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
@@ -267,23 +285,28 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         raise ConfigError("missing 'palette'")
 
                     target_apps = resolve_scope_apps(scope)
-                    if self.server.public_only and palette_id not in ("follow", "default"):
-                        cat, _s, _l, _e = load_state(ctx.repo_root, ctx.xdg_config_home)
-                        pal = cat.get(palette_id)
-                        if pal is not None and pal.source != "repo":
-                            raise ConfigError(f"palette '{palette_id}' is private and hidden in --public mode")
-
                     if palette_id == "follow":
                         if target_apps is None:
-                            outcome = follow_theme_action(ctx, follow_all=True, label_prefix="studio follow")
+                            outcome = follow_theme_action(
+                                ctx,
+                                follow_all=True,
+                                label_prefix="studio follow",
+                                public_only=self.server.public_only,
+                            )
                         else:
-                            outcome = follow_theme_action(ctx, apps=target_apps, label_prefix=f"studio follow {scope}")
+                            outcome = follow_theme_action(
+                                ctx,
+                                apps=target_apps,
+                                label_prefix=f"studio follow {scope}",
+                                public_only=self.server.public_only,
+                            )
                     else:
                         outcome = set_theme_action(
                             ctx,
                             palette_id,
                             apps=target_apps,
                             label_prefix=f"studio {scope}",
+                            public_only=self.server.public_only,
                         )
                     self._send_json(
                         HTTPStatus.OK,

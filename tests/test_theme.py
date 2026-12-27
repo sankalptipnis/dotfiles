@@ -2013,7 +2013,7 @@ class PhaseBShellAndLintTests(unittest.TestCase):
             cat = load_catalog(ctx.repo_root, ctx.xdg_config_home)
             lines = render_picker_shell_lines(cat.palettes["monokai-pro"], scheme, "", "")
             self.assertGreaterEqual(len(lines), 5)
-            self.assertTrue(any("atlas/" in ln for ln in lines))
+            self.assertTrue(any("src/" in ln for ln in lines))
 
             # Gallery embeds shellSchemes + ansiRaw + lint metadata
             out = Path(td) / "gal.html"
@@ -2283,9 +2283,12 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertNotIn("cvd-protanopia", body)
                 self.assertNotIn("vision-sel", body)
                 self.assertNotIn("toggle-tweaker", body)
+                self.assertNotIn("#ff5f57", body)
+                self.assertNotIn("stipnis", body)
+                self.assertIn('aria-live="polite"', body)
                 self.assertIn("theme-search", body)
                 self.assertIn("compare-sel", body)
-                self.assertIn("id=\"dock\"", body)
+                self.assertIn('id="dock"', body)
                 m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', body, re.S)
                 self.assertIsNotNone(m)
                 data = json.loads(m.group(1))
@@ -2363,6 +2366,13 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                     self.assertFalse(j_ufail["ok"])
                     self.assertTrue(any("permission denied" in e for e in j_ufail["errors"]))
 
+                # 9b) /api/retry re-applies failed apps WITHOUT adding history entries
+                hist_before_retry = len(peek_history(ctx.xdg_state_home))
+                st_ret, j_ret = _post("/api/retry", {"apps": ["shell"]}, token)
+                self.assertEqual(st_ret, 200)
+                self.assertTrue(j_ret["ok"])
+                self.assertEqual(len(peek_history(ctx.xdg_state_home)), hist_before_retry)
+
                 # 10) Shutdown endpoint stops server cleanly
                 st5, j5 = _post("/api/shutdown", {}, token)
                 self.assertEqual(st5, 200)
@@ -2400,6 +2410,43 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 with self.assertRaises(ThemeIOError):
                     undo_theme_action(ctx)
             self.assertEqual(len(peek_history(ctx.xdg_state_home)), before_n)
+
+            # Public-mode undo MUST redact private palette IDs from outcome.message as well as state!
+            set_theme_action(ctx, "dracula")
+            undo_pub = undo_theme_action(ctx, public_only=True)
+            self.assertNotIn("secret-priv", undo_pub.message)
+            pub_state2 = build_state_payload(ctx, undo_pub.effective, undo_pub.catalog, public_only=True)
+            self.assertNotIn("secret-priv", json.dumps(pub_state2))
+
+    def test_bat_probe_detects_missing_bat_config(self) -> None:
+        from theme.targets import _probe_bat
+
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            bat_cfg_dir = Path(td) / "batcfg"
+            bat_cfg_dir.mkdir()
+            ctx.which = lambda name, _dirs=(): "/usr/bin/bat" if name == "bat" else None
+
+            def fake_run(argv: Sequence[str]) -> subprocess.CompletedProcess:
+                if "--config-dir" in argv:
+                    return subprocess.CompletedProcess(list(argv), 0, str(bat_cfg_dir) + "\n", "")
+                if "--config-file" in argv:
+                    return subprocess.CompletedProcess(list(argv), 0, str(bat_cfg_dir / "config") + "\n", "")
+                if "--list-themes" in argv:
+                    return subprocess.CompletedProcess(list(argv), 0, "global-theme\n", "")
+                return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+            ctx.run_cmd = fake_run
+            cat = load_catalog(ctx.repo_root, ctx.xdg_config_home)
+            pal = cat.palettes["dracula"]
+            tm = bat_cfg_dir / "themes" / "global-theme.tmTheme"
+            tm.parent.mkdir(parents=True, exist_ok=True)
+            tm.write_bytes(render_tmtheme(pal))
+            # tmTheme + cache list present, but bat/config deleted -> probe reports missing!
+            st = _probe_bat(ctx, pal, "default", [])
+            self.assertIn("missing (bat config", st)
+            (bat_cfg_dir / "config").write_text('# Managed by bin/theme\n--theme="global-theme"\n', encoding="utf-8")
+            self.assertEqual(_probe_bat(ctx, pal, "default", []), "synced")
 
 
 if __name__ == "__main__":

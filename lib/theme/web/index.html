@@ -31,25 +31,39 @@ __CSS__
   <section class="workspace">
     <header class="topbar">
       <div class="top-left">
-        <span class="top-name" id="top-name"></span>
-        <span class="top-meta" id="top-meta"></span>
-        <span class="peek-badge" id="peek-badge" hidden>Peeking active theme</span>
+        <div class="top-title-row">
+          <span class="top-name" id="top-name"></span>
+          <span class="peek-badge" id="peek-badge" hidden>Peeking active</span>
+        </div>
+        <div class="top-desc" id="top-desc"></div>
       </div>
 
-      <div class="top-center" id="lang-bar" role="tablist" aria-label="Preview view"></div>
+      <div class="top-center">
+        <div class="seg-tabs" id="lang-bar" role="tablist" aria-label="Primary preview views"></div>
+        <select id="more-lang-sel" class="ctrl-sel" aria-label="More languages"></select>
+      </div>
 
       <div class="top-right">
-        <button type="button" class="ctrl-btn" id="engine-btn" title="Cycle syntax engine (or toggle All Engines with E)"></button>
         <button type="button" class="ctrl-btn" id="compare-btn" title="Compare side-by-side with another theme (C)">Compare</button>
         <select id="compare-sel" class="ctrl-sel" hidden aria-label="Second theme for side-by-side comparison"></select>
       </div>
     </header>
 
-    <div class="attention-bar" id="attention-bar" hidden></div>
+    <div class="attention-bar" id="attention-bar" hidden>
+      <div class="attention-list" id="attention-list"></div>
+      <div class="attention-actions" id="attention-actions"></div>
+    </div>
 
     <main class="stage" id="stage"></main>
 
-    <footer class="dock" id="dock"></footer>
+    <footer class="dock" id="dock">
+      <div class="dock-left">
+        <div class="dock-pills" id="dock-pills"></div>
+        <div class="dock-toast" id="dock-toast" role="status" aria-live="polite" hidden></div>
+      </div>
+      <div class="dock-actions" id="dock-actions"></div>
+      <div class="popover" id="apps-popover" role="dialog" aria-label="Apply to specific apps" hidden></div>
+    </footer>
   </section>
 </div>
 <script id="gallery-data" type="application/json">__PAYLOAD__</script>
