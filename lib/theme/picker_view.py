@@ -546,6 +546,7 @@ def _render_help_body(pal: Palette, cols: int, body_h: int) -> List[str]:
         f"   {acc}↑ / ↓{_RESET}  or  {acc}j / k{_RESET}     {mu}Browse palettes (live-previews zed, sublime, t3 & terminal)",
         f"   {acc}← / →{_RESET}  or  {acc}Tab{_RESET}       {mu}Switch between Main and any individual app (or press 0–7)",
         f"   {acc}Space{_RESET}                {mu}Stage this tab's choice (+) and stay open to edit more apps",
+        f"   {acc}u{_RESET}                    {mu}Toggle App default (unmanaged) on the current app tab",
         f"   {acc}Backspace{_RESET}            {mu}Unstage the current tab back to its saved (*) choice",
         f"   {acc}Enter{_RESET}                {mu}Apply all staged choices (plus current tab) and exit",
         f"   {acc}Esc / q / Ctrl-C{_RESET}     {mu}Cancel everything and restore all files & terminal colors",

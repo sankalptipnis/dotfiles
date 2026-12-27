@@ -73,6 +73,7 @@ def friendly_source(src: str) -> str:
     return {
         "main": "follows main",
         "exception": "own theme",
+        "unmanaged": "app default",
         "fallback": "fallback",
     }.get(src, src)
 
@@ -98,6 +99,8 @@ def _classify_result(
     """
     if r.status == "error":
         return ("error", short_path(r.detail, home))
+    if r.status == "unmanaged":
+        return ("skipped", r.detail or "app default (unmanaged)")
     if r.status in ("applied", "unchanged") and r.inactive_reason:
         return ("inactive", r.inactive_reason)
     if r.status == "applied":

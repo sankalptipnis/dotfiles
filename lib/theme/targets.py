@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 from theme.config import (
     DEFAULT_T3_BASE,
     RESERVED_T3_BASE_IDS,
+    UNMANAGED_VALUE,
     VALID_APPS,
     EffectiveSelection,
 )
@@ -371,16 +372,8 @@ def _is_vscode_installed(ctx: TargetContext) -> bool:
 
 
 def detect_installed_apps(ctx: TargetContext) -> Dict[str, bool]:
-    """Return `{app: is_installed}` for all 7 targets (lightweight, zero subprocesses)."""
-    return {
-        "ghostty": _is_ghostty_installed(ctx),
-        "shell": True,
-        "bat": bool(_find_bat(ctx)),
-        "zed": _is_zed_installed(ctx),
-        "sublime": _is_sublime_installed(ctx),
-        "vscode": _is_vscode_installed(ctx),
-        "t3": ctx.t3_userdata_dir.is_dir(),
-    }
+    """Return `{app: is_installed}` for all registered targets (lightweight, zero subprocesses)."""
+    return {app: TARGET_REGISTRY[app].is_installed(ctx) for app in VALID_APPS}
 
 
 def _ghostty_supports_sigusr2(ctx: TargetContext) -> bool:
@@ -491,14 +484,16 @@ def detect_inactive_apps(
     ctx: TargetContext,
     *,
     installed: Optional[Dict[str, bool]] = None,
+    unmanaged: Optional[Iterable[str]] = None,
 ) -> Dict[str, str]:
-    """Return `{app: short_reason}` for installed apps currently not configured for 'Global Theme'."""
+    """Return `{app: short_reason}` for installed managed apps not configured for 'Global Theme'."""
     inst = installed if installed is not None else detect_installed_apps(ctx)
+    unmanaged_set = set(unmanaged or ())
     inactive: Dict[str, str] = {}
-    for app in ("bat", "zed", "sublime", "vscode", "t3"):
-        if not inst.get(app):
+    for app in VALID_APPS:
+        if app in unmanaged_set or not inst.get(app):
             continue
-        reason, _ = _detect_app_inactive(ctx, app)
+        reason, _ = TARGET_REGISTRY[app].detect_inactive(ctx)
         if reason:
             inactive[app] = reason
     return inactive
@@ -898,6 +893,204 @@ def _apply_bat(ctx: TargetContext, palette: Palette, *, include_hints: bool = Tr
     )
 
 
+# ─── Target Adapter Registry & Unmanage Helpers ──────────────────────────────
+
+
+@dataclass(frozen=True)
+class TargetAdapter:
+    """Declarative plugin descriptor unifying install check, artifacts, apply, probe, and unmanage."""
+
+    name: str
+    supports_live_preview: bool
+    is_installed: Callable[[TargetContext], bool]
+    preview_paths: Callable[[TargetContext], List[Path]]
+    apply_fn: Callable[[TargetContext, Palette, str, bool, bool], TargetResult]
+    probe_state: Callable[[TargetContext, Palette, str, List[str]], str]
+    detect_inactive: Callable[[TargetContext], Tuple[str, List[str]]]
+    unmanage: Callable[[TargetContext], TargetResult]
+    managed_paths: Callable[[TargetContext], List[Path]]
+
+
+def _unlink_if_regular(path: Path, *, repo_root: Path) -> bool:
+    if not path.exists() or path.is_symlink():
+        return False
+    return safe_unlink(path, repo_root=repo_root)
+
+
+def _unmanage_ghostty(ctx: TargetContext) -> TargetResult:
+    removed = _unlink_if_regular(ctx.ghostty_theme_path, repo_root=ctx.repo_root)
+    detail = f"removed {ctx.ghostty_theme_path}" if removed else "app default (unmanaged)"
+    return TargetResult(app="ghostty", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+
+
+def _unmanage_shell(ctx: TargetContext) -> TargetResult:
+    removed = _unlink_if_regular(ctx.shell_palette_path, repo_root=ctx.repo_root)
+    detail = f"removed {ctx.shell_palette_path}" if removed else "app default (unmanaged)"
+    return TargetResult(app="shell", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+
+
+def _unmanage_zed(ctx: TargetContext) -> TargetResult:
+    removed = _unlink_if_regular(ctx.zed_theme_path, repo_root=ctx.repo_root)
+    detail = f"removed {ctx.zed_theme_path}" if removed else "app default (unmanaged)"
+    return TargetResult(app="zed", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+
+
+def _unmanage_sublime(ctx: TargetContext) -> TargetResult:
+    r1 = _unlink_if_regular(ctx.sublime_scheme_path, repo_root=ctx.repo_root)
+    r2 = _unlink_if_regular(ctx.sublime_prefs_path, repo_root=ctx.repo_root)
+    detail = f"removed {ctx.sublime_dot_dir} artifacts" if (r1 or r2) else "app default (unmanaged)"
+    return TargetResult(app="sublime", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+
+
+def _unmanage_t3(ctx: TargetContext) -> TargetResult:
+    removed = _unlink_if_regular(ctx.t3_active_path, repo_root=ctx.repo_root)
+    detail = f"removed {ctx.t3_active_path}" if removed else "app default (unmanaged)"
+    return TargetResult(app="t3", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+
+
+def _unmanage_vscode(ctx: TargetContext) -> TargetResult:
+    return TargetResult(
+        app="vscode",
+        palette_id=UNMANAGED_VALUE,
+        status="unmanaged",
+        detail="app default (unmanaged; VS Code keeps its chosen workbench.colorTheme)",
+    )
+
+
+def _unmanage_bat(ctx: TargetContext) -> TargetResult:
+    removed_any = False
+    bat_bin = _find_bat(ctx)
+    if bat_bin:
+        cfg_dir_res = ctx.run_cmd([bat_bin, "--config-dir"])
+        cfg_file_res = ctx.run_cmd([bat_bin, "--config-file"])
+        if cfg_dir_res.returncode == 0 and cfg_dir_res.stdout.strip():
+            bat_config_dir = Path(cfg_dir_res.stdout.strip())
+            bat_config_file = (
+                Path(cfg_file_res.stdout.strip())
+                if cfg_file_res.returncode == 0 and cfg_file_res.stdout.strip()
+                else bat_config_dir / "config"
+            )
+            tm_removed = _unlink_if_regular(bat_config_dir / "themes" / "global-theme.tmTheme", repo_root=ctx.repo_root)
+            removed_any = removed_any or tm_removed
+            if bat_config_file.is_file() and not bat_config_file.is_symlink():
+                if bat_config_file.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER):
+                    removed_any = safe_unlink(bat_config_file, repo_root=ctx.repo_root) or removed_any
+            if tm_removed:
+                ctx.run_cmd([bat_bin, "cache", "--build"])
+    if ctx.delta_gitconfig_path.is_file() and not ctx.delta_gitconfig_path.is_symlink():
+        if ctx.delta_gitconfig_path.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER):
+            removed_any = safe_unlink(ctx.delta_gitconfig_path, repo_root=ctx.repo_root) or removed_any
+    detail = "removed managed bat/delta theme files" if removed_any else "app default (unmanaged)"
+    return TargetResult(app="bat", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+
+
+def _bat_managed_paths(ctx: TargetContext) -> List[Path]:
+    paths: List[Path] = []
+    bat_bin = _find_bat(ctx)
+    if bat_bin:
+        cfg_dir_res = ctx.run_cmd([bat_bin, "--config-dir"])
+        cfg_file_res = ctx.run_cmd([bat_bin, "--config-file"])
+        if cfg_dir_res.returncode == 0 and cfg_dir_res.stdout.strip():
+            bdir = Path(cfg_dir_res.stdout.strip())
+            paths.append(bdir / "themes" / "global-theme.tmTheme")
+            if cfg_file_res.returncode == 0 and cfg_file_res.stdout.strip():
+                paths.append(Path(cfg_file_res.stdout.strip()))
+    if _find_delta(ctx):
+        paths.append(ctx.delta_gitconfig_path)
+    return paths
+
+
+def _vscode_managed_paths(ctx: TargetContext) -> List[Path]:
+    code_bin = _find_vscode(ctx)
+    if not code_bin:
+        return []
+    ext_dir = _locate_vscode_ext_dir(ctx, code_bin)
+    if ext_dir is None:
+        return [ctx.home / ".vscode" / "extensions" / f"{VSCODE_EXTENSION_ID}-<vsix>" / "themes" / "global-theme.json"]
+    return [ext_dir / "themes" / "global-theme.json"]
+
+
+TARGET_REGISTRY: Dict[str, TargetAdapter] = {
+    "ghostty": TargetAdapter(
+        name="ghostty",
+        supports_live_preview=False,
+        is_installed=_is_ghostty_installed,
+        preview_paths=lambda _ctx: [],
+        apply_fn=lambda ctx, pal, _t3b, reload_app, _hints: _apply_ghostty(ctx, pal, reload_app=reload_app),
+        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "ghostty", pal, t3b, warns),
+        detect_inactive=lambda _ctx: ("", []),
+        unmanage=_unmanage_ghostty,
+        managed_paths=lambda ctx: [ctx.ghostty_theme_path],
+    ),
+    "shell": TargetAdapter(
+        name="shell",
+        supports_live_preview=False,
+        is_installed=lambda _ctx: True,
+        preview_paths=lambda _ctx: [],
+        apply_fn=lambda ctx, pal, _t3b, _reload, _hints: _apply_shell(ctx, pal),
+        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "shell", pal, t3b, warns),
+        detect_inactive=lambda _ctx: ("", []),
+        unmanage=_unmanage_shell,
+        managed_paths=lambda ctx: [ctx.shell_palette_path],
+    ),
+    "bat": TargetAdapter(
+        name="bat",
+        supports_live_preview=False,
+        is_installed=lambda ctx: bool(_find_bat(ctx)),
+        preview_paths=lambda _ctx: [],
+        apply_fn=lambda ctx, pal, _t3b, _reload, hints: _apply_bat(ctx, pal, include_hints=hints),
+        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "bat", pal, t3b, warns),
+        detect_inactive=lambda ctx: _detect_app_inactive(ctx, "bat"),
+        unmanage=_unmanage_bat,
+        managed_paths=_bat_managed_paths,
+    ),
+    "zed": TargetAdapter(
+        name="zed",
+        supports_live_preview=True,
+        is_installed=_is_zed_installed,
+        preview_paths=lambda ctx: [ctx.zed_theme_path] if _is_zed_installed(ctx) else [],
+        apply_fn=lambda ctx, pal, t3b, _reload, hints: _apply_artifact_target(ctx, "zed", pal, t3_base=t3b, include_hints=hints),
+        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "zed", pal, t3b, warns),
+        detect_inactive=lambda ctx: _detect_app_inactive(ctx, "zed"),
+        unmanage=_unmanage_zed,
+        managed_paths=lambda ctx: [ctx.zed_theme_path],
+    ),
+    "sublime": TargetAdapter(
+        name="sublime",
+        supports_live_preview=True,
+        is_installed=_is_sublime_installed,
+        preview_paths=lambda ctx: [ctx.sublime_scheme_path, ctx.sublime_prefs_path] if _is_sublime_installed(ctx) else [],
+        apply_fn=lambda ctx, pal, t3b, _reload, hints: _apply_artifact_target(ctx, "sublime", pal, t3_base=t3b, include_hints=hints),
+        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "sublime", pal, t3b, warns),
+        detect_inactive=lambda ctx: _detect_app_inactive(ctx, "sublime"),
+        unmanage=_unmanage_sublime,
+        managed_paths=lambda ctx: [ctx.sublime_scheme_path, ctx.sublime_prefs_path],
+    ),
+    "vscode": TargetAdapter(
+        name="vscode",
+        supports_live_preview=False,
+        is_installed=_is_vscode_installed,
+        preview_paths=lambda _ctx: [],
+        apply_fn=lambda ctx, pal, _t3b, _reload, hints: _apply_vscode(ctx, pal, include_hints=hints),
+        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "vscode", pal, t3b, warns),
+        detect_inactive=lambda ctx: _detect_app_inactive(ctx, "vscode"),
+        unmanage=_unmanage_vscode,
+        managed_paths=_vscode_managed_paths,
+    ),
+    "t3": TargetAdapter(
+        name="t3",
+        supports_live_preview=True,
+        is_installed=lambda ctx: ctx.t3_userdata_dir.is_dir(),
+        preview_paths=lambda ctx: [ctx.t3_active_path] if ctx.t3_userdata_dir.is_dir() else [],
+        apply_fn=lambda ctx, pal, t3b, _reload, hints: _apply_artifact_target(ctx, "t3", pal, t3_base=t3b, include_hints=hints),
+        probe_state=lambda ctx, pal, t3b, warns: _probe_target_state(ctx, "t3", pal, t3b, warns),
+        detect_inactive=lambda ctx: _detect_app_inactive(ctx, "t3"),
+        unmanage=_unmanage_t3,
+        managed_paths=lambda ctx: [ctx.t3_active_path],
+    ),
+}
+
+
 def apply_single_target(
     ctx: TargetContext,
     app: str,
@@ -908,17 +1101,10 @@ def apply_single_target(
     include_hints: bool = True,
 ) -> TargetResult:
     try:
-        if app == "ghostty":
-            return _apply_ghostty(ctx, palette, reload_app=reload_apps)
-        if app == "shell":
-            return _apply_shell(ctx, palette)
-        if app == "bat":
-            return _apply_bat(ctx, palette, include_hints=include_hints)
-        if app in ("zed", "sublime", "t3"):
-            return _apply_artifact_target(ctx, app, palette, t3_base=t3_base, include_hints=include_hints)
-        if app == "vscode":
-            return _apply_vscode(ctx, palette, include_hints=include_hints)
-        raise ValueError(f"unknown app target: {app!r}")
+        adapter = TARGET_REGISTRY.get(app)
+        if adapter is None:
+            raise ValueError(f"unknown app target: {app!r}")
+        return adapter.apply_fn(ctx, palette, t3_base, reload_apps, include_hints)
     except Exception as exc:
         return TargetResult(app=app, palette_id=palette.id, status="error", detail=str(exc))
 
@@ -950,6 +1136,12 @@ def apply_effective(
     results: List[TargetResult] = []
     for app in selected:
         pid = effective.per_app[app]
+        if pid == UNMANAGED_VALUE:
+            try:
+                results.append(TARGET_REGISTRY[app].unmanage(ctx))
+            except Exception as exc:
+                results.append(TargetResult(app=app, palette_id=UNMANAGED_VALUE, status="error", detail=str(exc)))
+            continue
         pal = catalog.palettes[pid]
         results.append(
             apply_single_target(
@@ -962,7 +1154,7 @@ def apply_effective(
             )
         )
 
-    if any(r.app in ("shell", "ghostty", "t3") and r.status == "applied" for r in results):
+    if any(r.app in ("shell", "ghostty", "t3") and r.status in ("applied", "unmanaged") for r in results):
         bump_theme_generation(ctx)
 
     # T3's live reload of global-theme.json resets its embedded terminal ANSI colors ~100ms later
@@ -990,13 +1182,156 @@ def live_preview_paths_for_apps(ctx: TargetContext, apps: Iterable[str]) -> List
     """Return all file paths mutated during `theme pick` live preview for `apps`."""
     app_set = set(apps)
     paths: List[Path] = []
-    if "zed" in app_set and _is_zed_installed(ctx):
-        paths.append(ctx.zed_theme_path)
-    if "sublime" in app_set and _is_sublime_installed(ctx):
-        paths.extend([ctx.sublime_scheme_path, ctx.sublime_prefs_path])
-    if "t3" in app_set and ctx.t3_userdata_dir.is_dir():
-        paths.append(ctx.t3_active_path)
+    for app in VALID_APPS:
+        if app in app_set:
+            paths.extend(TARGET_REGISTRY[app].preview_paths(ctx))
     return paths
+
+
+# ─── Dry-Run Diff & Explain Introspection (`theme diff`, `theme explain`) ────
+
+
+@dataclass(frozen=True)
+class DiffItem:
+    app: str
+    palette_id: str
+    action: str  # "create" | "update" | "remove" | "unchanged" | "skipped" | "error"
+    path: Optional[Path] = None
+    detail: str = ""
+
+
+def plan_target_diffs(
+    ctx: TargetContext,
+    effective: EffectiveSelection,
+    catalog: PaletteCatalog,
+    *,
+    apps: Optional[Iterable[str]] = None,
+) -> List[DiffItem]:
+    """Compute a read-only dry-run plan of file creates/updates/removals for `theme diff`."""
+    app_set = set(apps) if apps is not None else None
+    selected = list(VALID_APPS) if app_set is None else [a for a in VALID_APPS if a in app_set]
+    items: List[DiffItem] = []
+
+    for app in selected:
+        adapter = TARGET_REGISTRY[app]
+        pid = effective.per_app[app]
+        if pid == UNMANAGED_VALUE:
+            existing = [p for p in adapter.managed_paths(ctx) if p.is_file() and not p.is_symlink()]
+            if not existing:
+                items.append(DiffItem(app=app, palette_id=pid, action="unchanged", detail="already unmanaged"))
+            else:
+                for p in existing:
+                    if app == "bat" and p.name in ("config", "delta.gitconfig"):
+                        if not p.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER):
+                            continue
+                    items.append(DiffItem(app=app, palette_id=pid, action="remove", path=p, detail="unmanage"))
+            continue
+
+        if not adapter.is_installed(ctx):
+            items.append(DiffItem(app=app, palette_id=pid, action="skipped", detail="not installed"))
+            continue
+
+        pal = catalog.palettes[pid]
+        warns: List[str] = []
+        if app == "ghostty":
+            pairs = [(ctx.ghostty_theme_path, render_ghostty(pal).encode("utf-8"))]
+        elif app == "shell":
+            pairs = [(ctx.shell_palette_path, render_shell(pal).encode("utf-8"))]
+        elif app in ("zed", "sublime", "t3"):
+            try:
+                pairs, _det, _w = render_preview_artifacts(ctx, app, pal, effective.t3_base)
+            except Exception as exc:
+                items.append(DiffItem(app=app, palette_id=pid, action="error", detail=str(exc)))
+                continue
+        else:
+            st = adapter.probe_state(ctx, pal, effective.t3_base, warns)
+            paths = adapter.managed_paths(ctx)
+            first_path = paths[0] if paths else None
+            if st == "synced":
+                items.append(DiffItem(app=app, palette_id=pid, action="unchanged", path=first_path, detail="synced"))
+            elif st.startswith("missing"):
+                items.append(DiffItem(app=app, palette_id=pid, action="create", path=first_path, detail=st))
+            elif st.startswith("drifted"):
+                items.append(DiffItem(app=app, palette_id=pid, action="update", path=first_path, detail=st))
+            elif st.startswith("skipped"):
+                items.append(DiffItem(app=app, palette_id=pid, action="skipped", detail=st))
+            else:
+                items.append(DiffItem(app=app, palette_id=pid, action="error", path=first_path, detail=st))
+            continue
+
+        for path, expected in pairs:
+            st = _bytes_state(path, expected)
+            if st == "synced":
+                items.append(DiffItem(app=app, palette_id=pid, action="unchanged", path=path, detail="synced"))
+            elif st == "missing":
+                items.append(DiffItem(app=app, palette_id=pid, action="create", path=path, detail="new file"))
+            elif st == "drifted":
+                items.append(DiffItem(app=app, palette_id=pid, action="update", path=path, detail="content differs"))
+            else:
+                items.append(DiffItem(app=app, palette_id=pid, action="error", path=path, detail=st))
+    return items
+
+
+@dataclass(frozen=True)
+class TargetExplanation:
+    app: str
+    palette_id: str
+    source: str
+    installed: bool
+    state: str
+    uses_terminal_overrides: bool
+    paths: Tuple[Path, ...]
+    inactive_reason: str = ""
+    embedded_shell_pair: str = ""
+
+
+def explain_targets(
+    ctx: TargetContext,
+    effective: EffectiveSelection,
+    catalog: PaletteCatalog,
+    *,
+    apps: Optional[Iterable[str]] = None,
+) -> List[TargetExplanation]:
+    """Return full provenance, paths, `[terminal]` status, and pair diagnostics per target."""
+    app_set = set(apps) if apps is not None else None
+    selected = list(VALID_APPS) if app_set is None else [a for a in VALID_APPS if a in app_set]
+    rows, _warns = collect_status_diagnostics(ctx, effective, catalog)
+    state_by_app = {r[0]: r[3] for r in rows}
+    shell_pid = effective.per_app["shell"]
+
+    out: List[TargetExplanation] = []
+    for app in selected:
+        adapter = TARGET_REGISTRY[app]
+        pid = effective.per_app[app]
+        src = effective.per_app_source[app]
+        inst = adapter.is_installed(ctx)
+        pal = catalog.get(pid) if pid != UNMANAGED_VALUE else None
+        uses_term = bool(pal and app in ("ghostty", "shell") and pal.has_terminal_overrides)
+        inact = ""
+        if inst and pid != UNMANAGED_VALUE:
+            inact, _ = adapter.detect_inactive(ctx)
+        pair = ""
+        if app in ("vscode", "zed", "t3") and pid != UNMANAGED_VALUE:
+            if shell_pid == UNMANAGED_VALUE:
+                pair = f"host bg ({pid}) + shell (unmanaged)"
+            elif shell_pid != pid:
+                pair = f"host bg ({pid}) + shell ANSI ({shell_pid})"
+            else:
+                pair = f"unified ({pid})"
+        out.append(
+            TargetExplanation(
+                app=app,
+                palette_id=pid,
+                source=src,
+                installed=inst,
+                state=state_by_app.get(app, "unknown"),
+                uses_terminal_overrides=uses_term,
+                paths=tuple(adapter.managed_paths(ctx)),
+                inactive_reason=inact,
+                embedded_shell_pair=pair,
+            )
+        )
+    return out
 
 
 # ─── Status Diagnostics ──────────────────────────────────────────────────────
@@ -1022,8 +1357,9 @@ def collect_status_diagnostics(
     }
     inactive_reasons: Dict[str, str] = {}
     drift_warnings: List[str] = []
+    unmanaged_set = effective.unmanaged_apps()
     for app, (label, path) in drift_labels.items():
-        if not installed.get(app):
+        if app in unmanaged_set or not installed.get(app):
             continue
         reason, parse_warns = _detect_app_inactive(ctx, app)
         drift_warnings.extend(parse_warns)
@@ -1037,8 +1373,11 @@ def collect_status_diagnostics(
     for app in VALID_APPS:
         pid = effective.per_app[app]
         src = effective.per_app_source[app]
+        if pid == UNMANAGED_VALUE:
+            rows.append((app, pid, src, "unmanaged"))
+            continue
         pal = catalog.palettes[pid]
-        state = _probe_target_state(ctx, app, pal, effective.t3_base, warnings)
+        state = TARGET_REGISTRY[app].probe_state(ctx, pal, effective.t3_base, warnings)
         if state == "synced" and app in inactive_reasons:
             state = "inactive"
         rows.append((app, pid, src, state))

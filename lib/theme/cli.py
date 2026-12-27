@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
 from theme.config import (
+    APP_GROUPS,
+    UNMANAGED_VALUE,
     VALID_APPS,
     VALID_APP_SET,
     ConfigError,
@@ -18,11 +20,14 @@ from theme.config import (
     load_state,
     local_config_path,
     materialize_local,
+    pop_history,
+    push_history,
     reset_local_config,
     resolve_effective,
     save_local_config,
     save_seed_config,
     shared_config_path,
+    snapshot_to_doc,
     validate_palette_for_save,
     validate_t3_base_id,
     with_updated_selection,
@@ -50,26 +55,34 @@ from theme.targets import (
     TargetResult,
     apply_effective,
     collect_status_diagnostics,
+    explain_targets,
     is_repo_t3_base,
+    plan_target_diffs,
     resolve_t3_base,
 )
 
 
 def _parse_app_args(raw_apps: Optional[Sequence[str]]) -> Optional[Tuple[str, ...]]:
-    """Parse repeatable and/or comma-separated app names in canonical order."""
+    """Parse repeatable and/or comma-separated app names and groups (`terminal`) in canonical order."""
     if not raw_apps:
         return None
     chosen: List[str] = []
+    valid_choices = list(VALID_APPS) + sorted(APP_GROUPS.keys())
     for item in raw_apps:
         for part in item.split(","):
             name = part.strip().lower()
             if not name:
                 continue
+            if name in APP_GROUPS:
+                for member in APP_GROUPS[name]:
+                    if member not in chosen:
+                        chosen.append(member)
+                continue
             if name not in VALID_APP_SET:
-                close = difflib.get_close_matches(name, VALID_APPS, n=2, cutoff=0.5)
+                close = difflib.get_close_matches(name, valid_choices, n=2, cutoff=0.5)
                 hint = f" — did you mean: {', '.join(close)}?" if close else ""
                 raise ConfigError(
-                    f"unknown app target '{name}'{hint} (valid: {', '.join(VALID_APPS)})"
+                    f"unknown app target '{name}'{hint} (valid: {', '.join(VALID_APPS)}; groups: {', '.join(sorted(APP_GROUPS))})"
                 )
             if name not in chosen:
                 chosen.append(name)
@@ -151,7 +164,8 @@ def _cmd_status(ctx: TargetContext) -> int:
             f"{_style('(repo starter differs — run `theme reset` to match)', _DIM)}"
         )
 
-    t3_pal = catalog.palettes[effective.per_app["t3"]]
+    t3_pid = effective.per_app["t3"]
+    t3_pal = catalog.palettes[t3_pid] if t3_pid in catalog.palettes else catalog.palettes[effective.main_palette]
     res_base_id, _base_data, origin, _bw = resolve_t3_base(ctx, effective.t3_base, t3_pal)
     t3_pad = "      " if _use_color() else ""
     print(f"  T3 UI   {t3_pad}{_style(res_base_id, _CYAN)}  {_style(f'({effective.t3_base_source}, {origin})', _DIM)}")
@@ -168,6 +182,8 @@ def _cmd_status(ctx: TargetContext) -> int:
         src_col = _style(f"{src_txt:<16}", _YELLOW if src == "exception" else _DIM)
         if state == "synced":
             st_col = _style("✓ synced", _GREEN)
+        elif state == "unmanaged":
+            st_col = _style("○ unmanaged", _DIM)
         elif state == "inactive":
             st_col = _style("! inactive", _YELLOW, _BOLD)
         elif state.startswith("missing"):
@@ -207,6 +223,8 @@ def _emit_live_osc_if_tty(
     if mode == "none":
         return
     pal_id = effective.per_app["ghostty"] if mode == "ghostty" else effective.per_app["shell"]
+    if pal_id not in catalog.palettes:
+        return
     seq = build_osc_palette_seq(catalog.palettes[pal_id], mode)
     if not seq:
         return
@@ -238,10 +256,26 @@ def _cmd_set(
         raise ConfigError("cannot combine --all with --app")
 
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-        catalog, seed, local, _effective = _load_state(ctx)
+        catalog, seed, local, cur_eff = _load_state(ctx)
         _assert_local_writable(ctx, local)
-        pal = validate_palette_for_save(palette_id, catalog, shared=False)
 
+        is_unmanaged = palette_id == UNMANAGED_VALUE
+        if is_unmanaged:
+            if apps is None:
+                raise ConfigError(
+                    "'default' (unmanaged mode) requires --app (e.g. 'theme set default --app zed')"
+                )
+            pal = None
+        else:
+            pal = validate_palette_for_save(palette_id, catalog, shared=False)
+
+        push_history(
+            ctx.xdg_state_home,
+            ctx.repo_root,
+            local,
+            local_existed=cur_eff.local_exists,
+            label=f"set {palette_id}",
+        )
         base_local = materialize_local(seed, local)
         if apps is None:
             new_local = with_updated_selection(
@@ -255,10 +289,12 @@ def _cmd_set(
         save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
         effective = resolve_effective(seed, new_local, catalog, local_exists=True)
 
-        sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
+        sw = (_format_palette_swatches(pal, compact=True) + " ") if (pal and _use_color()) else ""
         if apps is None:
             suffix = " (all apps)" if clear_all_exceptions else ""
             print(f"{_style('Main theme', _BOLD)} → {sw}{_style(palette_id, _BOLD)}{suffix}")
+        elif is_unmanaged:
+            print(f"{_style(', '.join(apps), _BOLD)} → {_style('App default (unmanaged)', _DIM)}")
         else:
             print(f"{_style(', '.join(apps), _BOLD)} → {sw}{_style(palette_id, _BOLD)}")
 
@@ -273,8 +309,15 @@ def _cmd_follow(ctx: TargetContext, apps: Optional[Tuple[str, ...]], follow_all:
         raise ConfigError("specify one or more apps (e.g. 'theme follow shell') or --all")
 
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-        catalog, seed, local, _effective = _load_state(ctx)
+        catalog, seed, local, cur_eff = _load_state(ctx)
         _assert_local_writable(ctx, local)
+        push_history(
+            ctx.xdg_state_home,
+            ctx.repo_root,
+            local,
+            local_existed=cur_eff.local_exists,
+            label="follow",
+        )
         if follow_all:
             new_local = with_updated_selection(local, clear_apps=True)
             apply_apps = None
@@ -303,6 +346,15 @@ def _cmd_follow(ctx: TargetContext, apps: Optional[Tuple[str, ...]], follow_all:
 
 def _cmd_reset(ctx: TargetContext) -> int:
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
+        _cat0, _seed0, local0, eff0 = _load_state(ctx)
+        if eff0.local_exists and not local0.malformed:
+            push_history(
+                ctx.xdg_state_home,
+                ctx.repo_root,
+                local0,
+                local_existed=True,
+                label="reset",
+            )
         removed = reset_local_config(ctx.xdg_config_home, ctx.repo_root)
         catalog, _seed, _local, effective = _load_state(ctx)
         lpath = _short_path(local_config_path(ctx.xdg_config_home), ctx.home)
@@ -375,13 +427,21 @@ def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
                     f"t3_base '{base_id}' not found in t3/themes/ or {ctx.t3_themes_dir}"
                 )
         # Validate base JSON + composition before persisting to theme.toml
-        t3_pal = catalog.palettes[effective_cur.per_app["t3"]]
+        t3_pid = effective_cur.per_app["t3"]
+        t3_pal = catalog.palettes[t3_pid] if t3_pid in catalog.palettes else catalog.palettes[effective_cur.main_palette]
         res_id, base_data, _origin, resolve_warns = resolve_t3_base(ctx, base_id, t3_pal)
         if res_id != base_id or resolve_warns:
             detail = resolve_warns[0] if resolve_warns else f"t3_base '{base_id}' could not be loaded"
             raise ConfigError(detail)
         render_t3(t3_pal, base_data, base_id)
 
+        push_history(
+            ctx.xdg_state_home,
+            ctx.repo_root,
+            local,
+            local_existed=effective_cur.local_exists,
+            label=f"t3-base {base_id}",
+        )
         base_local = materialize_local(seed, local)
         new_local = with_updated_selection(base_local, t3_base=base_id)
         save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
@@ -466,38 +526,39 @@ def _cmd_lint(
     # Also check effective mixed pairs: embedded terminals (vscode, zed, t3) pair host bg with shell ANSI
     if not palette_ids:
         shell_pid = effective.per_app["shell"]
-        shell_pal = catalog.palettes[shell_pid]
-        pair_issues = []
-        for host_app in ("vscode", "zed", "t3"):
-            host_pid = effective.per_app[host_app]
-            if host_pid == shell_pid:
-                continue
-            host_pal = catalog.palettes[host_pid]
-            p_issues = lint_palette(
-                shell_pal,
-                bg_override=host_pal.ui["bg"],
-                use_terminal=not raw_ansi,
-            )
-            pair_issues.append((host_app, host_pid, shell_pid, p_issues))
-        if pair_issues:
-            print("")
-            print(_style("Embedded terminal pairs (shell ANSI × host bg)", _BOLD))
-            for host_app, host_pid, sh_pid, p_issues in pair_issues:
-                pair_lbl = f"{host_app}({host_pid}) + shell({sh_pid})"
-                if not p_issues:
-                    print(f"  {_style('✓', _GREEN)} {pair_lbl:<44} {_style('clean', _GREEN)}")
-                else:
-                    has_err = any(i.severity == "error" for i in p_issues)
-                    icon = _style("✗", _RED, _BOLD) if has_err else _style("!", _YELLOW, _BOLD)
-                    print(f"  {icon} {pair_lbl:<44} {len(p_issues)} issue(s)")
-                    for issue in p_issues:
-                        if issue.severity == "error":
-                            err_count += 1
-                            col = _RED
-                        else:
-                            warn_count += 1
-                            col = _YELLOW
-                        print(f"      {_style(issue.severity, col)} [{issue.code}] {issue.message}")
+        if shell_pid in catalog.palettes:
+            shell_pal = catalog.palettes[shell_pid]
+            pair_issues = []
+            for host_app in ("vscode", "zed", "t3"):
+                host_pid = effective.per_app[host_app]
+                if host_pid == shell_pid or host_pid not in catalog.palettes:
+                    continue
+                host_pal = catalog.palettes[host_pid]
+                p_issues = lint_palette(
+                    shell_pal,
+                    bg_override=host_pal.ui["bg"],
+                    use_terminal=not raw_ansi,
+                )
+                pair_issues.append((host_app, host_pid, shell_pid, p_issues))
+            if pair_issues:
+                print("")
+                print(_style("Embedded terminal pairs (shell ANSI × host bg)", _BOLD))
+                for host_app, host_pid, sh_pid, p_issues in pair_issues:
+                    pair_lbl = f"{host_app}({host_pid}) + shell({sh_pid})"
+                    if not p_issues:
+                        print(f"  {_style('✓', _GREEN)} {pair_lbl:<44} {_style('clean', _GREEN)}")
+                    else:
+                        has_err = any(i.severity == "error" for i in p_issues)
+                        icon = _style("✗", _RED, _BOLD) if has_err else _style("!", _YELLOW, _BOLD)
+                        print(f"  {icon} {pair_lbl:<44} {len(p_issues)} issue(s)")
+                        for issue in p_issues:
+                            if issue.severity == "error":
+                                err_count += 1
+                                col = _RED
+                            else:
+                                warn_count += 1
+                                col = _YELLOW
+                            print(f"      {_style(issue.severity, col)} [{issue.code}] {issue.message}")
 
     print("")
     if err_count == 0 and warn_count == 0:
@@ -507,6 +568,133 @@ def _cmd_lint(
     print(_style(summary, _RED if err_count else _YELLOW, _BOLD))
     if err_count > 0 or (strict and warn_count > 0):
         return 1
+    return 0
+
+
+def _cmd_undo(ctx: TargetContext) -> int:
+    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
+        entry = pop_history(ctx.xdg_state_home, ctx.repo_root)
+        if entry is None:
+            print(_style("Nothing to undo (history is empty).", _DIM))
+            return 0
+        prev_doc, existed = snapshot_to_doc(entry)
+        if existed and not prev_doc.is_empty():
+            save_local_config(ctx.xdg_config_home, ctx.repo_root, prev_doc)
+        else:
+            reset_local_config(ctx.xdg_config_home, ctx.repo_root)
+
+        catalog, _seed, _local, effective = _load_state(ctx)
+        pal = catalog.palettes[effective.main_palette]
+        sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
+        lbl = f" (before {entry.get('label')})" if entry.get("label") else ""
+        print(f"{_style('Undid change', _BOLD)}{lbl} → {sw}{_style(effective.main_palette, _BOLD)}")
+        _print_warnings(effective.warnings, indent="  ", home=ctx.home)
+        results = apply_effective(ctx, effective, catalog)
+        _emit_live_osc_if_tty(effective, catalog, results)
+        return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
+
+
+def _cmd_diff(ctx: TargetContext, apps: Optional[Tuple[str, ...]]) -> int:
+    catalog, _seed, _local, effective = _load_state(ctx)
+    _print_warnings(effective.warnings, home=ctx.home)
+    items = plan_target_diffs(ctx, effective, catalog, apps=apps)
+    print(_style("Theme dry-run diff", _BOLD))
+    changes = 0
+    errors = 0
+    for it in items:
+        p_txt = _short_path(it.path, ctx.home) if it.path else it.detail
+        if it.action == "create":
+            changes += 1
+            sym = _style("+", _GREEN, _BOLD)
+            tag = _style("create   ", _GREEN)
+        elif it.action == "update":
+            changes += 1
+            sym = _style("~", _YELLOW, _BOLD)
+            tag = _style("update   ", _YELLOW)
+        elif it.action == "remove":
+            changes += 1
+            sym = _style("-", _RED, _BOLD)
+            tag = _style("remove   ", _RED)
+        elif it.action == "error":
+            errors += 1
+            sym = _style("✗", _RED, _BOLD)
+            tag = _style("error    ", _RED, _BOLD)
+        elif it.action == "skipped":
+            sym = _style("·", _DIM)
+            tag = _style("skipped  ", _DIM)
+        else:
+            sym = _style("✓", _GREEN)
+            tag = _style("unchanged", _DIM)
+        print(f"  {sym} {it.app:<8} {it.palette_id:<24} {tag}  {_style(p_txt, _DIM)}")
+    print("")
+    if errors:
+        print(_style(f"{changes} pending change(s), {errors} error(s).", _RED, _BOLD))
+        return 1
+    if changes == 0:
+        print(_style("Already synced — 0 file changes needed.", _GREEN))
+    else:
+        print(_style(f"{changes} pending file change(s) (run 'theme apply' to converge).", _YELLOW, _BOLD))
+    return 0
+
+
+def _cmd_explain(ctx: TargetContext, apps: Optional[Tuple[str, ...]]) -> int:
+    catalog, _seed, _local, effective = _load_state(ctx)
+    _print_warnings(effective.warnings, home=ctx.home)
+    exps = explain_targets(ctx, effective, catalog, apps=apps)
+    print(_style("Theme provenance & artifacts", _BOLD))
+    for ex in exps:
+        pal = catalog.get(ex.palette_id)
+        sw = (_format_palette_swatches(pal, compact=True) + " ") if (pal and _use_color()) else ""
+        src_lbl = _friendly_source(ex.source)
+        term_tag = _style(" [terminal]", _CYAN) if ex.uses_terminal_overrides else ""
+        print(f"  {_style(ex.app, _BOLD):<16} {sw}{_style(ex.palette_id, _BOLD)}  ({_style(src_lbl, _DIM)}, {ex.state}){term_tag}")
+        if ex.paths:
+            joined = ", ".join(_short_path(p, ctx.home) for p in ex.paths)
+            print(f"      {_style('files:', _DIM)} {joined}")
+        if ex.embedded_shell_pair:
+            print(f"      {_style('term :', _DIM)} {ex.embedded_shell_pair}")
+        if ex.inactive_reason:
+            print(f"      {_style('note :', _YELLOW)} {ex.inactive_reason}")
+    return 0
+
+
+def _cmd_import(
+    ctx: TargetContext,
+    *,
+    source_path: str,
+    palette_id: Optional[str],
+    name: Optional[str],
+    force: bool,
+    dry_run: bool,
+) -> int:
+    from theme.importer import ImportError_, import_palette_file
+
+    try:
+        pal, dest, fmt, issues = import_palette_file(
+            Path(source_path).expanduser(),
+            xdg_config_home=ctx.xdg_config_home,
+            repo_root=ctx.repo_root,
+            palette_id=palette_id,
+            name=name,
+            force=force,
+            dry_run=dry_run,
+        )
+    except ImportError_ as exc:
+        raise ConfigError(str(exc)) from exc
+
+    sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
+    action = "Validated (dry-run)" if dry_run else "Imported"
+    print(f"{_style('✓', _GREEN, _BOLD)} {action} {sw}{_style(pal.id, _BOLD)} ({pal.name}) from {fmt}")
+    print(f"  {_style('path:', _DIM)} {_short_path(dest, ctx.home)}")
+    if not issues:
+        print(f"  {_style('lint:', _GREEN)} clean (all ANSI contrast & hue checks passed)")
+    else:
+        print(f"  {_style('lint:', _YELLOW)} {len(issues)} issue(s) — consider adding a [terminal] table:")
+        for issue in issues:
+            col = _RED if issue.severity == "error" else _YELLOW
+            print(f"      {_style(issue.severity, col)} [{issue.code}] {issue.message}")
+    if not dry_run:
+        print(_style(f"  run 'theme set {pal.id}' or 'theme' to try it out", _DIM))
     return 0
 
 
@@ -570,7 +758,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(
         dest="cmd",
-        metavar="{pick,set,follow,reset,seed,apply,list,status,lint,verify,index,t3-base}",
+        metavar="{pick,set,follow,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,t3-base}",
     )
 
     p_pick = sub.add_parser("pick", help="Open interactive full-window theme switcher (default)")
@@ -583,8 +771,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_set.add_argument("--all", dest="all_apps", action="store_true", help="Set main theme and clear all exceptions")
 
     p_follow = sub.add_parser("follow", help="Make app(s) follow the main theme again")
-    p_follow.add_argument("apps", nargs="*", metavar="APP", help="App name(s) to make follow main")
+    p_follow.add_argument("apps", nargs="*", metavar="APP", help="App name(s) or group ('terminal') to make follow main")
     p_follow.add_argument("--all", dest="all_apps", action="store_true", help="Make all apps follow main")
+
+    sub.add_parser("undo", help="Revert the previous theme change from local history")
 
     sub.add_parser("reset", help="Remove ~/.config/dot/theme.toml and follow repo seed")
 
@@ -594,8 +784,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_seed.add_argument("--t3-base", help="Set starter T3 UI base theme (in t3/themes/ or 'default')")
 
     p_apply = sub.add_parser("apply", help="Re-render generated theme files without changing config")
-    p_apply.add_argument("--app", action="append", metavar="APP[,APP...]", help="Apply only specific app(s)")
+    p_apply.add_argument("--app", action="append", metavar="APP[,APP...]", help="Apply only specific app(s) or group ('terminal')")
     p_apply.add_argument("-v", "--verbose", action="store_true", help="Show per-target output file paths")
+
+    p_diff = sub.add_parser("diff", help="Dry-run preview of files that 'theme apply' would create, update, or remove")
+    p_diff.add_argument("--app", action="append", metavar="APP[,APP...]", help="Limit diff to specific app(s) or group ('terminal')")
+
+    p_explain = sub.add_parser("explain", help="Show per-app palette provenance, artifact paths, and embedded-terminal pairs")
+    p_explain.add_argument("--app", action="append", metavar="APP[,APP...]", help="Limit explain to specific app(s) or group ('terminal')")
 
     p_list = sub.add_parser("list", help="List available built-in and private palettes")
     p_list.add_argument("--swatch", action="store_true", help="Show inline color swatches (default in a terminal)")
@@ -611,6 +807,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_lint.add_argument("--palette", action="append", metavar="ID", help="Lint only specific palette ID(s)")
     p_lint.add_argument("--raw-ansi", action="store_true", help="Audit raw upstream [ansi] ignoring [terminal] overrides")
     p_lint.add_argument("--strict", action="store_true", help="Exit non-zero on warnings as well as errors")
+
+    p_import = sub.add_parser(
+        "import",
+        help="Import a VS Code JSON, iTerm2 .itermcolors, Ghostty, or Zed theme into ~/.config/dot/palettes/",
+    )
+    p_import.add_argument("file", help="Path to source theme file (.json, .itermcolors, Ghostty config)")
+    p_import.add_argument("--id", dest="palette_id", help="Palette slug ID (defaults to slugified theme name)")
+    p_import.add_argument("--name", help="Display name override")
+    p_import.add_argument("--force", action="store_true", help="Overwrite an existing private palette with the same ID")
+    p_import.add_argument("--dry-run", action="store_true", help="Validate and lint without writing to disk")
 
     p_verify = sub.add_parser(
         "verify",
@@ -689,6 +895,21 @@ def main(
                 ctx,
                 apps=_parse_app_args(getattr(args, "app", None)),
                 verbose=getattr(args, "verbose", False),
+            )
+        if cmd == "diff":
+            return _cmd_diff(ctx, apps=_parse_app_args(getattr(args, "app", None)))
+        if cmd == "explain":
+            return _cmd_explain(ctx, apps=_parse_app_args(getattr(args, "app", None)))
+        if cmd == "undo":
+            return _cmd_undo(ctx)
+        if cmd == "import":
+            return _cmd_import(
+                ctx,
+                source_path=args.file,
+                palette_id=args.palette_id,
+                name=args.name,
+                force=args.force,
+                dry_run=args.dry_run,
             )
         if cmd == "set":
             return _cmd_set(

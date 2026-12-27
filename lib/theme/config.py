@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import difflib
+import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
 
 from theme.io_safety import safe_atomic_write, safe_unlink
 from theme.palettes import SLUG_RE, T3_ID_RE, Palette, PaletteCatalog, load_catalog, load_toml_file
@@ -20,6 +22,11 @@ VALID_APPS: Tuple[str, ...] = (
     "t3",
 )
 VALID_APP_SET = frozenset(VALID_APPS)
+APP_GROUPS: Mapping[str, Tuple[str, ...]] = {
+    "terminal": ("ghostty", "shell"),
+}
+UNMANAGED_VALUE = "default"
+HISTORY_MAX_ENTRIES = 20
 FALLBACK_PALETTE_ID = "monokai-pro"
 DEFAULT_T3_BASE = "t3-clawd-custom"
 RESERVED_T3_BASE_IDS = frozenset({"global-theme", "dot-active", "system", "light", "dark"})
@@ -50,9 +57,9 @@ class SelectionDoc:
 class EffectiveSelection:
     main_palette: str                  # resolved main theme (guaranteed in catalog)
     main_source: str                   # "local" | "seed" | "fallback"
-    per_app: Mapping[str, str]         # app -> resolved palette_id (guaranteed in catalog)
-    per_app_source: Mapping[str, str]  # app -> "main" | "exception" | "fallback"
-    exceptions: Mapping[str, str]      # app -> explicit local exception palette_id
+    per_app: Mapping[str, str]         # app -> resolved palette_id (in catalog) or UNMANAGED_VALUE ("default")
+    per_app_source: Mapping[str, str]  # app -> "main" | "exception" | "unmanaged" | "fallback"
+    exceptions: Mapping[str, str]      # app -> explicit local exception palette_id (or "default")
     t3_base: str                       # resolved t3_base id ("default" or valid slug)
     t3_base_source: str                # "local" | "seed" | "builtin"
     seed: SelectionDoc
@@ -64,6 +71,10 @@ class EffectiveSelection:
     def following_apps(self) -> Tuple[str, ...]:
         """Apps that follow the main theme (not listed in local [apps] exceptions)."""
         return tuple(a for a in VALID_APPS if a not in self.exceptions)
+
+    def unmanaged_apps(self) -> FrozenSet[str]:
+        """Apps explicitly pinned to `default` (unmanaged by bin/theme)."""
+        return frozenset(a for a, v in self.per_app.items() if v == UNMANAGED_VALUE)
 
 
 def validate_slug(value: str, label: str) -> str:
@@ -246,7 +257,11 @@ def resolve_effective(
     for app in VALID_APPS:
         if app in local_apps:
             exc_id = local_apps[app]
-            if exc_id not in catalog.palettes:
+            if exc_id == UNMANAGED_VALUE:
+                per_app[app] = UNMANAGED_VALUE
+                per_app_source[app] = "unmanaged"
+                resolved_exceptions[app] = UNMANAGED_VALUE
+            elif exc_id not in catalog.palettes:
                 if exc_id not in missing_warned:
                     warnings.append(
                         f"palette '{exc_id}' for {app} not found; falling back to '{main_palette}'"
@@ -448,3 +463,101 @@ def validate_palette_for_save(
                 f"cannot save '{palette_id}' to repo seed while a private overlay shadows it on this machine"
             )
     return pal
+
+
+# ─── Undo History (`~/.local/state/dot/theme-history.json`) ──────────────────
+
+
+def history_path(xdg_state_home: Path) -> Path:
+    return xdg_state_home / "dot" / "theme-history.json"
+
+
+def _doc_to_snapshot(doc: SelectionDoc, *, local_existed: bool, label: str = "") -> Dict[str, Any]:
+    return {
+        "ts": int(time.time()),
+        "label": label,
+        "local_existed": bool(local_existed),
+        "default": doc.default,
+        "t3_base": doc.t3_base,
+        "apps": [[k, v] for k, v in doc.apps],
+    }
+
+
+def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
+    apps_raw = entry.get("apps") or []
+    apps: List[Tuple[str, str]] = []
+    if isinstance(apps_raw, list):
+        for pair in apps_raw:
+            if (
+                isinstance(pair, (list, tuple))
+                and len(pair) == 2
+                and isinstance(pair[0], str)
+                and isinstance(pair[1], str)
+                and pair[0] in VALID_APP_SET
+                and SLUG_RE.fullmatch(pair[1])
+            ):
+                apps.append((pair[0], pair[1]))
+    doc = SelectionDoc(
+        default=entry.get("default") if isinstance(entry.get("default"), str) else None,
+        t3_base=entry.get("t3_base") if isinstance(entry.get("t3_base"), str) else None,
+        apps=tuple(apps),
+    )
+    return doc, bool(entry.get("local_existed", not doc.is_empty()))
+
+
+def peek_history(xdg_state_home: Path) -> List[Dict[str, Any]]:
+    path = history_path(xdg_state_home)
+    if not path.is_file() or path.is_symlink():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            return [e for e in raw if isinstance(e, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def push_history(
+    xdg_state_home: Path,
+    repo_root: Path,
+    doc: SelectionDoc,
+    *,
+    local_existed: bool,
+    label: str = "",
+) -> None:
+    if doc.malformed:
+        return
+    entries = peek_history(xdg_state_home)
+    snap = _doc_to_snapshot(doc, local_existed=local_existed, label=label)
+    if entries:
+        top = entries[-1]
+        if (
+            top.get("local_existed") == snap["local_existed"]
+            and top.get("default") == snap["default"]
+            and top.get("t3_base") == snap["t3_base"]
+            and top.get("apps") == snap["apps"]
+        ):
+            return
+    entries.append(snap)
+    entries = entries[-HISTORY_MAX_ENTRIES:]
+    safe_atomic_write(
+        history_path(xdg_state_home),
+        (json.dumps(entries, indent=2) + "\n").encode("utf-8"),
+        repo_root=repo_root,
+        mode=0o600,
+    )
+
+
+def pop_history(xdg_state_home: Path, repo_root: Path) -> Optional[Dict[str, Any]]:
+    entries = peek_history(xdg_state_home)
+    if not entries:
+        return None
+    entry = entries.pop()
+    safe_atomic_write(
+        history_path(xdg_state_home),
+        (json.dumps(entries, indent=2) + "\n").encode("utf-8"),
+        repo_root=repo_root,
+        mode=0o600,
+    )
+    return entry

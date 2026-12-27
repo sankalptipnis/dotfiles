@@ -15,12 +15,14 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from theme.config import (
+    UNMANAGED_VALUE,
     VALID_APPS,
     EffectiveSelection,
     SelectionDoc,
     load_state,
     local_config_path,
     materialize_local,
+    push_history,
     resolve_effective,
     save_local_config,
     with_updated_selection,
@@ -236,7 +238,10 @@ class PreviewTransaction:
         for app in active_live:
             if not installed.get(app):
                 continue
-            pal = catalog.palettes[effective.per_app[app]]
+            pid = effective.per_app[app]
+            if pid == UNMANAGED_VALUE:
+                continue
+            pal = catalog.palettes[pid]
             try:
                 artifacts, _detail, _warns = render_preview_artifacts(self.ctx, app, pal, effective.t3_base)
             except (RenderError, ThemeIOError, ValueError, OSError) as exc:
@@ -334,6 +339,8 @@ def parse_key_bytes(raw: bytes) -> str:
         return "end"
     if raw == b"?":
         return "help"
+    if raw == b"u":
+        return "unmanage"
     if len(raw) == 1 and b"0" <= raw <= b"7":
         return f"tab:{raw[0] - ord('0')}"
     if raw == b"q":
@@ -428,7 +435,11 @@ def run_picker(
         catalog, seed, local, initial_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
         ordered_ids = catalog.ordered_ids()
         installed_apps = detect_installed_apps(ctx)
-        inactive_apps = detect_inactive_apps(ctx, installed=installed_apps)
+        inactive_apps = detect_inactive_apps(
+            ctx,
+            installed=installed_apps,
+            unmanaged=initial_eff.unmanaged_apps(),
+        )
         tab_idx = TABS.index(app) if app in TABS else 0
         draft_local = materialize_local(seed, local)
         draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
@@ -457,7 +468,8 @@ def run_picker(
         cursor = _default_cursor_for_tab(tab_idx)
 
         all_live_apps: Tuple[str, ...] = () if no_live else tuple(a for a in VALID_APPS if a in LIVE_PREVIEW_APPS)
-        pre_pick_shell_palette = catalog.palettes[initial_eff.per_app["shell"]]
+        sh_init = initial_eff.per_app["shell"]
+        pre_pick_shell_palette = catalog.palettes[sh_init] if sh_init in catalog.palettes else None
         tx = PreviewTransaction(ctx=ctx, live_apps=all_live_apps)
         if all_live_apps:
             tx.capture_initial()
@@ -488,6 +500,7 @@ def run_picker(
         error_msg: Optional[str] = None
         notice_msg: Optional[str] = None
         live_shell_scheme = load_live_shell_scheme(ctx.repo_root)
+        cur_tab_unmanaged = False
         pending_preview_at: Optional[float] = None
         osc_touched = False
         last_osc_mode = "none"
@@ -534,8 +547,9 @@ def run_picker(
 
             term_mode = detect_osc_mode(env_map, VALID_APPS)
             if term_mode != "none":
-                if draft_eff.per_app[term_mode] != initial_eff.per_app[term_mode]:
-                    osc_pal = catalog.palettes[draft_eff.per_app[term_mode]]
+                draft_pid = draft_eff.per_app[term_mode]
+                if draft_pid != initial_eff.per_app[term_mode] and draft_pid in catalog.palettes:
+                    osc_pal = catalog.palettes[draft_pid]
                     _safe_write_tty(out_stream, build_osc_palette_seq(osc_pal, term_mode))
                     osc_touched = True
                     last_osc_mode = term_mode
@@ -560,20 +574,22 @@ def run_picker(
                 error_msg = errs[0]
 
             cur_osc = detect_osc_mode(env_map, target_apps)
-            if cur_osc != "none":
+            if cur_osc != "none" and cand_eff.per_app[cur_osc] in catalog.palettes:
                 osc_pal = catalog.palettes[cand_eff.per_app[cur_osc]]
                 _safe_write_tty(out_stream, build_osc_palette_seq(osc_pal, cur_osc))
                 osc_touched = True
                 last_osc_mode = cur_osc
 
         def _switch_tab(new_idx: int) -> None:
-            nonlocal tab_idx, cursor, notice_msg
+            nonlocal tab_idx, cursor, notice_msg, cur_tab_unmanaged
             if new_idx == tab_idx:
                 return
             notice_msg = None
             _sync_preview_to_draft()
             tab_idx = new_idx
             cursor = _default_cursor_for_tab(tab_idx)
+            cur_tab = TABS[tab_idx]
+            cur_tab_unmanaged = bool(cur_tab is not None and draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE)
 
         def _rollback_all() -> List[str]:
             nonlocal osc_touched, last_osc_mode
@@ -704,6 +720,23 @@ def run_picker(
                         notice_msg = f"Staged {cur_tab} → follow main ({draft_eff.main_palette}) · press Enter to apply"
                     else:
                         notice_msg = f"Staged {cur_tab} → {chosen} · keep browsing or press Enter to apply"
+                elif key == "unmanage":
+                    cur_tab = TABS[tab_idx]
+                    if cur_tab is None:
+                        notice_msg = "Switch to an app tab (←/→ or 1–7) to set App default (unmanaged)"
+                    else:
+                        if draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE:
+                            draft_local = with_updated_selection(draft_local, app=cur_tab, unset=True)
+                            draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
+                            cur_tab_unmanaged = False
+                            _sync_preview_to_draft()
+                            notice_msg = f"Staged {cur_tab} → follow main ({draft_eff.main_palette})"
+                        else:
+                            draft_local = with_updated_selection(draft_local, palette_id=UNMANAGED_VALUE, app=cur_tab)
+                            draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
+                            cur_tab_unmanaged = True
+                            _sync_preview_to_draft()
+                            notice_msg = f"Staged {cur_tab} → App default (unmanaged) · press Enter to apply"
                 elif key == "unstage":
                     cur_tab = TABS[tab_idx]
                     staged_now = _compute_staged_tabs(draft_eff)
@@ -740,8 +773,10 @@ def run_picker(
                     action = "cancel"
                     break
 
-                if cursor != prev_cursor and not no_live:
-                    pending_preview_at = time.monotonic() + DEBOUNCE_SECONDS
+                if cursor != prev_cursor:
+                    cur_tab_unmanaged = False
+                    if not no_live:
+                        pending_preview_at = time.monotonic() + DEBOUNCE_SECONDS
         finally:
             if is_real_tty:
                 _safe_write_tty(out_stream, "\x1b[?25h\x1b[?1049l")
@@ -775,12 +810,24 @@ def run_picker(
         # Commit accumulated staged changes + current tab choice (rollback if local save fails!)
         tab_app = TABS[tab_idx]
         chosen_item = _items_for_tab(ordered_ids, tab_app)[cursor]
-        final_local, cur_target_apps = _candidate_local_and_apps(draft_local, draft_eff, tab_idx, cursor)
+        if cur_tab_unmanaged and tab_app is not None:
+            final_local = draft_local
+            cur_target_apps: Tuple[str, ...] = (tab_app,)
+        else:
+            final_local, cur_target_apps = _candidate_local_and_apps(draft_local, draft_eff, tab_idx, cursor)
         preview_eff = resolve_effective(seed, final_local, catalog, local_exists=True)
         final_changes = _compute_staged_tabs(preview_eff)
 
         try:
             if final_changes or initial_eff.local_exists:
+                if final_changes:
+                    push_history(
+                        ctx.xdg_state_home,
+                        ctx.repo_root,
+                        local,
+                        local_existed=initial_eff.local_exists,
+                        label="pick",
+                    )
                 save_local_config(ctx.xdg_config_home, ctx.repo_root, final_local)
                 final_eff = resolve_effective(
                     seed,
@@ -852,14 +899,14 @@ def run_picker(
 
         # Reconcile terminal OSC to the effective committed terminal palette
         final_osc = detect_osc_mode(env_map, apply_apps)
-        if final_osc == "ghostty":
+        if final_osc == "ghostty" and final_eff.per_app["ghostty"] in catalog.palettes:
             eff_ghostty = catalog.palettes[final_eff.per_app["ghostty"]]
             ghostty_res = next((r for r in results if r.app == "ghostty"), None)
             if ghostty_res is not None and not ghostty_res.hints:
                 _safe_write_tty(out_stream, build_osc_reset_seq("ghostty"))
             elif osc_touched:
                 _safe_write_tty(out_stream, build_osc_palette_seq(eff_ghostty, "ghostty"))
-        elif final_osc == "shell":
+        elif final_osc == "shell" and final_eff.per_app["shell"] in catalog.palettes:
             eff_shell = catalog.palettes[final_eff.per_app["shell"]]
             _safe_write_tty(out_stream, build_osc_palette_seq(eff_shell, "shell"))
         elif osc_touched and last_osc_mode != "none":
@@ -869,6 +916,8 @@ def run_picker(
             )
 
         def _fmt_pal(pid: str) -> str:
+            if pid == UNMANAGED_VALUE:
+                return style("App default (unmanaged)", DIM)
             pal = catalog.palettes[pid]
             sw = (format_palette_swatches(pal, compact=True) + " ") if use_color() else ""
             return f"{sw}{style(pid, BOLD)}"

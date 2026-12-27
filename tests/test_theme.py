@@ -2048,5 +2048,213 @@ class PhaseBShellAndLintTests(unittest.TestCase):
             self.assertIn("ansi-blue-hue", buf_raw.getvalue())
 
 
+class PhaseC1ArchitectureAndWorkflowTests(unittest.TestCase):
+    def test_target_registry_and_terminal_group(self) -> None:
+        from theme.targets import TARGET_REGISTRY
+
+        self.assertEqual(tuple(TARGET_REGISTRY.keys()), VALID_APPS)
+
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                rc = theme_main(["set", "classic", "--app", "terminal"], ctx=ctx)
+            self.assertEqual(rc, 0)
+            local, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(local.apps_dict().get("ghostty"), "classic")
+            self.assertEqual(local.apps_dict().get("shell"), "classic")
+
+            # Follow terminal clears both ghostty and shell
+            with mock.patch("sys.stdout", io.StringIO()):
+                rc2 = theme_main(["follow", "terminal"], ctx=ctx)
+            self.assertEqual(rc2, 0)
+            local2, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertNotIn("ghostty", local2.apps_dict())
+            self.assertNotIn("shell", local2.apps_dict())
+
+    def test_app_default_unmanaged_mode_and_picker_u_key(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            ctx.zed_settings_path.parent.mkdir(parents=True, exist_ok=True)
+            ctx.zed_settings_path.write_text('{"theme":{"dark":"One Dark"}}', encoding="utf-8")
+
+            # Cannot set Main to 'default'
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err):
+                self.assertEqual(theme_main(["set", "default"], ctx=ctx), 1)
+            self.assertIn("requires --app", err.getvalue())
+
+            # First apply dracula to zed -> writes zed theme file
+            with mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(theme_main(["set", "dracula", "--app", "zed"], ctx=ctx), 0)
+            self.assertTrue(ctx.zed_theme_path.is_file())
+
+            # Now set zed to 'default' (unmanaged) -> removes generated theme file & silences inactive!
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                self.assertEqual(theme_main(["set", "default", "--app", "zed"], ctx=ctx), 0)
+            self.assertFalse(ctx.zed_theme_path.exists())
+            self.assertIn("App default (unmanaged)", buf.getvalue())
+
+            st_buf = io.StringIO()
+            with mock.patch("sys.stdout", st_buf):
+                self.assertEqual(theme_main(["status"], ctx=ctx), 0)
+            st_out = st_buf.getvalue()
+            self.assertIn("unmanaged", st_out)
+            self.assertNotIn("select 'Global Theme' in Zed", st_out)
+
+            # Picker `u` key toggles unmanaged on an app tab
+            self.assertEqual(parse_key_bytes(b"u"), "unmanage")
+            keys = iter(["tab:2", "unmanage", "enter"])
+            with mock.patch("sys.stdout", io.StringIO()):
+                rc_p = run_picker(
+                    ctx,
+                    stdout=io.StringIO(),
+                    env={"TERM": "xterm-256color"},
+                    read_key_fn=lambda _fd, _to: next(keys, "cancel"),
+                )
+            self.assertEqual(rc_p, 0)
+            loc_after, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(loc_after.apps_dict().get("shell"), "default")
+
+    def test_undo_diff_and_explain_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            # Diff on fresh env shows creates without writing anything
+            d_buf = io.StringIO()
+            with mock.patch("sys.stdout", d_buf):
+                rc_d = theme_main(["diff", "--app", "shell"], ctx=ctx)
+            self.assertEqual(rc_d, 0)
+            self.assertIn("create", d_buf.getvalue())
+            self.assertFalse(ctx.shell_palette_path.exists())
+
+            # Set main to dracula, then classic, then undo -> back to dracula -> undo -> back to repo seed
+            with mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(theme_main(["set", "dracula"], ctx=ctx), 0)
+                self.assertEqual(theme_main(["set", "classic", "--app", "terminal"], ctx=ctx), 0)
+
+            # Explain shows provenance, [terminal] / files / embedded pair
+            e_buf = io.StringIO()
+            with mock.patch("sys.stdout", e_buf):
+                self.assertEqual(theme_main(["explain"], ctx=ctx), 0)
+            e_out = e_buf.getvalue()
+            self.assertIn("own theme", e_out)
+            self.assertIn("host bg (dracula) + shell ANSI (classic)", e_out)
+
+            # Undo 1: reverts terminal exception back to dracula everywhere
+            u1 = io.StringIO()
+            with mock.patch("sys.stdout", u1):
+                self.assertEqual(theme_main(["undo"], ctx=ctx), 0)
+            loc1, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(loc1.default, "dracula")
+            self.assertEqual(loc1.apps_dict(), {})
+
+            # Undo 2: reverts initial set dracula -> removes local theme.toml (back to repo seed)
+            u2 = io.StringIO()
+            with mock.patch("sys.stdout", u2):
+                self.assertEqual(theme_main(["undo"], ctx=ctx), 0)
+            self.assertFalse(local_config_path(ctx.xdg_config_home).exists())
+
+            # Undo 3: empty history is graceful no-op
+            u3 = io.StringIO()
+            with mock.patch("sys.stdout", u3):
+                self.assertEqual(theme_main(["undo"], ctx=ctx), 0)
+            self.assertIn("Nothing to undo", u3.getvalue())
+
+    def test_import_all_four_formats(self) -> None:
+        import plistlib
+
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            src_dir = Path(td) / "imports"
+            src_dir.mkdir()
+
+            # 1) Ghostty config
+            g_file = src_dir / "nordic-night"
+            g_file.write_text(
+                "background = #1E222A\nforeground = #ECEFF4\n"
+                "palette = 0=#1E222A\npalette = 1=#BF616A\npalette = 2=#A3BE8C\n"
+                "palette = 3=#EBCB8B\npalette = 4=#81A1C1\npalette = 5=#B48EAD\n"
+                "palette = 6=#88C0D0\npalette = 7=#E5E9F0\n",
+                encoding="utf-8",
+            )
+            buf1 = io.StringIO()
+            with mock.patch("sys.stdout", buf1):
+                self.assertEqual(theme_main(["import", str(g_file), "--id", "nordic-night"], ctx=ctx), 0)
+            self.assertTrue((ctx.xdg_config_home / "dot" / "palettes" / "nordic-night.toml").is_file())
+            self.assertIn("from ghostty", buf1.getvalue())
+
+            # Refuses overwrite without --force, succeeds with --force
+            err_dup = io.StringIO()
+            with mock.patch("sys.stderr", err_dup):
+                self.assertEqual(theme_main(["import", str(g_file), "--id", "nordic-night"], ctx=ctx), 1)
+            with mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(theme_main(["import", str(g_file), "--id", "nordic-night", "--force"], ctx=ctx), 0)
+
+            # 2) iTerm2 .itermcolors
+            iterm_file = src_dir / "SampleTerm.itermcolors"
+            plist_data = {
+                "Background Color": {"Red Component": 0.1, "Green Component": 0.11, "Blue Component": 0.14},
+                "Foreground Color": {"Red Component": 0.92, "Green Component": 0.93, "Blue Component": 0.95},
+                "Ansi 4 Color": {"Red Component": 0.4, "Green Component": 0.65, "Blue Component": 0.95},
+            }
+            with iterm_file.open("wb") as fh:
+                plistlib.dump(plist_data, fh)
+            buf2 = io.StringIO()
+            with mock.patch("sys.stdout", buf2):
+                self.assertEqual(theme_main(["import", str(iterm_file)], ctx=ctx), 0)
+            self.assertIn("from itermcolors", buf2.getvalue())
+
+            # 3) VS Code JSON
+            vs_file = src_dir / "my-vscode.json"
+            vs_file.write_text(
+                json.dumps({
+                    "name": "My VS Code",
+                    "colors": {
+                        "editor.background": "#181A1F",
+                        "editor.foreground": "#DCDFE4",
+                        "focusBorder": "#61AFEF",
+                    },
+                    "tokenColors": [
+                        {"scope": "keyword", "settings": {"foreground": "#C678DD"}},
+                        {"scope": "string", "settings": {"foreground": "#98C379"}},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            buf3 = io.StringIO()
+            with mock.patch("sys.stdout", buf3):
+                self.assertEqual(theme_main(["import", str(vs_file)], ctx=ctx), 0)
+            self.assertIn("from vscode", buf3.getvalue())
+
+            # 4) Zed JSON (--dry-run validates without writing)
+            zed_file = src_dir / "my-zed.json"
+            zed_file.write_text(
+                json.dumps({
+                    "name": "My Zed",
+                    "themes": [{
+                        "name": "My Zed Dark",
+                        "appearance": "dark",
+                        "style": {
+                            "editor.background": "#191B20",
+                            "text": "#EAECEF",
+                            "syntax": {"keyword": {"color": "#C678DD"}},
+                        },
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            buf4 = io.StringIO()
+            with mock.patch("sys.stdout", buf4):
+                self.assertEqual(theme_main(["import", str(zed_file), "--dry-run"], ctx=ctx), 0)
+            self.assertIn("Validated (dry-run)", buf4.getvalue())
+            self.assertFalse((ctx.xdg_config_home / "dot" / "palettes" / "my-zed-dark.toml").exists())
+
+            # Catalog loads all 3 written imported palettes cleanly!
+            cat = load_catalog(ctx.repo_root, ctx.xdg_config_home)
+            for pid in ("nordic-night", "sampleterm", "my-vs-code"):
+                self.assertIn(pid, cat.palettes)
+
+
 if __name__ == "__main__":
     unittest.main()
