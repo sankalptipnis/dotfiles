@@ -1,6 +1,6 @@
 interface:
   display_name: "Council"
-  short_description: "Run a 3-model council (Neon, Opus 5.5, Astra 6.3 on high) and rank findings"
-  default_prompt: "Use $council to convene Gemini 4 Neon, Claude Opus 5.5, and GPT-6.3 Astra (all on high) on this task and summarize their findings in order of priority and importance."
+  short_description: "Cross-provider 3-model council for systems and life decisions"
+  default_prompt: "Use $council to convene each enabled provider's flagship in parallel, challenge assumptions, and give me a verified synthesis."
 policy:
   allow_implicit_invocation: true
