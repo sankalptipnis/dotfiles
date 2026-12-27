@@ -31,6 +31,7 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
 - **`↑ / ↓` (`j / k`, `PgUp / PgDn`, `g / G`)** — Browse palettes with debounced live preview (`zed`, `sublime`, `t3`, and local terminal OSC where applicable).
 - **`← / →` (`h / l`, `Tab`, `0–7`)** — Switch between **`Main`** (`0`) and any individual app tab (`1–7`). App tabs include Row 0 **`↩ Follow main (<main>)`** to drop an exception.
 - **`Space`** — Stage the active tab's selection (`+`) and **stay open** to edit more tabs (staged tabs keep their live preview across tab switches while `*` stays on the saved choice).
+- **`u`** — Toggle **`App default` (unmanaged)** on an individual app tab (removes generated theme files for that app and silences `! Inactive`).
 - **`Backspace`** — Unstage the current tab back to its saved (`*`) choice without losing other staged tabs.
 - **`Enter`** — Save all staged choices **plus** the active tab to `~/.config/dot/theme.toml`, apply to installed targets, and exit.
 - **`Esc` / `q` / `Ctrl-C`** — Cancel everything: leaves `~/.config/dot/theme.toml` untouched and rolls back every live-previewed file and terminal OSC color.
@@ -42,13 +43,17 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
 | `theme` / `theme pick [--app APP] [--no-live]` | Open the interactive tabbed switcher (optionally focused on one app tab). |
 | `theme list [--swatch \| --no-swatch]` | List built-in and private palettes with color swatches. |
 | `theme status` | Show `Main`, starter `Seed` (if different), `T3 UI` base, every target's mode/sync state, and diagnostics. |
-| `theme verify [file] [--app a[,b]] [--t3-new] [--clean-t3]` | Open `themes/showcase.py` (or a custom file) in new windows across installed editors (`sublime`, `vscode`, `zed`), Ghostty (`status` + `bat` + `delta` + ANSI `0..15`), and an async `Theme verify` thread in T3 Code's `sandbox` project (`--clean-t3` removes `sandbox`). |
-| `theme index [--out PATH] [--theme ID] [--no-open]` | Generate a self-contained HTML comparison gallery (`~/.local/state/dot/theme-index.html`) showing all repo & private themes across 9 languages (Sublime, VS Code TextMate, VS Code + Pylance, Zed, `bat`/`delta`) plus a Shell view (Starship + `eza`/`ls` + ANSI `0–15`), and open it in the browser. |
-| `theme set <id>` | Change `Main` theme locally (preserves existing per-app exceptions). |
-| `theme set <id> --all` | Change `Main` theme locally **and** clear all per-app exceptions. |
-| `theme set <id> --app a[,b]` | Give specific app(s) their own theme. |
-| `theme follow <app...> \| --all` | Return app(s) to following `Main`. |
-| `theme apply [--app a[,b]] [-v]` | Re-render generated files without changing config (`-v` prints per-target file paths). |
+| `theme verify [file] [--app a[,b]] [--with-t3] [--t3-new] [--clean-t3]` | Open `themes/showcase.py` (or a custom file) in new windows across installed editors (`sublime`, `vscode`, `zed`) and Ghostty (`status` + `bat` + `delta` + ANSI `0..15`). Pass `--with-t3` to opt into the async `Theme verify` thread in T3 Code's `sandbox` project (`--clean-t3` removes `sandbox`). |
+| `theme index [--out PATH] [--theme ID] [--public \| --include-private] [--no-open]` | Generate a self-contained HTML comparison gallery (`~/.local/state/dot/theme-index.html`) across 9 languages + Shell (parsed live from tracked dotfiles, with Current/Calm/Balanced A/B presets, `[terminal]` vs raw `[ansi]` toggle, WCAG contrast audit, side-by-side 2-palette compare, Protanopia/Deuteranopia/Tritanopia CVD simulation, and interactive Shell role tweaker). External `--out` paths automatically exclude private palettes unless `--include-private` is passed. |
+| `theme studio` / `theme index --live [--port PORT] [--theme ID]` | Launch an ephemeral localhost (`127.0.0.1`) Theme Studio workbench with CSRF-protected 1-click **Apply Main**, **Pin Terminal**, per-app pin/unmanage/follow, and **Undo** (auto-stops after 15 min idle or on `Ctrl+C` / Stop). |
+| `theme lint` / `theme audit [--palette ID] [--raw-ansi] [--strict]` | Audit WCAG contrast (`c1–c6`/`c9–c14 ≥ 4.5:1`, `c8 ≥ 3.0:1`), normal/bright distinctness, `c4` blue hue sanity, and effective embedded-terminal pairs (`shell` ANSI × host `bg`). |
+| `theme set <id> [--app a[,b] \| --all]` | Change `Main` theme locally (or pin specific app(s) / the **`terminal`** group = `ghostty` + `shell`). Use `theme set default --app <app>` to mark an app **unmanaged** (removes generated theme files & silences `! Inactive`). |
+| `theme follow <app...> \| --all` | Return app(s) or group (`terminal`) to following `Main`. |
+| `theme undo` | Revert the previous theme change from local history (`~/.local/state/dot/theme-history.json`, last 20 snapshots). |
+| `theme diff [--app a[,b]]` | Read-only dry-run preview of files that `theme apply` would create, update, or remove. |
+| `theme explain [--app a[,b]]` | Show per-app palette provenance, `[terminal]` override status, managed output paths, and embedded-terminal host/shell pairs. |
+| `theme import <file> [--id SLUG] [--name NAME] [--force] [--dry-run]` | Convert a VS Code JSON/JSONC, iTerm2 `.itermcolors`, Ghostty, or Zed theme into a validated `~/.config/dot/palettes/<id>.toml` and lint it immediately. |
+| `theme apply [--app a[,b]] [-v]` | Re-render generated files without changing config (`-v` prints per-target file paths; emits live OSC to local TTYs and bumps `theme.gen`). |
 | `theme reset` | Delete `~/.config/dot/theme.toml` and fall back to the repo starter seed (`themes/active.toml`). |
 | `theme seed [<id> \| --from-local] [--t3-base <id>]` | Update Git-tracked `themes/active.toml` (CLI-only; rejects private and private-shadowed IDs). |
 | `theme t3-base <id \| default>` | Change this machine's T3 Code UI base theme JSON (or `"default"` synthetic dark base). |
@@ -71,7 +76,7 @@ Every app's Git-tracked config points once at **`Global Theme`** / **`global-the
 | Target | Generated output(s) | Install detection (macOS / Linux) | Reload behavior |
 | :--- | :--- | :--- | :--- |
 | **`ghostty`** | `~/.config/ghostty/themes/global-theme` (included by `ghostty/config`) | `ghostty` binary or `Ghostty.app` | Auto-reloads via `SIGUSR2` on Linux (Ghostty 1.2+); prints `Cmd+Shift+,` reload hint on macOS |
-| **`shell`** | `~/.config/dot/palette.sh` (sourced by `shell/.palette.sh`) | Always available | Live OSC 4 in picker & new shells; run `apply_palette` in existing shells |
+| **`shell`** | `~/.config/dot/palette.sh` (sourced by `shell/.palette.sh`) | Always available | Live OSC 4 on CLI/picker + fork-free `PROMPT_COMMAND` auto-sync via `~/.local/state/dot/theme.gen` on next prompt |
 | **`bat`** | `~/.config/bat/themes/global-theme.tmTheme`, `~/.cache/bat/themes.bin`, `~/.config/bat/config`, `~/.config/dot/delta.gitconfig` | `bat` / `batcat` binary (`delta` wired independently if present) | Rebuilds `bat cache --build` automatically; takes effect immediately |
 | **`zed`** | `~/.config/zed/themes/global-theme.json` | `zed` / `zeditor` binary, `Zed.app`, or `~/.local/zed.app` | Live-reloads immediately |
 | **`sublime`** | `Packages/Dot/global-theme.sublime-color-scheme` + `Packages/Dot/Preferences.sublime-settings` | `subl` / `sublime_text`, `Sublime Text.app`, or `/opt/sublime_text` | Live-reloads immediately *(unless `Packages/User/Preferences.sublime-settings` hardcodes `color_scheme`; flagged as `! Inactive`)* |
@@ -84,7 +89,7 @@ For terminals embedded inside **T3 Code**, **VS Code**, and **Zed**, colors spli
 2. **16 ANSI colors (`0..15` — prompt, `eza`/`ls`, `git`, CLI tools)** → set by the **`shell` tab** (`~/.config/dot/palette.sh`) via OSC 4 whenever a local interactive Bash shell opens.
    - **Ghostty** intentionally skips `shell/.palette.sh` so the **`ghostty` tab** stays authoritative for all colors in Ghostty.
    - SSH sessions, `tmux`, `screen`, and `TERM=dumb|linux` also skip OSC 4.
-   - **T3 Code quirk:** when T3 live-reloads `global-theme.json`, it resets its embedded terminal's ANSI colors to defaults — run `apply_palette` in that shell (or open a new terminal tab) to restore your `shell` palette.
+   - **T3 Code quirk:** when T3 live-reloads `global-theme.json`, it resets its embedded terminal's ANSI colors to defaults — `shell/.palette.sh`'s fork-free `PROMPT_COMMAND` hook watches `~/.local/state/dot/theme.gen` and auto-reapplies your `shell` palette on your next prompt (or run `apply_palette` immediately).
 
 ---
 
@@ -143,8 +148,9 @@ All 12 built-in palettes are cross-referenced against their upstream sources and
 | **`panda-syntax`** | [tinkertrain/panda-syntax-vscode (`Panda.json`)](https://github.com/tinkertrain/panda-syntax-vscode/blob/master/dist/Panda.json) | Verbatim UI & syntax; changed `ansi.c6`/`c14` from lavender (`#B084EB`/`#BCAAFE`) → mint cyan (`#19F9D8`/`#6BFBE4`) so terminal cyan renders as cyan. |
 
 ### Palette TOML Schema
-Every palette defines four tables with uppercase 6-digit `#RRGGBB` hex values:
-- **`[meta]`** — `id` (must match filename stem), `name`, `appearance` (`"dark"`), `description`
+Every standalone palette defines four required tables (plus optional `[terminal]` overrides and `[meta].extends` inheritance) with uppercase 6-digit `#RRGGBB` hex values:
+- **`[meta]`** — `id` (must match filename stem), `name`, `appearance` (`"dark"`), `description`, optional `extends = "<base-id>"` (allows partial override palettes in `~/.config/dot/palettes/` that inherit omitted keys from a base palette)
 - **`[ui]`** — `bg`, `bg_chrome`, `bg_surface`, `bg_hover`, `border`, `selection`, `fg`, `fg_muted`, `fg_subtle`, `accent`, `accent_hover`, `accent_fg`, `cursor`
 - **`[syntax]`** — `comment`, `string`, `number`, `constant`, `keyword`, `function`, `type`, `variable`, `parameter`, `property`, `operator`, `punctuation`, `error`, `warning`, `added`, `deleted`, `modified`
-- **`[ansi]`** — `c0`..`c15` (16 standard + bright ANSI terminal slots)
+- **`[ansi]`** — `c0`..`c15` (verbatim upstream 16 standard + bright ANSI slots)
+- **`[terminal]` *(optional)*** — per-slot overrides (`c0`..`c15`) preferred by terminal renderers (`ghostty`, `shell`, OSC) so upstream `[ansi]` stays 100% verbatim while fixing low WCAG contrast, collapsed normal/bright slots, or non-blue `c4` hues (verified by `theme lint`)
