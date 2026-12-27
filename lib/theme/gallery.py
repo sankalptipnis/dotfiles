@@ -234,19 +234,37 @@ def render_gallery_html(
   .lint-err {{ color: #f85149; }}
   .legend-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; font-family: "MesloLGM Nerd Font", ui-monospace, Menlo, monospace; font-size: 11px; }}
   .legend-row {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }}
-  .workbench-bar {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 12px; padding: 8px 10px; border-radius: 8px; background: #1a1a1a; border: 1px solid #292929; }}
-  .wb-group {{ display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }}
-  .wb-sel {{ background: #141414; color: #e5e5e5; border: 1px solid #333; border-radius: 6px; padding: 4px 8px; font-size: 11.5px; font-family: ui-monospace, Menlo, monospace; }}
-  .act-btn {{ border: 1px solid #383838; background: #232323; color: #f0f0f0; padding: 4px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 500; cursor: pointer; font-family: ui-monospace, Menlo, monospace; }}
-  .act-btn:hover {{ background: #303030; }}
-  .act-btn.primary {{ background: #238636; border-color: #2ea043; color: #fff; }}
-  .act-btn.primary:hover {{ background: #2ea043; }}
-  .act-btn.danger {{ border-color: #6e3636; color: #f85149; }}
-  .toast {{ font-size: 11.5px; font-family: ui-monospace, Menlo, monospace; padding: 4px 10px; border-radius: 6px; background: rgba(126,231,135,0.12); color: #7ee787; border: 1px solid rgba(126,231,135,0.3); display: none; }}
+  .studio-card {{ margin-bottom: 14px; padding: 12px 14px; border-radius: 10px; background: #191919; border: 1px solid #2b2b2b; display: flex; flex-direction: column; gap: 10px; }}
+  .studio-top {{ display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }}
+  .studio-heading {{ font-size: 13px; font-weight: 600; color: #f2f2f2; }}
+  .studio-sub {{ font-size: 11.5px; color: #8f8f8f; margin-top: 2px; }}
+  .studio-row {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }}
+  .studio-live-summary {{ font-size: 11.5px; color: #9a9a9a; padding-top: 8px; border-top: 1px solid #252525; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }}
+  .studio-pill {{ display: inline-flex; align-items: center; gap: 5px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #232323; color: #d8d8d8; border: 1px solid #303030; }}
+  .studio-pill.main {{ color: #7ee787; border-color: rgba(126,231,135,0.3); background: rgba(126,231,135,0.08); }}
+  .studio-pill.pin {{ color: #e3b341; border-color: rgba(227,179,65,0.3); background: rgba(227,179,65,0.08); }}
+  .readonly-note {{ margin-bottom: 12px; padding: 8px 12px; border-radius: 8px; background: #181818; border: 1px solid #262626; font-size: 12px; color: #9a9a9a; }}
+  .view-bar {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid #242424; }}
+  .view-bar .lang-bar {{ margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }}
+  .compare-box {{ display: flex; align-items: center; gap: 6px; }}
+  .wb-sel {{ background: #1b1b1b; color: #e5e5e5; border: 1px solid #303030; border-radius: 7px; padding: 5px 9px; font-size: 11.5px; font-family: ui-monospace, Menlo, monospace; cursor: pointer; }}
+  .act-btn {{ border: 1px solid #383838; background: #232323; color: #f0f0f0; padding: 6px 12px; border-radius: 7px; font-size: 12px; font-weight: 500; cursor: pointer; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }}
+  .act-btn:hover:not(:disabled) {{ background: #303030; }}
+  .act-btn:disabled {{ opacity: 0.45; cursor: default; }}
+  .act-btn.primary {{ background: #238636; border-color: #2ea043; color: #fff; font-weight: 600; }}
+  .act-btn.primary:hover:not(:disabled) {{ background: #2ea043; }}
+  .act-btn.subtle {{ background: transparent; border-color: #303030; color: #a8a8a8; padding: 5px 10px; font-size: 11.5px; }}
+  .act-btn.subtle:hover:not(:disabled) {{ background: #242424; color: #e5e5e5; }}
+  .act-btn.sm {{ padding: 3px 8px; font-size: 11px; border-radius: 5px; }}
+  .per-app-panel {{ border-top: 1px solid #262626; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }}
+  .per-app-row {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 6px 8px; border-radius: 7px; background: #141414; border: 1px solid #232323; }}
+  .per-app-info {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
+  .per-app-name {{ font-weight: 600; font-size: 12px; min-width: 96px; color: #ececec; }}
+  .per-app-state {{ font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #9a9a9a; }}
+  .per-app-btns {{ display: flex; gap: 5px; flex-wrap: wrap; }}
+  .toast {{ font-size: 12px; padding: 6px 10px; border-radius: 7px; background: rgba(126,231,135,0.12); color: #7ee787; border: 1px solid rgba(126,231,135,0.3); display: none; }}
   .toast.err {{ background: rgba(248,81,73,0.12); color: #f85149; border-color: rgba(248,81,73,0.35); }}
-  .cvd-protanopia {{ filter: url(#cvd-protanopia); }}
-  .cvd-deuteranopia {{ filter: url(#cvd-deuteranopia); }}
-  .cvd-tritanopia {{ filter: url(#cvd-tritanopia); }}
+  .sandbox-banner {{ padding: 8px 14px; font-size: 11.5px; color: #b5b5b5; background: rgba(255,255,255,0.03); border-bottom: 1px solid rgba(255,255,255,0.06); }}
   .tweak-grid {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; padding: 10px 14px 12px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; }}
   @media (max-width: 920px) {{ .tweak-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }} }}
   .tweak-item {{ display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px; border-radius: 6px; background: rgba(255,255,255,0.03); }}
@@ -256,17 +274,10 @@ def render_gallery_html(
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <filter id="cvd-protanopia"><feColorMatrix type="matrix" values="0.567 0.433 0 0 0  0.558 0.442 0 0 0  0 0.242 0.758 0 0  0 0 0 1 0"/></filter>
-    <filter id="cvd-deuteranopia"><feColorMatrix type="matrix" values="0.625 0.375 0 0 0  0.700 0.300 0 0 0  0 0.300 0.700 0 0  0 0 0 1 0"/></filter>
-    <filter id="cvd-tritanopia"><feColorMatrix type="matrix" values="0.950 0.050 0 0 0  0 0.433 0.567 0 0  0 0.475 0.525 0 0  0 0 0 1 0"/></filter>
-  </defs>
-</svg>
 <div class="app">
   <aside class="side">
     <h1>{count} Themes</h1>
-    <div class="hint">↑/↓ themes · ←/→ views · 1-9, 0</div>
+    <div class="hint">Click or ↑/↓ to preview · safe to browse</div>
     <div id="theme-list"></div>
   </aside>
   <main class="main">
@@ -278,22 +289,14 @@ def render_gallery_html(
         </div>
         <div class="swatches" id="cur-swatches"></div>
       </div>
-      <div class="workbench-bar" id="workbench-bar">
-        <div class="wb-group">
-          <span class="pill-lbl">Compare:</span>
-          <select id="compare-sel" class="wb-sel"></select>
-          <span class="pill-lbl" style="margin-left:6px">Vision:</span>
-          <select id="vision-sel" class="wb-sel">
-            <option value="normal">Normal</option>
-            <option value="protanopia">Protanopia (Red-blind)</option>
-            <option value="deuteranopia">Deuteranopia (Green-blind)</option>
-            <option value="tritanopia">Tritanopia (Blue-blind)</option>
-          </select>
+      <div id="studio-panel"></div>
+      <div class="view-bar">
+        <div class="lang-bar" id="lang-bar"></div>
+        <div class="compare-box">
+          <span class="pill-lbl">Compare with:</span>
+          <select id="compare-sel" class="wb-sel" title="Show a second theme side-by-side (preview only)"></select>
         </div>
-        <div class="wb-group" id="studio-actions"></div>
-        <div class="toast" id="studio-toast"></div>
       </div>
-      <div class="lang-bar" id="lang-bar"></div>
       <div class="grid" id="cards"></div>
     </div>
   </main>
@@ -303,13 +306,14 @@ def render_gallery_html(
 const DATA = JSON.parse(document.getElementById("gallery-data").textContent);
 let themeIdx = Math.max(0, DATA.palettes.findIndex(p => p.id === DATA.initialTheme));
 let compareIdx = -1;
-let visionMode = "normal";
 let langIdx = 0;
 let shellSchemeIdx = 0;
 let ansiMode = "terminal";
 let customRoles = null;
 let showTweaker = false;
+let showPerApp = false;
 let studioState = (DATA.studio && DATA.studio.state) || null;
+let lastToast = null;
 
 function esc(s) {{
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -464,22 +468,22 @@ function renderShellView(pal, palB) {{
   const schemeLabel = customRoles ? "Custom Tweaks" : scheme.label;
 
   const schemeBtns = (DATA.shellSchemes || []).map((sc, i) =>
-    `<button type="button" class="pbtn${{!customRoles && i === shellSchemeIdx ? " active" : ""}}" data-scheme="${{i}}" title="${{esc(sc.description)}}">${{esc(sc.label)}}</button>`
-  ).join("") + `<button type="button" class="pbtn${{showTweaker ? " active" : ""}}" id="toggle-tweaker">⚙ Tweak Roles</button>`;
+    `<button type="button" class="pbtn${{!customRoles && i === shellSchemeIdx ? " active" : ""}}" data-scheme="${{i}}" title="${{esc(sc.description)}} (preview only)">${{esc(sc.label)}}</button>`
+  ).join("") + `<button type="button" class="pbtn${{showTweaker ? " active" : ""}}" id="toggle-tweaker" title="Experiment with file and prompt color slots and copy a config snippet (never modifies dotfiles)">Customize Colors</button>`;
 
   const ansiToggle = pal.hasTerminalOverrides ? `
     <div class="pill-group">
-      <span class="pill-lbl">ANSI:</span>
-      <button type="button" class="pbtn${{!useRaw ? " active" : ""}}" data-ansimode="terminal">Effective [terminal]</button>
-      <button type="button" class="pbtn${{useRaw ? " active" : ""}}" data-ansimode="raw">Raw [ansi]</button>
-    </div>` : `<div class="pill-group"><span class="pill-lbl">ANSI: upstream [ansi] verbatim</span></div>`;
+      <span class="pill-lbl" title="This theme includes readability tweaks for terminal ANSI colors while keeping original upstream colors untouched">Terminal Palette:</span>
+      <button type="button" class="pbtn${{!useRaw ? " active" : ""}}" data-ansimode="terminal" title="Contrast-tuned terminal ANSI colors (what Ghostty and Shell actually use)">Tuned for Terminal</button>
+      <button type="button" class="pbtn${{useRaw ? " active" : ""}}" data-ansimode="raw" title="Unmodified upstream ANSI colors before readability fixes">Original Upstream</button>
+    </div>` : `<div class="pill-group"><span class="pill-lbl">Terminal Palette: Original upstream colors</span></div>`;
 
   if (palB) {{
     const useRawB = (ansiMode === "raw" && palB.hasTerminalOverrides);
     const aB = useRawB ? palB.ansiRaw : palB.ansi;
     return `
       <div class="shell-ctrl">
-        <div class="pill-group"><span class="pill-lbl">Shell Mapping:</span>${{schemeBtns}}</div>
+        <div class="pill-group"><span class="pill-lbl">Shell Style (preview only):</span>${{schemeBtns}}</div>
         ${{ansiToggle}}
       </div>
       <div class="card" style="background:${{pal.bg}};border-color:${{pal.border}};">
@@ -564,19 +568,20 @@ function renderShellView(pal, palB) {{
   const tweakerCard = showTweaker ? `
     <div class="card span2" style="background:${{pal.bg}};border-color:${{pal.border}};">
       <div class="card-bar" style="background:${{pal.bg_chrome}};color:${{pal.fg}};">
-        <span>Interactive Shell Role Tweaker &amp; Config Export</span>
+        <span>Customize Shell Colors (Sandbox)</span>
         <span>
-          <button type="button" class="act-btn" id="copy-snippet">Copy Snippet</button>
-          <button type="button" class="act-btn" id="reset-tweaks">Reset</button>
+          <button type="button" class="act-btn sm" id="copy-snippet">Copy Config Snippet</button>
+          <button type="button" class="act-btn sm subtle" id="reset-tweaks">Reset</button>
         </span>
       </div>
+      <div class="sandbox-banner">Preview sandbox only — changes update the terminal preview below and generate a snippet you can copy. Nothing is written to your dotfiles.</div>
       <div class="tweak-grid">
         ${{editableRoles.map(([k, lbl]) => `
           <div class="tweak-item">
             <span>${{esc(lbl)}}</span>
             <span style="display:flex;gap:5px;align-items:center">
               <select data-tweak-slot="${{k}}">${{slotOpts(r[k].slot)}}</select>
-              <label><input type="checkbox" data-tweak-bold="${{k}}"${{r[k].bold ? " checked" : ""}}>B</label>
+              <label><input type="checkbox" data-tweak-bold="${{k}}"${{r[k].bold ? " checked" : ""}}>Bold</label>
             </span>
           </div>`).join("")}}
       </div>
@@ -585,7 +590,7 @@ function renderShellView(pal, palB) {{
 
   return `
     <div class="shell-ctrl">
-      <div class="pill-group"><span class="pill-lbl">Shell Mapping:</span>${{schemeBtns}}</div>
+      <div class="pill-group"><span class="pill-lbl">Shell Style (preview only):</span>${{schemeBtns}}</div>
       ${{ansiToggle}}
     </div>
     ${{tweakerCard}}
@@ -623,14 +628,30 @@ function renderShellView(pal, palB) {{
     </div>`;
 }}
 
+const APP_LABELS = {{
+  ghostty: "Ghostty",
+  shell: "Shell (ANSI)",
+  bat: "bat / delta",
+  zed: "Zed",
+  sublime: "Sublime Text",
+  vscode: "VS Code",
+  t3: "T3 Code",
+}};
+
 function showToast(msg, isErr) {{
+  lastToast = {{ msg, isErr: !!isErr }};
   const el = document.getElementById("studio-toast");
-  if (!el) return;
-  el.textContent = msg;
-  el.className = "toast" + (isErr ? " err" : "");
-  el.style.display = "inline-block";
+  if (el) {{
+    el.textContent = msg;
+    el.className = "toast" + (isErr ? " err" : "");
+    el.style.display = "block";
+  }}
   clearTimeout(window._toastTimer);
-  window._toastTimer = setTimeout(() => {{ el.style.display = "none"; }}, 4200);
+  window._toastTimer = setTimeout(() => {{
+    lastToast = null;
+    const cur = document.getElementById("studio-toast");
+    if (cur) cur.style.display = "none";
+  }}, 5000);
 }}
 
 async function studioPost(endpoint, body) {{
@@ -649,43 +670,102 @@ async function studioPost(endpoint, body) {{
     showToast(json.message || json.error || "Done", !json.ok);
     render();
   }} catch (err) {{
-    showToast("Studio unreachable: " + err, true);
+    showToast("Could not reach Theme Studio server: " + err, true);
   }}
 }}
 
-function renderStudioControls(pal) {{
-  const box = document.getElementById("studio-actions");
+function renderStudioPanel(pal) {{
+  const box = document.getElementById("studio-panel");
   if (!box) return;
   if (!DATA.studio || !DATA.studio.live) {{
-    box.innerHTML = `<span class="pill-lbl">Static gallery · run <code>theme studio</code> for 1-click apply</span>`;
+    box.innerHTML = `<div class="readonly-note">Read-only preview — clicking around here never changes your system. Run <code>theme studio</code> in your terminal to apply themes directly from the browser.</div>`;
     return;
   }}
+
+  const st = studioState || {{ main: "", exceptions: {{}}, perApp: {{}}, perAppSource: {{}}, historyCount: 0 }};
   const apps = DATA.studio.apps || [];
-  const histN = studioState ? (studioState.historyCount || 0) : 0;
+  const histN = st.historyCount || 0;
+  const isMain = st.main === pal.id;
+  const isTermPinnedHere = (st.perApp.ghostty === pal.id && st.perApp.shell === pal.id && (st.exceptions.ghostty === pal.id || st.exceptions.shell === pal.id));
+  const pinnedEntries = Object.entries(st.exceptions || {{}});
+  const pinnedSummary = pinnedEntries.length === 0
+    ? `<span class="studio-pill">All 7 apps follow Main</span>`
+    : pinnedEntries.map(([a, v]) => `<span class="studio-pill pin">${{esc(APP_LABELS[a] || a)}}: ${{v === "default" ? "App default" : esc(v)}}</span>`).join("");
+
+  const toastHtml = lastToast
+    ? `<div class="toast${{lastToast.isErr ? " err" : ""}}" id="studio-toast" style="display:block">${{esc(lastToast.msg)}}</div>`
+    : `<div class="toast" id="studio-toast"></div>`;
+
+  const perAppRows = showPerApp ? `
+    <div class="per-app-panel">
+      <div class="studio-sub" style="margin-bottom:4px">Give individual apps their own theme, return them to Main, or let an app manage its own theme.</div>
+      ${{apps.map(a => {{
+        const curVal = st.perApp[a] || st.main;
+        const src = st.perAppSource[a] || "main";
+        const stateTxt = src === "unmanaged"
+          ? "App default (not managed by bin/theme)"
+          : (src === "exception" ? `Pinned to ${{curVal}}` : `Follows Main (${{curVal}})`);
+        const alreadyPinnedHere = (src === "exception" && curVal === pal.id);
+        return `<div class="per-app-row">
+          <div class="per-app-info">
+            <span class="per-app-name">${{esc(APP_LABELS[a] || a)}}</span>
+            <span class="per-app-state">${{esc(stateTxt)}}</span>
+          </div>
+          <div class="per-app-btns">
+            <button type="button" class="act-btn sm" data-app-pin="${{a}}"${{alreadyPinnedHere ? " disabled" : ""}} title="Pin only ${{esc(APP_LABELS[a] || a)}} to ${{esc(pal.id)}}">Use ${{esc(pal.id)}}</button>
+            <button type="button" class="act-btn sm subtle" data-app-follow="${{a}}"${{src === "main" ? " disabled" : ""}} title="Clear pin so this app follows your Main theme">Follow Main</button>
+            <button type="button" class="act-btn sm subtle" data-app-unmanage="${{a}}"${{src === "unmanaged" ? " disabled" : ""}} title="Stop managing this app's theme and remove generated override files">App Default</button>
+          </div>
+        </div>`;
+      }}).join("")}}
+    </div>` : "";
+
   box.innerHTML = `
-    <button type="button" class="act-btn primary" id="st-apply-main">Apply Main</button>
-    <button type="button" class="act-btn" id="st-pin-term">Pin Terminal</button>
-    <select id="st-pin-app" class="wb-sel">
-      <option value="">Pin to app…</option>
-      ${{apps.map(a => `<option value="${{a}}">Pin ${{a}}</option>`).join("")}}
-      ${{apps.map(a => `<option value="default:${{a}}">Unmanage ${{a}} (App default)</option>`).join("")}}
-      ${{apps.map(a => `<option value="follow:${{a}}">${{a}} → Follow main</option>`).join("")}}
-    </select>
-    <button type="button" class="act-btn" id="st-undo"${{histN ? "" : " disabled"}}>Undo${{histN ? ` (${{histN}})` : ""}}</button>
-    <button type="button" class="act-btn danger" id="st-stop">Stop Studio</button>
-  `;
-  document.getElementById("st-apply-main").addEventListener("click", () => studioPost("/api/apply", {{ palette: pal.id, scope: "main" }}));
-  document.getElementById("st-pin-term").addEventListener("click", () => studioPost("/api/apply", {{ palette: pal.id, scope: "terminal" }}));
-  document.getElementById("st-pin-app").addEventListener("change", (e) => {{
-    const v = e.target.value;
-    e.target.value = "";
-    if (!v) return;
-    if (v.startsWith("default:")) studioPost("/api/apply", {{ palette: "default", scope: v.slice(8) }});
-    else if (v.startsWith("follow:")) studioPost("/api/apply", {{ palette: "follow", scope: v.slice(7) }});
-    else studioPost("/api/apply", {{ palette: pal.id, scope: v }});
+    <div class="studio-card">
+      <div class="studio-top">
+        <div>
+          <div class="studio-heading">Previewing <code>${{esc(pal.id)}}</code> — nothing changes until you apply</div>
+          <div class="studio-sub">Every app follows your <strong>Main</strong> theme unless pinned separately. Every apply can be undone in one click.</div>
+        </div>
+        <div class="studio-row">
+          <button type="button" class="act-btn subtle" id="st-undo"${{histN ? "" : " disabled"}} title="Revert the last theme change you applied">↩ Undo${{histN ? ` (${{histN}})` : ""}}</button>
+          <button type="button" class="act-btn subtle" id="st-stop" title="Stop the local Studio server (keeps any themes you applied)">Close Studio</button>
+        </div>
+      </div>
+      <div class="studio-row">
+        <button type="button" class="act-btn primary" id="st-apply-main"${{isMain ? " disabled" : ""}} title="Apply ${{esc(pal.id)}} to your Main theme (updates all apps following Main; keeps pinned apps as-is)">${{isMain ? "✓ Currently Main Theme" : `Set "${{esc(pal.id)}}" as Main Theme`}}</button>
+        <button type="button" class="act-btn" id="st-pin-term"${{isTermPinnedHere ? " disabled" : ""}} title="Pin Ghostty and Shell to ${{esc(pal.id)}} while editors stay on your Main theme">${{isTermPinnedHere ? "✓ Pinned to Terminal" : "Use for Terminal (Ghostty + Shell)"}}</button>
+        <button type="button" class="act-btn subtle" id="st-toggle-apps" title="Inspect and customize each of the 7 apps individually">${{showPerApp ? "Hide Per-App Settings ▴" : `Per-App Settings${{pinnedEntries.length ? ` (${{pinnedEntries.length}} pinned)` : ""}} ▾`}}</button>
+      </div>
+      ${{toastHtml}}
+      ${{perAppRows}}
+      <div class="studio-live-summary">
+        <span>Active on this Mac:</span>
+        <span class="studio-pill main">Main: ${{esc(st.main)}}</span>
+        ${{pinnedSummary}}
+      </div>
+    </div>`;
+
+  const applyBtn = document.getElementById("st-apply-main");
+  if (applyBtn) applyBtn.addEventListener("click", () => studioPost("/api/apply", {{ palette: pal.id, scope: "main" }}));
+  const termBtn = document.getElementById("st-pin-term");
+  if (termBtn) termBtn.addEventListener("click", () => studioPost("/api/apply", {{ palette: pal.id, scope: "terminal" }}));
+  const togBtn = document.getElementById("st-toggle-apps");
+  if (togBtn) togBtn.addEventListener("click", () => {{ showPerApp = !showPerApp; render(); }});
+  const undoBtn = document.getElementById("st-undo");
+  if (undoBtn) undoBtn.addEventListener("click", () => studioPost("/api/undo", {{}}));
+  const stopBtn = document.getElementById("st-stop");
+  if (stopBtn) stopBtn.addEventListener("click", () => studioPost("/api/shutdown", {{}}));
+
+  box.querySelectorAll("[data-app-pin]").forEach(btn => {{
+    btn.addEventListener("click", () => studioPost("/api/apply", {{ palette: pal.id, scope: btn.dataset.appPin }}));
   }});
-  document.getElementById("st-undo").addEventListener("click", () => studioPost("/api/undo", {{}}));
-  document.getElementById("st-stop").addEventListener("click", () => studioPost("/api/shutdown", {{}}));
+  box.querySelectorAll("[data-app-follow]").forEach(btn => {{
+    btn.addEventListener("click", () => studioPost("/api/apply", {{ palette: "follow", scope: btn.dataset.appFollow }}));
+  }});
+  box.querySelectorAll("[data-app-unmanage]").forEach(btn => {{
+    btn.addEventListener("click", () => studioPost("/api/apply", {{ palette: "default", scope: btn.dataset.appUnmanage }}));
+  }});
 }}
 
 function buildNav() {{
@@ -703,14 +783,10 @@ function buildNav() {{
   }});
 
   const csel = document.getElementById("compare-sel");
-  csel.innerHTML = `<option value="-1">Off (Single)</option>` + DATA.palettes.map((p, idx) =>
+  csel.innerHTML = `<option value="-1">None (single view)</option>` + DATA.palettes.map((p, idx) =>
     `<option value="${{idx}}"${{idx === compareIdx ? " selected" : ""}}>${{esc(p.id)}}</option>`
   ).join("");
   csel.onchange = () => {{ compareIdx = Number(csel.value); render(); }};
-
-  const vsel = document.getElementById("vision-sel");
-  vsel.value = visionMode;
-  vsel.onchange = () => {{ visionMode = vsel.value; render(); }};
 
   const lbar = document.getElementById("lang-bar");
   lbar.innerHTML = DATA.langs.map((l, idx) =>
@@ -734,10 +810,10 @@ function render() {{
     `<code>${{esc(pal.id)}}</code> — ${{esc(pal.name)}} <span style="opacity:.55;font-weight:400;font-size:12px">[${{esc(pal.source)}}]</span>${{activeTag}}${{cmpTag}}`;
   document.getElementById("cur-desc").textContent = pal.description;
   document.getElementById("cur-swatches").innerHTML = pal.dots.map(c => `<span class="sw" style="background:${{c}}"></span>`).join("");
-  renderStudioControls(pal);
+  renderStudioPanel(pal);
 
   const cardsEl = document.getElementById("cards");
-  cardsEl.className = "grid" + (visionMode !== "normal" ? (" cvd-" + visionMode) : "");
+  cardsEl.className = "grid";
 
   if (lang.id === "shell") {{
     cardsEl.innerHTML = renderShellView(pal, palB);

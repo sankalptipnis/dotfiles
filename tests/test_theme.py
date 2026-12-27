@@ -2269,7 +2269,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             thread.start()
             try:
-                # 1) GET / serves live studio HTML with CVD filters, Compare, Tweaker, and CSRF token
+                # 1) GET / serves live studio HTML with clear UX controls, Compare, Tweaker, CSRF token, and no CVD filters
                 conn = http.client.HTTPConnection(host, port, timeout=5)
                 try:
                     conn.request("GET", "/")
@@ -2279,7 +2279,9 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                     body = resp.read().decode("utf-8")
                 finally:
                     conn.close()
-                self.assertIn("cvd-protanopia", body)
+                self.assertNotIn("cvd-protanopia", body)
+                self.assertNotIn("vision-sel", body)
+                self.assertIn("studio-panel", body)
                 self.assertIn("compare-sel", body)
                 self.assertIn("toggle-tweaker", body)
                 m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', body, re.S)
