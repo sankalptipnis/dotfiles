@@ -59,12 +59,46 @@ apply_palette() {
 	{ printf '%s' "$seq" > /dev/tty; } 2> /dev/null
 }
 
+_DOT_THEME_GEN=""
+
+_dot_read_theme_gen() {
+	local gf="${XDG_STATE_HOME:-$HOME/.local/state}/dot/theme.gen"
+	if [[ -r "$gf" ]]; then
+		IFS= read -r _DOT_THEME_GEN_NEXT < "$gf" 2> /dev/null || _DOT_THEME_GEN_NEXT=""
+	else
+		_DOT_THEME_GEN_NEXT=""
+	fi
+}
+
+# Fork-free PROMPT_COMMAND check (<0.2 ms): re-applies OSC 4 whenever `bin/theme`
+# bumps ~/.local/state/dot/theme.gen so open VS Code / T3 / Terminal tabs stay synced.
+_dot_sync_palette_if_stale() {
+	local _DOT_THEME_GEN_NEXT=""
+	_dot_read_theme_gen
+	if [[ -n "$_DOT_THEME_GEN_NEXT" && "$_DOT_THEME_GEN_NEXT" != "$_DOT_THEME_GEN" ]]; then
+		_DOT_THEME_GEN="$_DOT_THEME_GEN_NEXT"
+		apply_palette
+	fi
+}
+
 # Only in local interactive shells with a terminal. Skip Ghostty (sets its own
 # palette natively), SSH sessions (avoid repainting the client's terminal),
 # multiplexers, and the Linux console.
 if [[ $- == *i* && "${TERM_PROGRAM:-}" != "ghostty" && -z "${SSH_CONNECTION:-}" && -z "${TMUX:-}" && -z "${STY:-}" ]] && { : > /dev/tty; } 2> /dev/null; then
 	case "${TERM:-}" in
 		dumb|linux|screen*|tmux*) ;;
-		*) apply_palette ;;
+		*)
+			_DOT_THEME_GEN_NEXT=""
+			_dot_read_theme_gen
+			_DOT_THEME_GEN="$_DOT_THEME_GEN_NEXT"
+			unset _DOT_THEME_GEN_NEXT
+			apply_palette
+			if [[ -n "${BASH_VERSION:-}" ]]; then
+				case ";${PROMPT_COMMAND:-};" in
+					*";_dot_sync_palette_if_stale;"*) ;;
+					*) PROMPT_COMMAND="_dot_sync_palette_if_stale${PROMPT_COMMAND:+;${PROMPT_COMMAND}}" ;;
+				esac
+			fi
+			;;
 	esac
 fi

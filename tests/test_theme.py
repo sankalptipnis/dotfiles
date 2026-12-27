@@ -1637,10 +1637,19 @@ class VerifyCommandTests(unittest.TestCase):
 
             ctx.run_cmd = fake_run
 
-            # 1) First run: opens new windows for subl, code, zed, Ghostty + adds sandbox & starts async T3 thread
+            # 0) Default verify omits T3 agent invocation and shows opt-in tip
+            buf0 = io.StringIO()
+            with mock.patch("sys.stdout", buf0):
+                rc0 = theme_main(["verify"], ctx=ctx)
+            self.assertEqual(rc0, 0)
+            self.assertIn("--with-t3", buf0.getvalue())
+            self.assertEqual(t3_calls, [])
+
+            # 1) --with-t3: opens new windows + adds sandbox & starts async T3 thread
+            spawned.clear()
             buf1 = io.StringIO()
             with mock.patch("sys.stdout", buf1):
-                rc1 = theme_main(["verify"], ctx=ctx)
+                rc1 = theme_main(["verify", "--with-t3"], ctx=ctx)
             self.assertEqual(rc1, 0)
             out1 = buf1.getvalue()
             self.assertIn("started 'Theme verify' in sandbox (async)", out1)
@@ -1800,6 +1809,96 @@ class GalleryIndexTests(unittest.TestCase):
                 rc = theme_main(["index"], ctx=ctx)
             self.assertEqual(rc, 0)
             self.assertIn("xdg-open not found", buf.getvalue())
+
+    def test_index_public_and_external_out_exclude_private_palettes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            priv_dir = ctx.xdg_config_home / "dot" / "palettes"
+            priv_dir.mkdir(parents=True)
+            src_pal = (repo / "themes" / "palettes" / "dracula.toml").read_text(encoding="utf-8")
+            (priv_dir / "secret-licensed.toml").write_text(
+                src_pal.replace('id = "dracula"', 'id = "secret-licensed"').replace('name = "Dracula"', 'name = "Secret Licensed"'),
+                encoding="utf-8",
+            )
+
+            # --public excludes private palettes even at default path
+            buf1 = io.StringIO()
+            with mock.patch("sys.stdout", buf1):
+                rc1 = theme_main(["index", "--public", "--no-open"], ctx=ctx)
+            self.assertEqual(rc1, 0)
+            default_html = (ctx.xdg_state_home / "dot" / "theme-index.html").read_text(encoding="utf-8")
+            self.assertNotIn("secret-licensed", default_html)
+
+            # External --out excludes private palettes by default
+            ext_out = Path(td) / "shared.html"
+            buf2 = io.StringIO()
+            with mock.patch("sys.stdout", buf2):
+                rc2 = theme_main(["index", "--out", str(ext_out), "--no-open"], ctx=ctx)
+            self.assertEqual(rc2, 0)
+            self.assertNotIn("secret-licensed", ext_out.read_text(encoding="utf-8"))
+            self.assertIn("excluded 1 private palette", buf2.getvalue())
+
+            # --include-private opts back in for external --out
+            buf3 = io.StringIO()
+            with mock.patch("sys.stdout", buf3):
+                rc3 = theme_main(["index", "--out", str(ext_out), "--include-private", "--no-open"], ctx=ctx)
+            self.assertEqual(rc3, 0)
+            self.assertIn("secret-licensed", ext_out.read_text(encoding="utf-8"))
+
+
+class PhaseASafetyAndSyncTests(unittest.TestCase):
+    def test_preview_transaction_permanently_quarantines_external_edit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            ctx.zed_settings_path.parent.mkdir(parents=True, exist_ok=True)
+            ctx.zed_settings_path.write_text('{"theme":{"dark":"Global Theme"}}', encoding="utf-8")
+            ctx.zed_theme_path.parent.mkdir(parents=True, exist_ok=True)
+            zed_theme = ctx.zed_theme_path
+            zed_theme.write_text('{"initial":true}', encoding="utf-8")
+
+            catalog = load_catalog(ctx.repo_root, ctx.xdg_config_home)
+            seed = load_shared_config(shared_config_path(ctx.repo_root))
+            eff1 = resolve_effective(seed, SelectionDoc(default="dracula"), catalog, local_exists=True)
+            eff2 = resolve_effective(seed, SelectionDoc(default="classic"), catalog, local_exists=True)
+            eff3 = resolve_effective(seed, SelectionDoc(default="dark-modern"), catalog, local_exists=True)
+
+            tx = PreviewTransaction(ctx=ctx, live_apps=("zed",))
+            # 1) First preview writes dracula
+            errs1 = tx.preview_effective(eff1, catalog=catalog, target_apps=("zed",))
+            self.assertEqual(errs1, [])
+            # 2) User makes an external edit to zed theme file
+            user_bytes = b'{"user_custom_edit":true}'
+            zed_theme.write_bytes(user_bytes)
+            # 3) Second preview detects external edit & quarantines
+            errs2 = tx.preview_effective(eff2, catalog=catalog, target_apps=("zed",))
+            self.assertTrue(any("external edit" in e for e in errs2))
+            self.assertEqual(zed_theme.read_bytes(), user_bytes)
+            # 4) Third preview MUST STILL preserve user_bytes (not overwrite!)
+            errs3 = tx.preview_effective(eff3, catalog=catalog, target_apps=("zed",))
+            self.assertTrue(any("external edit" in e for e in errs3))
+            self.assertEqual(zed_theme.read_bytes(), user_bytes)
+            # 5) Rollback MUST STILL preserve user_bytes
+            tx.rollback()
+            self.assertEqual(zed_theme.read_bytes(), user_bytes)
+            self.assertIn("zed", tx.quarantined_apps())
+
+    def test_apply_bumps_theme_generation_file(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            gen_path = ctx.xdg_state_home / "dot" / "theme.gen"
+            self.assertFalse(gen_path.exists())
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                rc = theme_main(["set", "dracula", "--app", "shell"], ctx=ctx)
+            self.assertEqual(rc, 0)
+            self.assertTrue(gen_path.is_file())
+            g1 = gen_path.read_text(encoding="utf-8").strip()
+            self.assertTrue(g1.isdigit())
+            with mock.patch("sys.stdout", buf):
+                rc2 = theme_main(["set", "classic", "--app", "shell"], ctx=ctx)
+            self.assertEqual(rc2, 0)
+            g2 = gen_path.read_text(encoding="utf-8").strip()
+            self.assertGreater(int(g2), int(g1))
 
 
 if __name__ == "__main__":

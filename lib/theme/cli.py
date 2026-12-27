@@ -187,13 +187,41 @@ def _cmd_status(ctx: TargetContext) -> int:
     return 0
 
 
+def _emit_live_osc_if_tty(
+    effective: EffectiveSelection,
+    catalog: PaletteCatalog,
+    results: Sequence[TargetResult],
+) -> None:
+    """Emit OSC palette sequences to the current TTY after non-interactive CLI apply."""
+    if not sys.stdout.isatty():
+        return
+    applied_apps = tuple(r.app for r in results if r.status == "applied")
+    if not applied_apps:
+        return
+    from theme.picker import build_osc_palette_seq, detect_osc_mode
+
+    mode = detect_osc_mode(os.environ, applied_apps)
+    if mode == "none":
+        return
+    pal_id = effective.per_app["ghostty"] if mode == "ghostty" else effective.per_app["shell"]
+    seq = build_osc_palette_seq(catalog.palettes[pal_id], mode)
+    if not seq:
+        return
+    try:
+        sys.stdout.write(seq)
+        sys.stdout.flush()
+    except OSError:
+        pass
+
+
 def _cmd_apply(ctx: TargetContext, apps: Optional[Tuple[str, ...]], *, verbose: bool = False) -> int:
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, _seed, _local, effective = _load_state(ctx)
         _print_warnings(effective.warnings, home=ctx.home)
-        scope_label = ", ".join(apps) if apps else "all 7 targets"
+        scope_label = ", ".join(apps) if apps else f"all {len(VALID_APPS)} targets"
         print(_style(f"Applying theme ({scope_label})", _BOLD))
         results = apply_effective(ctx, effective, catalog, apps=apps)
+        _emit_live_osc_if_tty(effective, catalog, results)
         return _print_results(results, home=ctx.home, catalog=catalog, effective=effective, verbose=verbose)
 
 
@@ -233,6 +261,7 @@ def _cmd_set(
 
         _print_warnings(effective.warnings, indent="  ", home=ctx.home)
         results = apply_effective(ctx, effective, catalog, apps=apps)
+        _emit_live_osc_if_tty(effective, catalog, results)
         return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
 
 
@@ -265,6 +294,7 @@ def _cmd_follow(ctx: TargetContext, apps: Optional[Tuple[str, ...]], follow_all:
         print(f"{_style(label, _BOLD)} → follows main ({sw}{_style(effective.main_palette, _BOLD)})")
         _print_warnings(effective.warnings, indent="  ", home=ctx.home)
         results = apply_effective(ctx, effective, catalog, apps=apply_apps)
+        _emit_live_osc_if_tty(effective, catalog, results)
         return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
 
 
@@ -279,6 +309,7 @@ def _cmd_reset(ctx: TargetContext) -> int:
             print(f"{_style('Already following repo seed', _DIM)} {_style(f'({lpath} not present)', _DIM)}")
         _print_warnings(effective.warnings, indent="  ", home=ctx.home)
         results = apply_effective(ctx, effective, catalog)
+        _emit_live_osc_if_tty(effective, catalog, results)
         return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
 
 
@@ -370,6 +401,7 @@ def _cmd_verify(
     file_path: Optional[str],
     apps: Optional[Tuple[str, ...]],
     *,
+    with_t3: bool,
     t3_new: bool,
     clean_t3: bool,
 ) -> int:
@@ -379,6 +411,7 @@ def _cmd_verify(
         ctx,
         file_path=Path(file_path) if file_path else None,
         apps=apps,
+        with_t3=with_t3,
         t3_new=t3_new,
         clean_t3=clean_t3,
     )
@@ -390,6 +423,8 @@ def _cmd_index(
     out_path: Optional[str],
     theme_id: Optional[str],
     no_open: bool,
+    public_only: bool,
+    include_private: bool,
 ) -> int:
     from theme.gallery import run_index
 
@@ -398,6 +433,8 @@ def _cmd_index(
         out_path=Path(out_path) if out_path else None,
         theme_id=theme_id,
         open_browser=not no_open,
+        public_only=public_only,
+        include_private=include_private,
     )
 
 
@@ -475,11 +512,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_verify = sub.add_parser(
         "verify",
-        help="Open showcase file in new windows across installed apps (plus bat/delta & T3 sandbox)",
+        help="Open showcase file in new windows across installed apps (pass --with-t3 for T3 sandbox)",
     )
     p_verify.add_argument("file", nargs="?", help="Optional file to open (defaults to themes/showcase.py)")
     p_verify.add_argument("--app", action="append", metavar="APP[,APP...]", help="Verify only specific app(s)")
-    p_verify.add_argument("--t3-new", action="store_true", help="Start a fresh 'Theme verify' thread in T3 sandbox")
+    p_verify.add_argument("--with-t3", action="store_true", help="Include agent-backed T3 Code sandbox verification")
+    p_verify.add_argument("--t3-new", action="store_true", help="Start a fresh 'Theme verify' thread in T3 sandbox (implies --with-t3)")
     p_verify.add_argument("--clean-t3", action="store_true", help="Remove the T3 Code 'sandbox' project and threads")
 
     p_index = sub.add_parser(
@@ -489,6 +527,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_index.add_argument("--out", metavar="PATH", help="Output HTML path (defaults to ~/.local/state/dot/theme-index.html)")
     p_index.add_argument("--theme", metavar="ID", help="Pre-select a specific palette ID (defaults to active main)")
     p_index.add_argument("--no-open", action="store_true", help="Write HTML file without opening it in a browser")
+    p_index.add_argument("--public", action="store_true", help="Exclude private palettes (~/.config/dot/palettes/) from output HTML")
+    p_index.add_argument("--include-private", action="store_true", help="Allow embedding private palettes when --out writes outside state dir")
 
     p_t3 = sub.add_parser("t3-base", help="Set T3 Code UI base theme JSON (or 'default') locally")
     p_t3.add_argument("base", help="T3 theme ID in t3/themes/ or ~/.t3/userdata/themes/, or 'default'")
@@ -522,6 +562,7 @@ def main(
                 ctx,
                 file_path=args.file,
                 apps=_parse_app_args(args.app),
+                with_t3=args.with_t3,
                 t3_new=args.t3_new,
                 clean_t3=args.clean_t3,
             )
@@ -531,6 +572,8 @@ def main(
                 out_path=args.out,
                 theme_id=args.theme,
                 no_open=args.no_open,
+                public_only=args.public,
+                include_private=args.include_private,
             )
         if cmd == "apply":
             return _cmd_apply(

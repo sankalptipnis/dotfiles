@@ -12,7 +12,7 @@ import time
 import tty
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from theme.config import (
     VALID_APPS,
@@ -131,7 +131,31 @@ class PreviewTransaction:
     live_apps: Tuple[str, ...]
     snapshots: Dict[Path, FileSnapshot] = field(default_factory=dict)
     last_written: Dict[Path, bytes] = field(default_factory=dict)
+    quarantined: Set[Path] = field(default_factory=set)
     mutated: bool = False
+    _committed: bool = False
+
+    def __enter__(self) -> "PreviewTransaction":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if not self._committed:
+            self.rollback()
+
+    def mark_committed(self) -> None:
+        self._committed = True
+
+    def quarantined_apps(self) -> Set[str]:
+        """Return live-preview app names that had an externally modified file quarantined."""
+        if not self.quarantined:
+            return set()
+        out: Set[str] = set()
+        for app in self.live_apps:
+            for path in live_preview_paths_for_apps(self.ctx, (app,)):
+                if path in self.quarantined:
+                    out.add(app)
+                    break
+        return out
 
     def capture_initial(self) -> None:
         for path in live_preview_paths_for_apps(self.ctx, self.live_apps):
@@ -150,12 +174,16 @@ class PreviewTransaction:
     def _rollback_paths(self, paths: Iterable[Path]) -> List[str]:
         warnings: List[str] = []
         for path in paths:
+            if path in self.quarantined:
+                self.last_written.pop(path, None)
+                continue
             snap = self.snapshots.get(path)
             if snap is None or path not in self.last_written:
                 continue
             try:
                 if path.is_symlink():
                     warnings.append(f"rollback skipped symlink at {path}")
+                    self.quarantined.add(path)
                     self.last_written.pop(path, None)
                     continue
                 if path.is_file():
@@ -164,6 +192,7 @@ class PreviewTransaction:
                         warnings.append(
                             f"rollback preserved external edit made to {path} during preview"
                         )
+                        self.quarantined.add(path)
                         self.last_written.pop(path, None)
                         continue
                 if snap.existed and snap.data is not None:
@@ -189,8 +218,9 @@ class PreviewTransaction:
     ) -> List[str]:
         """Apply live-preview targets for `effective` limited to `target_apps`.
 
-        Records exact intended bytes only for successful writes, preserves external edits,
-        and returns any preview error messages (never raises out of the TUI loop).
+        Records exact intended bytes only for successful writes, permanently quarantines
+        externally edited paths for the remainder of the session, and returns any preview
+        error messages (never raises out of the TUI loop).
         """
         target_set = set(target_apps)
         active_live = [a for a in self.live_apps if a in target_set]
@@ -213,10 +243,14 @@ class PreviewTransaction:
 
             for path, data in artifacts:
                 try:
+                    if path in self.quarantined:
+                        errors.append(f"{app} preview paused: external edit on {path.name}")
+                        continue
                     # Respect external modifications made since our last preview write
                     if path in self.last_written and path.is_file() and not path.is_symlink():
                         if path.read_bytes() != self.last_written[path]:
                             errors.append(f"{app} preview paused: external edit on {path.name}")
+                            self.quarantined.add(path)
                             self.last_written.pop(path, None)
                             continue
                     safe_atomic_write(path, data, repo_root=self.ctx.repo_root)
@@ -772,10 +806,23 @@ def run_picker(
                     touched.add(a)
             apply_apps = tuple(a for a in VALID_APPS if a in touched)
 
+        quarantined_apps = tx.quarantined_apps()
+        apply_apps = tuple(a for a in apply_apps if a not in quarantined_apps)
+        tx.mark_committed()
+
         if is_real_tty:
             _safe_write_tty(out_stream, style("Applying…", DIM))
 
-        results = apply_effective(ctx, final_eff, catalog, apps=apply_apps)
+        results = apply_effective(ctx, final_eff, catalog, apps=apply_apps) if apply_apps else []
+        for qapp in sorted(quarantined_apps):
+            results.append(
+                TargetResult(
+                    app=qapp,
+                    palette_id=final_eff.per_app[qapp],
+                    status="skipped",
+                    detail="preserved external edit made during preview (run 'theme apply' to overwrite)",
+                )
+            )
         if is_real_tty:
             _safe_write_tty(out_stream, "\r\x1b[2K")
         # Promote live-previewed apps that were already written during browsing to 'applied'

@@ -456,6 +456,7 @@ def run_verify(
     *,
     file_path: Optional[Path] = None,
     apps: Optional[Iterable[str]] = None,
+    with_t3: bool = False,
     t3_new: bool = False,
     clean_t3: bool = False,
 ) -> int:
@@ -470,7 +471,11 @@ def run_verify(
     is_default_showcase = target_file == showcase.resolve()
 
     app_set = set(apps) if apps is not None else None
-    selected = list(VALID_APPS) if app_set is None else [a for a in VALID_APPS if a in app_set]
+    if app_set is None:
+        include_t3 = with_t3 or t3_new
+        selected = [a for a in VALID_APPS if a != "t3" or include_t3]
+    else:
+        selected = [a for a in VALID_APPS if a in app_set]
     installed = detect_installed_apps(ctx)
 
     print(f"{style('Verifying theme', BOLD)}  {style(short_path(target_file, ctx.home), DIM)}")
@@ -536,5 +541,8 @@ def run_verify(
     if any(st.app == "t3" and st.status in ("started", "reused") for st in steps):
         print("")
         print(style(f"  tip: run 'theme verify --clean-t3' anytime to remove the T3 '{T3_SANDBOX_TITLE}' project", DIM))
+    elif app_set is None and not (with_t3 or t3_new) and installed.get("t3"):
+        print("")
+        print(style("  tip: pass --with-t3 (or --app t3) to include agent-backed T3 Code sandbox verification", DIM))
 
     return 1 if had_error else 0

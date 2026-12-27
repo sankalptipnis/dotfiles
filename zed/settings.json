@@ -9,7 +9,7 @@
   },
   "ui_font_size": 15,
   "theme": {
-    "mode": "system",
+    "mode": "dark",
     "light": "One Light",
     "dark": "Global Theme"
   },

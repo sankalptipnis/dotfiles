@@ -48,10 +48,14 @@ def _build_palette_entries(
     catalog: PaletteCatalog,
     effective: EffectiveSelection,
     roles: List[str],
+    *,
+    public_only: bool = False,
 ) -> List[Dict[str, Any]]:
     entries: List[Dict[str, Any]] = []
     for pid in catalog.ordered_ids():
         pal = catalog.palettes[pid]
+        if public_only and pal.source != "repo":
+            continue
         role_colors = [pal.ui["fg"] if r == "fg" else pal.syntax[r] for r in roles]
         entries.append(
             {
@@ -89,15 +93,23 @@ def render_gallery_html(
     tokens_doc: Dict[str, Any],
     *,
     initial_theme: Optional[str] = None,
+    public_only: bool = False,
 ) -> str:
     """Render a self-contained HTML comparison gallery for all available palettes."""
     roles: List[str] = list(tokens_doc["roles"])
     langs: List[Dict[str, str]] = list(tokens_doc["langs"]) + [{"id": "shell", "label": "Shell"}]
-    palettes_data = _build_palette_entries(catalog, effective, roles)
+    palettes_data = _build_palette_entries(catalog, effective, roles, public_only=public_only)
+    visible_ids = {p["id"] for p in palettes_data}
 
     selected = initial_theme or effective.main_palette
     if selected not in catalog.palettes:
         raise PaletteError(f"unknown palette '{selected}' (run 'theme list' to see available palettes)")
+    if selected not in visible_ids:
+        if initial_theme:
+            raise PaletteError(
+                f"palette '{selected}' is private and excluded under --public (pass --include-private or choose a repo palette)"
+            )
+        selected = palettes_data[0]["id"] if palettes_data else selected
 
     payload = {
         "roles": roles,
@@ -478,32 +490,58 @@ def _open_in_browser(ctx: TargetContext, path: Path) -> Optional[str]:
         return f"could not launch browser via 'xdg-open': {exc}"
 
 
+def _is_within(path: Path, parent: Path) -> bool:
+    try:
+        path.resolve().relative_to(parent.resolve())
+        return True
+    except ValueError:
+        return False
+
+
 def run_index(
     ctx: TargetContext,
     *,
     out_path: Optional[Path] = None,
     theme_id: Optional[str] = None,
     open_browser: bool = True,
+    public_only: bool = False,
+    include_private: bool = False,
 ) -> int:
     """Generate the self-contained HTML theme gallery and optionally open it."""
     catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
     print_warnings(effective.warnings, home=ctx.home)
 
-    tokens_doc = load_gallery_tokens(ctx.repo_root)
-    html_text = render_gallery_html(catalog, effective, tokens_doc, initial_theme=theme_id)
-
     target = out_path.expanduser() if out_path else default_index_path(ctx)
     if not target.is_absolute():
         target = Path.cwd() / target
+
+    state_dot_dir = ctx.xdg_state_home / "dot"
+    external_out = out_path is not None and not _is_within(target, state_dot_dir)
+    effective_public = public_only or (external_out and not include_private)
+
+    tokens_doc = load_gallery_tokens(ctx.repo_root)
+    html_text = render_gallery_html(
+        catalog,
+        effective,
+        tokens_doc,
+        initial_theme=theme_id,
+        public_only=effective_public,
+    )
     safe_atomic_write(target, html_text.encode("utf-8"), repo_root=ctx.repo_root)
 
     disp = short_path(target, ctx.home)
-    n_pal = len(catalog.palettes)
+    n_priv = sum(1 for p in catalog.palettes.values() if p.source != "repo")
+    n_pal = len(catalog.palettes) - (n_priv if effective_public else 0)
     n_langs = len(tokens_doc["langs"])
     print(
         f"{style('✓', GREEN, BOLD)} Wrote {style(disp, BOLD)} "
         f"{style(f'({n_pal} themes × {n_langs} languages + Shell)', DIM)}"
     )
+    if effective_public and n_priv > 0 and not public_only:
+        print(
+            f"  {style('note:', YELLOW)} excluded {n_priv} private palette(s) for external --out "
+            f"(pass --include-private to embed them)"
+        )
 
     if open_browser:
         warn = _open_in_browser(ctx, target)

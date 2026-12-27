@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -922,6 +923,19 @@ def apply_single_target(
         return TargetResult(app=app, palette_id=palette.id, status="error", detail=str(exc))
 
 
+def theme_gen_path(ctx: TargetContext) -> Path:
+    return ctx.xdg_state_home / "dot" / "theme.gen"
+
+
+def bump_theme_generation(ctx: TargetContext) -> None:
+    """Write a monotonic generation stamp so open shells auto-refresh palettes on next prompt."""
+    gen_file = theme_gen_path(ctx)
+    try:
+        safe_atomic_write(gen_file, f"{time.time_ns()}\n".encode("utf-8"), repo_root=ctx.repo_root)
+    except (ThemeIOError, OSError):
+        pass
+
+
 def apply_effective(
     ctx: TargetContext,
     effective: EffectiveSelection,
@@ -948,14 +962,26 @@ def apply_effective(
             )
         )
 
+    if any(r.app in ("shell", "ghostty", "t3") and r.status == "applied" for r in results):
+        bump_theme_generation(ctx)
+
     # T3's live reload of global-theme.json resets its embedded terminal ANSI colors ~100ms later
     if include_hints:
         by_app = {r.app: r for r in results}
         sh_res = by_app.get("shell")
         t3_res = by_app.get("t3")
-        if sh_res is not None and sh_res.status == "applied" and t3_res is not None and t3_res.status == "applied":
-            idx = results.index(sh_res)
-            results[idx] = replace(sh_res, hints=sh_res.hints + ("Shell (apply_palette)",))
+        if (
+            t3_res is not None
+            and t3_res.status == "applied"
+            and (sh_res is None or sh_res.status in ("applied", "unchanged"))
+        ):
+            target_res = sh_res if sh_res is not None else t3_res
+            if "Shell (auto-syncs on next prompt or apply_palette)" not in target_res.hints:
+                idx = results.index(target_res)
+                results[idx] = replace(
+                    target_res,
+                    hints=target_res.hints + ("Shell (auto-syncs on next prompt or apply_palette)",),
+                )
 
     return results
 
