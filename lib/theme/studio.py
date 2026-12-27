@@ -1,8 +1,9 @@
 """Ephemeral localhost Theme Studio server (`theme studio` / `theme index --live`).
 
-Serves the interactive multi-language + Shell workbench on `127.0.0.1` with a per-run
-CSRF token (`X-Dot-Token`), strict Host/Origin validation, live 1-click Apply/Pin/Undo
-via `bin/theme`'s existing FileLock + history pipeline, and automatic idle shutdown.
+Serves the interactive Theme Studio on `127.0.0.1` with a per-run CSRF token
+(`X-Dot-Token`), strict Host/Origin validation, serialized mutation handling,
+active-write draining on shutdown, client heartbeat (`/api/ping`), public-mode
+state redaction, and shared `theme.actions` transaction safety.
 """
 
 from __future__ import annotations
@@ -18,44 +19,24 @@ from socketserver import TCPServer
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
-from theme.config import (
-    APP_GROUPS,
-    UNMANAGED_VALUE,
-    VALID_APPS,
-    VALID_APP_SET,
-    ConfigError,
-    EffectiveSelection,
-    load_state,
-    materialize_local,
-    peek_history,
-    pop_history,
-    push_history,
-    reset_local_config,
-    resolve_effective,
-    save_local_config,
-    snapshot_to_doc,
-    validate_palette_for_save,
-    with_updated_selection,
+from theme.actions import (
+    ActionOutcome,
+    build_state_payload,
+    follow_theme_action,
+    resolve_scope_apps,
+    set_theme_action,
+    undo_theme_action,
 )
+from theme.config import VALID_APPS, ConfigError, load_state
 from theme.gallery import _open_in_browser, load_gallery_tokens, render_gallery_html
-from theme.io_safety import FileLock, ThemeIOError, ThemeLockError
+from theme.io_safety import ThemeIOError, ThemeLockError
 from theme.output import BOLD, CYAN, DIM, GREEN, YELLOW, print_warnings, style
 from theme.palettes import PaletteError
 from theme.shell_specimen import BALANCED_SCHEME, CALM_SCHEME, load_live_shell_scheme
-from theme.targets import TargetContext, apply_effective
+from theme.targets import TargetContext
 
 DEFAULT_IDLE_TIMEOUT_SECONDS = 900  # 15 minutes
 _MAX_BODY_BYTES = 32 * 1024
-
-
-def _state_payload(ctx: TargetContext, effective: EffectiveSelection) -> Dict[str, Any]:
-    return {
-        "main": effective.main_palette,
-        "exceptions": dict(effective.exceptions),
-        "perApp": dict(effective.per_app),
-        "perAppSource": dict(effective.per_app_source),
-        "historyCount": len(peek_history(ctx.xdg_state_home)),
-    }
 
 
 class StudioHTTPServer(ThreadingHTTPServer):
@@ -78,6 +59,7 @@ class StudioHTTPServer(ThreadingHTTPServer):
         self.idle_timeout_s = idle_timeout_s
         self.last_activity = time.monotonic()
         self._activity_lock = threading.Lock()
+        self._mutation_lock = threading.Lock()
         self._shutdown_requested = False
         super().__init__(("127.0.0.1", port), _StudioRequestHandler)
 
@@ -87,13 +69,6 @@ class StudioHTTPServer(ThreadingHTTPServer):
         host, port = self.server_address[:2]
         self.server_name = str(host)
         self.server_port = int(port)
-
-    def request_shutdown(self) -> None:
-        with self._activity_lock:
-            if self._shutdown_requested:
-                return
-            self._shutdown_requested = True
-        self.shutdown()
 
     @property
     def url(self) -> str:
@@ -109,6 +84,27 @@ class StudioHTTPServer(ThreadingHTTPServer):
             return False
         with self._activity_lock:
             return (time.monotonic() - self.last_activity) >= self.idle_timeout_s
+
+    def request_shutdown(self) -> None:
+        with self._activity_lock:
+            if self._shutdown_requested:
+                return
+            self._shutdown_requested = True
+        # Drain any in-flight mutation before stopping the server
+        with self._mutation_lock:
+            pass
+        self.shutdown()
+
+
+def _outcome_json(ctx: TargetContext, outcome: ActionOutcome, *, public_only: bool) -> Dict[str, Any]:
+    return {
+        "ok": outcome.ok,
+        "message": outcome.message,
+        "errors": list(outcome.errors),
+        "warnings": list(outcome.warnings),
+        "attention": list(outcome.attention),
+        "state": build_state_payload(ctx, outcome.effective, outcome.catalog, public_only=public_only),
+    }
 
 
 class _StudioRequestHandler(BaseHTTPRequestHandler):
@@ -176,7 +172,12 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                 studio_cfg = {
                     "live": True,
                     "token": self.server.token,
-                    "state": _state_payload(ctx, effective),
+                    "state": build_state_payload(
+                        ctx,
+                        effective,
+                        catalog,
+                        public_only=self.server.public_only,
+                    ),
                     "apps": list(VALID_APPS),
                 }
                 page = render_gallery_html(
@@ -206,8 +207,19 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": err_tok})
                 return
             try:
-                _cat, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
-                self._send_json(HTTPStatus.OK, {"ok": True, "state": _state_payload(ctx, effective)})
+                catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "state": build_state_payload(
+                            ctx,
+                            effective,
+                            catalog,
+                            public_only=self.server.public_only,
+                        ),
+                    },
+                )
             except Exception as exc:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
             return
@@ -224,110 +236,61 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         ctx = self.server.ctx
 
+        if path == "/api/ping":
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+
         if path == "/api/shutdown":
-            self._send_json(HTTPStatus.OK, {"ok": True, "message": "Studio stopping"})
+            self._send_json(HTTPStatus.OK, {"ok": True, "message": "Theme Studio closed"})
             threading.Thread(target=self.server.request_shutdown, daemon=True).start()
             return
 
         if path == "/api/undo":
-            try:
-                with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-                    entry = pop_history(ctx.xdg_state_home, ctx.repo_root)
-                    if entry is None:
-                        _c, _s, _l, eff = load_state(ctx.repo_root, ctx.xdg_config_home)
-                        self._send_json(
-                            HTTPStatus.OK,
-                            {"ok": True, "message": "Nothing to undo", "state": _state_payload(ctx, eff)},
-                        )
-                        return
-                    prev_doc, existed = snapshot_to_doc(entry)
-                    if existed and not prev_doc.is_empty():
-                        save_local_config(ctx.xdg_config_home, ctx.repo_root, prev_doc)
-                    else:
-                        reset_local_config(ctx.xdg_config_home, ctx.repo_root)
-                    catalog, _seed, _local, eff = load_state(ctx.repo_root, ctx.xdg_config_home)
-                    results = apply_effective(ctx, eff, catalog)
-                    updated = [r.app for r in results if r.status in ("applied", "unmanaged")]
-                    msg = f"Undid change → main={eff.main_palette}" + (f" ({', '.join(updated)})" if updated else "")
+            with self.server._mutation_lock:
+                try:
+                    outcome = undo_theme_action(ctx)
                     self._send_json(
                         HTTPStatus.OK,
-                        {"ok": True, "message": msg, "state": _state_payload(ctx, eff)},
+                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
-            except (ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                except (ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
         if path == "/api/apply":
-            try:
-                body = self._read_json_body()
-                scope = str(body.get("scope") or "main").strip().lower()
-                palette_id = str(body.get("palette") or "").strip()
-                if not palette_id:
-                    raise ConfigError("missing 'palette'")
+            with self.server._mutation_lock:
+                try:
+                    body = self._read_json_body()
+                    scope = str(body.get("scope") or "main").strip().lower()
+                    palette_id = str(body.get("palette") or "").strip()
+                    if not palette_id:
+                        raise ConfigError("missing 'palette'")
 
-                with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-                    catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
-                    if local.malformed:
-                        raise ConfigError("local theme.toml is malformed; run 'theme reset'")
+                    target_apps = resolve_scope_apps(scope)
+                    if self.server.public_only and palette_id not in ("follow", "default"):
+                        cat, _s, _l, _e = load_state(ctx.repo_root, ctx.xdg_config_home)
+                        pal = cat.get(palette_id)
+                        if pal is not None and pal.source != "repo":
+                            raise ConfigError(f"palette '{palette_id}' is private and hidden in --public mode")
 
-                    if scope == "main":
-                        validate_palette_for_save(palette_id, catalog, shared=False)
-                        push_history(
-                            ctx.xdg_state_home,
-                            ctx.repo_root,
-                            local,
-                            local_existed=cur_eff.local_exists,
-                            label=f"studio main={palette_id}",
-                        )
-                        base_local = materialize_local(seed, local)
-                        new_local = with_updated_selection(base_local, palette_id=palette_id)
-                        apply_apps = None
-                        desc = f"Main → {palette_id}"
+                    if palette_id == "follow":
+                        if target_apps is None:
+                            outcome = follow_theme_action(ctx, follow_all=True, label_prefix="studio follow")
+                        else:
+                            outcome = follow_theme_action(ctx, apps=target_apps, label_prefix=f"studio follow {scope}")
                     else:
-                        if scope in APP_GROUPS:
-                            target_apps = APP_GROUPS[scope]
-                        elif scope in VALID_APP_SET:
-                            target_apps = (scope,)
-                        else:
-                            raise ConfigError(f"unknown scope '{scope}'")
-
-                        push_history(
-                            ctx.xdg_state_home,
-                            ctx.repo_root,
-                            local,
-                            local_existed=cur_eff.local_exists,
-                            label=f"studio {scope}={palette_id}",
+                        outcome = set_theme_action(
+                            ctx,
+                            palette_id,
+                            apps=target_apps,
+                            label_prefix=f"studio {scope}",
                         )
-                        base_local = materialize_local(seed, local)
-                        if palette_id == "follow":
-                            new_local = with_updated_selection(base_local, apps=target_apps, unset=True)
-                            desc = f"{', '.join(target_apps)} → follow main"
-                        elif palette_id == UNMANAGED_VALUE:
-                            new_local = with_updated_selection(base_local, palette_id=UNMANAGED_VALUE, apps=target_apps)
-                            desc = f"{', '.join(target_apps)} → App default (unmanaged)"
-                        else:
-                            validate_palette_for_save(palette_id, catalog, shared=False)
-                            new_local = with_updated_selection(base_local, palette_id=palette_id, apps=target_apps)
-                            desc = f"{', '.join(target_apps)} → {palette_id}"
-                        apply_apps = target_apps
-
-                    save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
-                    eff = resolve_effective(seed, new_local, catalog, local_exists=True)
-                    results = apply_effective(ctx, eff, catalog, apps=apply_apps)
-                    updated = [r.app for r in results if r.status in ("applied", "unmanaged")]
-                    errs = [f"{r.app}: {r.detail}" for r in results if r.status == "error"]
-                    msg = desc + (f" (updated: {', '.join(updated)})" if updated else " (synced)")
                     self._send_json(
                         HTTPStatus.OK,
-                        {
-                            "ok": len(errs) == 0,
-                            "message": msg,
-                            "errors": errs,
-                            "state": _state_payload(ctx, eff),
-                        },
+                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
-            except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
@@ -342,8 +305,7 @@ def run_studio(
     public_only: bool = False,
     idle_timeout_s: float = DEFAULT_IDLE_TIMEOUT_SECONDS,
 ) -> int:
-    """Launch ephemeral localhost Theme Studio server until Ctrl+C, Stop click, or idle timeout."""
-    # Pre-validate catalog and initial theme before binding socket
+    """Launch ephemeral localhost Theme Studio server until Ctrl+C, Done click, or idle timeout."""
     catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
     print_warnings(effective.warnings, home=ctx.home)
     if theme_id and theme_id not in catalog.palettes:
@@ -370,17 +332,17 @@ def run_studio(
 
     url = server.url
     print(f"{style('◆', CYAN, BOLD)} {style('Theme Studio', BOLD)} listening at {style(url, GREEN, BOLD)}")
-    print(f"  {style('Press Ctrl+C or click Stop Studio in the browser to exit (auto-stops after 15m idle).', DIM)}")
+    print(f"  {style('Press Ctrl+C or click Done in the browser to exit (auto-stops after 15m idle).', DIM)}")
 
     if open_browser:
-        warn = _open_in_browser(ctx, url)  # type: ignore[arg-type]
+        warn = _open_in_browser(ctx, url)
         if warn:
             print(f"{style('!', YELLOW, BOLD)} {warn}")
 
     try:
         server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:
-        print(f"\n{style('✓', GREEN)} Theme Studio stopped.")
+        print(f"\n{style('✓', GREEN)} Theme Studio closed.")
     finally:
         stop_watch.set()
         server.server_close()

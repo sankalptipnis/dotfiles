@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>__TITLE__</title>
+<style>
+__CSS__
+</style>
+</head>
+<body>
+<div class="shell" id="app-shell">
+  <aside class="rail" aria-label="Themes">
+    <div class="rail-head">
+      <div class="rail-title">
+        <span>Themes</span>
+        <span class="rail-count" id="rail-count"></span>
+      </div>
+      <div class="search-wrap">
+        <input id="theme-search" class="search-input" type="search" placeholder="Filter themes…" autocomplete="off" spellcheck="false" aria-label="Filter themes" />
+        <kbd class="search-kbd">/</kbd>
+      </div>
+    </div>
+    <div class="rail-list" id="theme-list" role="listbox" aria-label="Available themes"></div>
+    <div class="rail-foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd> browse</span>
+      <span><kbd>Space</kbd> peek active</span>
+    </div>
+  </aside>
+
+  <section class="workspace">
+    <header class="topbar">
+      <div class="top-left">
+        <span class="top-name" id="top-name"></span>
+        <span class="top-meta" id="top-meta"></span>
+        <span class="peek-badge" id="peek-badge" hidden>Peeking active theme</span>
+      </div>
+
+      <div class="top-center" id="lang-bar" role="tablist" aria-label="Preview view"></div>
+
+      <div class="top-right">
+        <button type="button" class="ctrl-btn" id="engine-btn" title="Cycle syntax engine (or toggle All Engines with E)"></button>
+        <button type="button" class="ctrl-btn" id="compare-btn" title="Compare side-by-side with another theme (C)">Compare</button>
+        <select id="compare-sel" class="ctrl-sel" hidden aria-label="Second theme for side-by-side comparison"></select>
+      </div>
+    </header>
+
+    <div class="attention-bar" id="attention-bar" hidden></div>
+
+    <main class="stage" id="stage"></main>
+
+    <footer class="dock" id="dock"></footer>
+  </section>
+</div>
+<script id="gallery-data" type="application/json">__PAYLOAD__</script>
+<script>
+__JS__
+</script>
+</body>
+</html>

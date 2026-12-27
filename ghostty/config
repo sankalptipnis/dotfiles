@@ -2,7 +2,7 @@
 
 # ─── Typography ──────────────────────────────────────────────────────────────
 font-family = MesloLGM Nerd Font
-font-size = 13
+font-size = 14
 font-thicken = false
 font-feature = -calt
 font-feature = -liga

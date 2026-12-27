@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
+from theme.actions import follow_theme_action, set_theme_action, undo_theme_action
 from theme.config import (
     APP_GROUPS,
     UNMANAGED_VALUE,
@@ -20,14 +21,12 @@ from theme.config import (
     load_state,
     local_config_path,
     materialize_local,
-    pop_history,
     push_history,
     reset_local_config,
     resolve_effective,
     save_local_config,
     save_seed_config,
     shared_config_path,
-    snapshot_to_doc,
     validate_palette_for_save,
     validate_t3_base_id,
     with_updated_selection,
@@ -252,96 +251,37 @@ def _cmd_set(
     apps: Optional[Tuple[str, ...]],
     clear_all_exceptions: bool,
 ) -> int:
-    if clear_all_exceptions and apps is not None:
-        raise ConfigError("cannot combine --all with --app")
+    outcome = set_theme_action(
+        ctx,
+        palette_id,
+        apps=apps,
+        clear_all_exceptions=clear_all_exceptions,
+        label_prefix="set",
+    )
+    pal = outcome.catalog.get(palette_id)
+    sw = (_format_palette_swatches(pal, compact=True) + " ") if (pal and _use_color()) else ""
+    if apps is None:
+        suffix = " (all apps)" if clear_all_exceptions else ""
+        print(f"{_style('Main theme', _BOLD)} → {sw}{_style(palette_id, _BOLD)}{suffix}")
+    elif palette_id == UNMANAGED_VALUE:
+        print(f"{_style(', '.join(apps), _BOLD)} → {_style('App default (unmanaged)', _DIM)}")
+    else:
+        print(f"{_style(', '.join(apps), _BOLD)} → {sw}{_style(palette_id, _BOLD)}")
 
-    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-        catalog, seed, local, cur_eff = _load_state(ctx)
-        _assert_local_writable(ctx, local)
-
-        is_unmanaged = palette_id == UNMANAGED_VALUE
-        if is_unmanaged:
-            if apps is None:
-                raise ConfigError(
-                    "'default' (unmanaged mode) requires --app (e.g. 'theme set default --app zed')"
-                )
-            pal = None
-        else:
-            pal = validate_palette_for_save(palette_id, catalog, shared=False)
-
-        push_history(
-            ctx.xdg_state_home,
-            ctx.repo_root,
-            local,
-            local_existed=cur_eff.local_exists,
-            label=f"set {palette_id}",
-        )
-        base_local = materialize_local(seed, local)
-        if apps is None:
-            new_local = with_updated_selection(
-                base_local,
-                palette_id=palette_id,
-                clear_apps=clear_all_exceptions,
-            )
-        else:
-            new_local = with_updated_selection(base_local, palette_id=palette_id, apps=apps)
-
-        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
-        effective = resolve_effective(seed, new_local, catalog, local_exists=True)
-
-        sw = (_format_palette_swatches(pal, compact=True) + " ") if (pal and _use_color()) else ""
-        if apps is None:
-            suffix = " (all apps)" if clear_all_exceptions else ""
-            print(f"{_style('Main theme', _BOLD)} → {sw}{_style(palette_id, _BOLD)}{suffix}")
-        elif is_unmanaged:
-            print(f"{_style(', '.join(apps), _BOLD)} → {_style('App default (unmanaged)', _DIM)}")
-        else:
-            print(f"{_style(', '.join(apps), _BOLD)} → {sw}{_style(palette_id, _BOLD)}")
-
-        _print_warnings(effective.warnings, indent="  ", home=ctx.home)
-        results = apply_effective(ctx, effective, catalog, apps=apps)
-        _emit_live_osc_if_tty(effective, catalog, results)
-        return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
+    _print_warnings(outcome.effective.warnings, indent="  ", home=ctx.home)
+    _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
+    return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
 
 def _cmd_follow(ctx: TargetContext, apps: Optional[Tuple[str, ...]], follow_all: bool) -> int:
-    if not follow_all and not apps:
-        raise ConfigError("specify one or more apps (e.g. 'theme follow shell') or --all")
-
-    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-        catalog, seed, local, cur_eff = _load_state(ctx)
-        _assert_local_writable(ctx, local)
-        push_history(
-            ctx.xdg_state_home,
-            ctx.repo_root,
-            local,
-            local_existed=cur_eff.local_exists,
-            label="follow",
-        )
-        if follow_all:
-            new_local = with_updated_selection(local, clear_apps=True)
-            apply_apps = None
-            label = "all apps"
-        else:
-            assert apps is not None
-            new_local = with_updated_selection(local, apps=apps, unset=True)
-            apply_apps = apps
-            label = ", ".join(apps)
-
-        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
-        effective = resolve_effective(
-            seed,
-            new_local,
-            catalog,
-            local_exists=local_config_path(ctx.xdg_config_home).exists(),
-        )
-        pal = catalog.palettes[effective.main_palette]
-        sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
-        print(f"{_style(label, _BOLD)} → follows main ({sw}{_style(effective.main_palette, _BOLD)})")
-        _print_warnings(effective.warnings, indent="  ", home=ctx.home)
-        results = apply_effective(ctx, effective, catalog, apps=apply_apps)
-        _emit_live_osc_if_tty(effective, catalog, results)
-        return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
+    outcome = follow_theme_action(ctx, apps=apps, follow_all=follow_all, label_prefix="follow")
+    label = "all apps" if follow_all else ", ".join(apps or ())
+    pal = outcome.catalog.palettes[outcome.effective.main_palette]
+    sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
+    print(f"{_style(label, _BOLD)} → follows main ({sw}{_style(outcome.effective.main_palette, _BOLD)})")
+    _print_warnings(outcome.effective.warnings, indent="  ", home=ctx.home)
+    _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
+    return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
 
 def _cmd_reset(ctx: TargetContext) -> int:
@@ -572,26 +512,16 @@ def _cmd_lint(
 
 
 def _cmd_undo(ctx: TargetContext) -> int:
-    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-        entry = pop_history(ctx.xdg_state_home, ctx.repo_root)
-        if entry is None:
-            print(_style("Nothing to undo (history is empty).", _DIM))
-            return 0
-        prev_doc, existed = snapshot_to_doc(entry)
-        if existed and not prev_doc.is_empty():
-            save_local_config(ctx.xdg_config_home, ctx.repo_root, prev_doc)
-        else:
-            reset_local_config(ctx.xdg_config_home, ctx.repo_root)
-
-        catalog, _seed, _local, effective = _load_state(ctx)
-        pal = catalog.palettes[effective.main_palette]
-        sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
-        lbl = f" (before {entry.get('label')})" if entry.get("label") else ""
-        print(f"{_style('Undid change', _BOLD)}{lbl} → {sw}{_style(effective.main_palette, _BOLD)}")
-        _print_warnings(effective.warnings, indent="  ", home=ctx.home)
-        results = apply_effective(ctx, effective, catalog)
-        _emit_live_osc_if_tty(effective, catalog, results)
-        return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
+    outcome = undo_theme_action(ctx)
+    if outcome.noop:
+        print(_style("Nothing to undo (history is empty).", _DIM))
+        return 0
+    pal = outcome.catalog.palettes[outcome.effective.main_palette]
+    sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
+    print(f"{_style(outcome.message, _BOLD)} ({sw}{outcome.effective.main_palette})")
+    _print_warnings(outcome.effective.warnings, indent="  ", home=ctx.home)
+    _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
+    return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
 
 def _cmd_diff(ctx: TargetContext, apps: Optional[Tuple[str, ...]]) -> int:

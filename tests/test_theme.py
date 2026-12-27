@@ -2261,6 +2261,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         import http.client
         import threading
         from theme.studio import StudioHTTPServer
+        from theme.targets import TargetResult
 
         with tempfile.TemporaryDirectory() as td:
             _repo, ctx = _make_isolated_env(td)
@@ -2281,9 +2282,10 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                     conn.close()
                 self.assertNotIn("cvd-protanopia", body)
                 self.assertNotIn("vision-sel", body)
-                self.assertIn("studio-panel", body)
+                self.assertNotIn("toggle-tweaker", body)
+                self.assertIn("theme-search", body)
                 self.assertIn("compare-sel", body)
-                self.assertIn("toggle-tweaker", body)
+                self.assertIn("id=\"dock\"", body)
                 m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', body, re.S)
                 self.assertIsNotNone(m)
                 data = json.loads(m.group(1))
@@ -2303,37 +2305,65 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                     finally:
                         c.close()
 
-                # 2) Missing or wrong CSRF token -> 403 Forbidden (does not touch theme.toml)
+                # 2) Heartbeat /api/ping works with token and rejects without token
+                st_ping_no, _ = _post("/api/ping", {}, None)
+                self.assertEqual(st_ping_no, 403)
+                st_ping_ok, j_ping = _post("/api/ping", {}, token)
+                self.assertEqual(st_ping_ok, 200)
+                self.assertTrue(j_ping["ok"])
+
+                # 3) Missing or wrong CSRF token -> 403 Forbidden (does not touch theme.toml)
                 st_no, _ = _post("/api/apply", {"palette": "dracula", "scope": "main"}, None)
                 self.assertEqual(st_no, 403)
                 st_bad, _ = _post("/api/apply", {"palette": "dracula", "scope": "main"}, "wrong-token")
                 self.assertEqual(st_bad, 403)
                 self.assertFalse(local_config_path(ctx.xdg_config_home).exists())
 
-                # 3) Valid token applies Main -> dracula
+                # 4) Invalid scoped palette MUST NOT pollute undo history!
+                st_inv, j_inv = _post("/api/apply", {"palette": "no-such-pal", "scope": "terminal"}, token)
+                self.assertEqual(st_inv, 400)
+                self.assertFalse(j_inv["ok"])
+                from theme.config import peek_history
+                self.assertEqual(peek_history(ctx.xdg_state_home), [])
+
+                # 5) Valid token applies Main -> dracula
                 st1, j1 = _post("/api/apply", {"palette": "dracula", "scope": "main"}, token)
                 self.assertEqual(st1, 200)
                 self.assertTrue(j1["ok"])
                 self.assertEqual(j1["state"]["main"], "dracula")
                 self.assertEqual(j1["state"]["historyCount"], 1)
 
-                # 4) Valid token pins terminal group -> classic
+                # 6) Valid token pins terminal group -> classic
                 st2, j2 = _post("/api/apply", {"palette": "classic", "scope": "terminal"}, token)
                 self.assertEqual(st2, 200)
                 self.assertEqual(j2["state"]["exceptions"].get("ghostty"), "classic")
                 self.assertEqual(j2["state"]["exceptions"].get("shell"), "classic")
 
-                # 5) Valid token sets zed -> default (unmanaged)
+                # 7) Valid token sets zed -> default (unmanaged)
                 st3, j3 = _post("/api/apply", {"palette": "default", "scope": "zed"}, token)
                 self.assertEqual(st3, 200)
                 self.assertEqual(j3["state"]["perAppSource"].get("zed"), "unmanaged")
 
-                # 6) Valid token undo restores zed back to dracula
+                # 8) Valid token undo restores zed back to dracula
                 st4, j4 = _post("/api/undo", {}, token)
                 self.assertEqual(st4, 200)
                 self.assertEqual(j4["state"]["perAppSource"].get("zed"), "main")
 
-                # 7) Shutdown endpoint stops server cleanly
+                # 9) Partial target failure surfaces ok=False and attention details on BOTH apply & undo
+                failed_res = TargetResult(app="zed", palette_id="blume", status="error", detail="permission denied")
+                with mock.patch("theme.actions.apply_effective", return_value=[failed_res]):
+                    st_fail, j_fail = _post("/api/apply", {"palette": "blume", "scope": "zed"}, token)
+                    self.assertEqual(st_fail, 200)
+                    self.assertFalse(j_fail["ok"])
+                    self.assertTrue(any("permission denied" in e for e in j_fail["errors"]))
+                    self.assertTrue(any(a["kind"] == "error" for a in j_fail["attention"]))
+
+                    st_ufail, j_ufail = _post("/api/undo", {}, token)
+                    self.assertEqual(st_ufail, 200)
+                    self.assertFalse(j_ufail["ok"])
+                    self.assertTrue(any("permission denied" in e for e in j_ufail["errors"]))
+
+                # 10) Shutdown endpoint stops server cleanly
                 st5, j5 = _post("/api/shutdown", {}, token)
                 self.assertEqual(st5, 200)
                 self.assertTrue(j5["ok"])
@@ -2344,6 +2374,32 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                     srv.request_shutdown()
                     thread.join(timeout=2.0)
                 srv.server_close()
+
+    def test_studio_public_mode_redacts_private_selections_and_undo_preserves_history_on_save_error(self) -> None:
+        from theme.actions import build_state_payload, set_theme_action, undo_theme_action
+        from theme.config import peek_history
+
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            priv_dir = ctx.xdg_config_home / "dot" / "palettes"
+            priv_dir.mkdir(parents=True)
+            src_pal = (repo / "themes" / "palettes" / "dracula.toml").read_text(encoding="utf-8")
+            (priv_dir / "secret-priv.toml").write_text(
+                src_pal.replace('id = "dracula"', 'id = "secret-priv"').replace('name = "Dracula"', 'name = "Secret Priv"'),
+                encoding="utf-8",
+            )
+            outcome = set_theme_action(ctx, "secret-priv")
+            pub_state = build_state_payload(ctx, outcome.effective, outcome.catalog, public_only=True)
+            self.assertEqual(pub_state["main"], "(private)")
+            self.assertNotIn("secret-priv", json.dumps(pub_state))
+
+            # If restoring config fails during undo, history MUST NOT be popped!
+            before_n = len(peek_history(ctx.xdg_state_home))
+            self.assertGreaterEqual(before_n, 1)
+            with mock.patch("theme.actions.reset_local_config", side_effect=ThemeIOError("disk readonly")):
+                with self.assertRaises(ThemeIOError):
+                    undo_theme_action(ctx)
+            self.assertEqual(len(peek_history(ctx.xdg_state_home)), before_n)
 
 
 if __name__ == "__main__":
