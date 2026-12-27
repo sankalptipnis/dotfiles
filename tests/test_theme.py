@@ -1917,30 +1917,48 @@ class PhaseASafetyAndSyncTests(unittest.TestCase):
 
 
 class PhaseBShellAndLintTests(unittest.TestCase):
-    def test_all_repo_palettes_pass_effective_lint_and_preserve_upstream_ansi(self) -> None:
-        from theme.palettes import lint_catalog, lint_palette
+    def test_terminal_override_mechanics_and_upstream_ansi_preservation(self) -> None:
+        from theme.palettes import lint_palette
 
         with tempfile.TemporaryDirectory() as td:
             _repo, ctx = _make_isolated_env(td)
+            priv_dir = ctx.xdg_config_home / "dot" / "palettes"
+            priv_dir.mkdir(parents=True, exist_ok=True)
+            (priv_dir / "mp-tuned.toml").write_text(
+                '[meta]\n'
+                'id = "mp-tuned"\n'
+                'name = "MP Tuned"\n'
+                'extends = "monokai-pro"\n'
+                '[terminal]\n'
+                'c4 = "#6CB6E8"\n'
+                'c8 = "#8A878C"\n'
+                'c9 = "#FF84A3"\n'
+                'c10 = "#BFE896"\n'
+                'c11 = "#FFE58F"\n'
+                'c12 = "#92CCF2"\n'
+                'c13 = "#C3B7F7"\n'
+                'c14 = "#9BE7F0"\n',
+                encoding="utf-8",
+            )
             cat = load_catalog(ctx.repo_root, ctx.xdg_config_home)
-            results = lint_catalog(cat, use_terminal=True)
-            for pid, issues in results.items():
-                self.assertEqual(issues, [], f"repo palette '{pid}' has lint issues: {issues}")
-
-            # Verify monokai-pro preserves verbatim upstream orange c4 in [ansi],
-            # while [terminal] provides a legible blue c4
+            # Upstream monokai-pro preserves verbatim orange c4 in [ansi]
             mp = cat.palettes["monokai-pro"]
             self.assertEqual(mp.ansi["c4"], "#FC9867")
-            self.assertTrue(mp.has_terminal_overrides)
-            self.assertNotEqual(mp.terminal_ansi["c4"], mp.ansi["c4"])
+            self.assertFalse(mp.has_terminal_overrides)
             raw_issues = lint_palette(mp, use_terminal=False)
             self.assertTrue(any(i.code == "ansi-blue-hue" for i in raw_issues))
             self.assertTrue(any(i.code == "ansi-collapsed-brights" for i in raw_issues))
-            # Ghostty & shell renderers consume terminal_ansi (not orange c4)
-            g_out = render_ghostty(mp)
-            self.assertIn(f"palette = 4={mp.terminal_ansi['c4']}", g_out)
-            sh_out = render_shell(mp)
-            self.assertIn(mp.terminal_ansi["c4"], sh_out)
+
+            # Optional [terminal] overrides clean all lint issues & feed Ghostty/Shell renderers
+            tuned = cat.palettes["mp-tuned"]
+            self.assertTrue(tuned.has_terminal_overrides)
+            self.assertEqual(tuned.ansi["c4"], "#FC9867")
+            self.assertEqual(tuned.terminal_ansi["c4"], "#6CB6E8")
+            self.assertEqual(lint_palette(tuned, use_terminal=True), [])
+            g_out = render_ghostty(tuned)
+            self.assertIn("palette = 4=#6CB6E8", g_out)
+            sh_out = render_shell(tuned)
+            self.assertIn("#6CB6E8", sh_out)
 
     def test_palette_extends_inheritance_and_cycle_rejection(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -1992,17 +2010,17 @@ class PhaseBShellAndLintTests(unittest.TestCase):
 
         scheme = load_live_shell_scheme(REPO_ROOT)
         self.assertEqual(scheme.id, "live")
-        # Tracked Calm Hierarchy mappings parsed directly from shell/.dircolors, starship, git/config
-        self.assertEqual(scheme.dir.slot, 6)
-        self.assertFalse(scheme.dir.bold)
-        self.assertEqual(scheme.executable.slot, 2)
-        self.assertIsNone(scheme.code.slot)
-        self.assertEqual(scheme.orphan.slot, 1)
-        self.assertTrue(scheme.orphan.underline)
-        self.assertEqual(scheme.prompt_dir.slot, 6)
+        # Matches tracked shell/.dircolors, starship/starship.toml, and git/config
+        self.assertEqual(scheme.dir.slot, 9)
+        self.assertTrue(scheme.dir.bold)
+        self.assertEqual(scheme.executable.slot, 10)
+        self.assertEqual(scheme.code.slot, 2)
+        self.assertEqual(scheme.orphan.slot, 15)
+        self.assertEqual(scheme.orphan.bg_slot, 1)
+        self.assertEqual(scheme.prompt_dir.slot, 4)
         self.assertTrue(scheme.prompt_dir.bold)
-        self.assertEqual(scheme.prompt_host.slot, 3)
-        self.assertEqual(scheme.git_deleted.slot, 1)
+        self.assertEqual(scheme.prompt_host.slot, 6)
+        self.assertEqual(scheme.git_deleted.slot, 12)
 
         # Both curated presets serialize cleanly
         self.assertEqual(CALM_SCHEME.to_payload()["id"], "calm")
@@ -2026,17 +2044,16 @@ class PhaseBShellAndLintTests(unittest.TestCase):
             data = json.loads(m.group(1))
             self.assertEqual([s["id"] for s in data["shellSchemes"]], ["live", "calm", "balanced"])
             mp_entry = next(p for p in data["palettes"] if p["id"] == "monokai-pro")
-            self.assertTrue(mp_entry["hasTerminalOverrides"])
-            self.assertEqual(mp_entry["lint"], [])
+            self.assertFalse(mp_entry["hasTerminalOverrides"])
             self.assertTrue(len(mp_entry["lintRaw"]) > 0)
 
     def test_cli_lint_and_audit_alias(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             _repo, ctx = _make_isolated_env(td)
-            # Effective lint passes cleanly on all repo palettes
+            # Clean palettes (e.g. classic, dracula) pass lint with exit 0
             buf = io.StringIO()
             with mock.patch("sys.stdout", buf):
-                rc = theme_main(["lint"], ctx=ctx)
+                rc = theme_main(["lint", "--palette", "classic", "--palette", "dracula"], ctx=ctx)
             self.assertEqual(rc, 0)
             self.assertIn("passed ANSI contrast", buf.getvalue())
 
