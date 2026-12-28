@@ -690,19 +690,20 @@ def render_vscode_package_json() -> str:
     return json.dumps(pkg, indent=2, ensure_ascii=False) + "\n"
 
 
-# Fixed VS Code Dark Modern workbench chrome so switching themes changes the
-# code editor canvas + syntax highlighting without jarring UI chrome/accent jumps.
+# Fixed VS Code Dark Modern workbench chrome (with calm Steel Blue accent) so
+# switching themes changes the code editor canvas + syntax highlighting without
+# jarring UI chrome/accent jumps.
 VSCODE_CHROME_DARK_MODERN: Dict[str, str] = {
     "bg_chrome": "#181818",
     "bg_surface": "#262626",
     "bg_hover": "#2B2B2B",
     "border": "#2B2B2B",
-    "selection": "#264F78",
+    "selection": "#274159",
     "fg": "#CCCCCC",
     "fg_muted": "#9D9D9D",
     "fg_subtle": "#6E7681",
-    "accent": "#0078D4",
-    "accent_hover": "#026EC1",
+    "accent": "#3B6D96",
+    "accent_hover": "#315C80",
     "accent_fg": "#FFFFFF",
     "error": "#F85149",
     "git_added": "#81B88B",
