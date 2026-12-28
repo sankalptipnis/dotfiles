@@ -32,13 +32,13 @@ from theme.actions import (
     undo_theme_action,
 )
 from theme.config import VALID_APPS, ConfigError, load_state
+from theme.context import TargetContext
 from theme.gallery import _open_in_browser, load_gallery_tokens, render_gallery_html
 from theme.io_safety import ThemeIOError, ThemeLockError
 from theme.looks import slugify_look_name
 from theme.output import BOLD, CYAN, DIM, GREEN, YELLOW, print_warnings, style
 from theme.palettes import PaletteError
 from theme.shell_specimen import load_live_shell_scheme
-from theme.targets import TargetContext
 
 DEFAULT_IDLE_TIMEOUT_SECONDS = 900  # 15 minutes
 _MAX_BODY_BYTES = 32 * 1024

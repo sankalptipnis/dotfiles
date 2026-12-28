@@ -847,19 +847,26 @@ def _bat_managed_paths(ctx: TargetContext) -> list[Path]:
 
 
 def _bat_removable_paths(ctx: TargetContext) -> list[Path]:
-    header_gated: set[Path] = {ctx.delta_gitconfig_path}
+    removable: list[Path] = []
     bat_bin = find_bat(ctx)
     if bat_bin:
         bat_paths, _err = resolve_bat_paths(ctx, bat_bin)
         if bat_paths is not None:
-            header_gated.add(bat_paths.config_file)
-    return [
-        p
-        for p in _bat_managed_paths(ctx)
-        if p.is_file()
-        and not p.is_symlink()
-        and (p not in header_gated or p.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER))
-    ]
+            if bat_paths.tmtheme_path.is_file() and not bat_paths.tmtheme_path.is_symlink():
+                removable.append(bat_paths.tmtheme_path)
+            if (
+                bat_paths.config_file.is_file()
+                and not bat_paths.config_file.is_symlink()
+                and bat_paths.config_file.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER)
+            ):
+                removable.append(bat_paths.config_file)
+    if (
+        ctx.delta_gitconfig_path.is_file()
+        and not ctx.delta_gitconfig_path.is_symlink()
+        and ctx.delta_gitconfig_path.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER)
+    ):
+        removable.append(ctx.delta_gitconfig_path)
+    return removable
 
 
 def _default_removable_paths(managed_fn: Callable[[TargetContext], list[Path]]) -> Callable[[TargetContext], list[Path]]:

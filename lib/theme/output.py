@@ -8,8 +8,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from theme.config import EffectiveSelection
+from theme.context import TargetResult
 from theme.palettes import Palette, PaletteCatalog, hex_to_rgb
-from theme.targets import TargetResult
 
 RST = "\x1b[0m"
 BOLD = "\x1b[1m"

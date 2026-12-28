@@ -27,6 +27,8 @@ from theme.config import (
     load_state,
     resolve_prompt_token_hex,
 )
+from theme.context import TargetContext
+from theme.discovery import common_bin_dirs
 from theme.io_safety import ThemeIOError, safe_atomic_write
 from theme.looks import load_looks
 from theme.output import (
@@ -52,7 +54,6 @@ from theme.shell_specimen import (
     ShellScheme,
     load_live_shell_scheme,
 )
-from theme.targets import TargetContext
 
 TOKENS_FILENAME = "gallery-tokens.json"
 _WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -284,7 +285,7 @@ def _open_in_browser(ctx: TargetContext, target: Path | str) -> str | None:
             return None
         except OSError as exc:
             return f"could not launch browser via 'open': {exc}"
-    opener = ctx.which("xdg-open")
+    opener = ctx.which("xdg-open", common_bin_dirs(ctx))
     if not opener:
         return "xdg-open not found; open the file manually in a browser"
     try:
