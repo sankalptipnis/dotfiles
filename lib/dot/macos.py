@@ -507,7 +507,10 @@ class DockHandler(ModuleHandler):
         if not dockutil:
             return ModuleResult(module=spec.name, ok=False, errors=["dockutil not found"])
 
-        layout = changes[0].require_payload(_DockLayoutAction)
+        actionable = [c for c in changes if c.actionable]
+        if not actionable:
+            return ModuleResult(module=spec.name, ok=True, applied=0)
+        layout = actionable[0].require_payload(_DockLayoutAction)
         try:
             run_cmd([dockutil, "--remove", "all", "--no-restart"], ctx, check=True)
             for app in layout.apps:

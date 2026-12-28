@@ -161,26 +161,14 @@ def safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
         tf.extractall(dest, members=safe_members, filter="data")
     else:
         for m in safe_members:
-            m.mode |= 0o700 if m.isdir() else 0o600
+            m.mode = (m.mode & 0o755) | (0o700 if m.isdir() else 0o600)
         tf.extractall(dest, members=safe_members)
 
 
 def _extract_binaries_from_bytes(payload: bytes, fmt: str, binaries: Sequence[str], repo: str) -> dict[str, bytes]:
     """Read requested regular-file binaries straight from in-memory archive bytes (zero disk extraction)."""
     wanted = set(binaries)
-    found: dict[str, tuple[bytes, bool, str]] = {}
-
-    def _record(bname: str, data: bytes, is_exec: bool, member_name: str) -> None:
-        if bname not in found:
-            found[bname] = (data, is_exec, member_name)
-            return
-        _prev_data, prev_exec, prev_name = found[bname]
-        if is_exec and not prev_exec:
-            found[bname] = (data, is_exec, member_name)
-        elif is_exec == prev_exec:
-            raise RuntimeError(
-                f"{repo}: ambiguous archive contains multiple entries for {bname!r}: {prev_name!r} and {member_name!r}"
-            )
+    candidates: dict[str, list[tuple[bytes, bool, str]]] = {}
 
     if fmt == "raw":
         if len(binaries) != 1:
@@ -196,7 +184,7 @@ def _extract_binaries_from_bytes(payload: bytes, fmt: str, binaries: Sequence[st
                 bname = Path(info.filename).name
                 if bname in wanted:
                     mode = info.external_attr >> 16
-                    _record(bname, zf.read(info), bool(mode & 0o111), info.filename)
+                    candidates.setdefault(bname, []).append((zf.read(info), bool(mode & 0o111), info.filename))
     elif fmt == "tar.gz":
         with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tf:
             for member in tf.getmembers():
@@ -207,14 +195,29 @@ def _extract_binaries_from_bytes(payload: bytes, fmt: str, binaries: Sequence[st
                 if bname in wanted:
                     fp = tf.extractfile(member)
                     if fp is not None:
-                        _record(bname, fp.read(), bool(member.mode & 0o111), member.name)
+                        candidates.setdefault(bname, []).append((fp.read(), bool(member.mode & 0o111), member.name))
     else:
         raise ConfigError(f"{repo}: unsupported binary format {fmt!r}")
+
+    found: dict[str, bytes] = {}
+    for bname in binaries:
+        matches = candidates.get(bname, [])
+        if not matches:
+            continue
+        if len(matches) == 1:
+            found[bname] = matches[0][0]
+            continue
+        exec_matches = [m for m in matches if m[1]]
+        if len(exec_matches) == 1:
+            found[bname] = exec_matches[0][0]
+            continue
+        names = ", ".join(repr(m[2]) for m in matches)
+        raise RuntimeError(f"{repo}: ambiguous archive contains multiple entries for {bname!r}: {names}")
 
     missing = [n for n in binaries if n not in found]
     if missing:
         raise RuntimeError(f"Archive missing expected binaries: {', '.join(missing)}")
-    return {k: v[0] for k, v in found.items()}
+    return found
 
 
 def _github_latest_release(repo: str, ctx: Context) -> dict[str, Any]:

@@ -156,9 +156,10 @@ def plan_vscode_cleanup(ctx: Context, manifest: Manifest) -> CleanupAction | Non
 
 def _rmtree_safe(path: Path) -> None:
     def _onexc(func: Callable, target: str, _exc: BaseException) -> None:
-        os.chmod(target, 0o700)
+        if not os.path.islink(target):
+            os.chmod(target, 0o700)
         parent = os.path.dirname(target)
-        if parent:
+        if parent and not os.path.islink(parent):
             os.chmod(parent, 0o700)
         func(target)
 

@@ -1831,6 +1831,76 @@ class BatchBAuditRegressionTests(unittest.TestCase):
             self.assertIn("No leftover NOPASSWD sudoers drop-ins", out)
             self.assertIn("cloud storage", out)
 
+    def test_gate_b_polish_download_cap_archive_disambiguation_dock_and_doctor_perms(self) -> None:
+        from dot.cli import _cmd_doctor
+        from dot.releases import _extract_binaries_from_bytes
+
+        # 1. http_get_bytes rejects oversized payloads
+        class _BigResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+            def read(self, n: int = -1):
+                return b"x" * (n if n > 0 else 100)
+
+        with mock.patch("dot.releases._HTTPS_OPENER.open", return_value=_BigResp()), self.assertRaises(RuntimeError):
+            http_get_bytes("https://example.com/big.bin", max_bytes=16)
+
+        # 2. _extract_binaries_from_bytes disambiguates exec vs multiple non-exec regardless of order
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            for name, payload, mode in (
+                ("completions/tool", b"comp1", 0o644),
+                ("docs/tool", b"doc2", 0o644),
+                ("bin/tool", b"ELF-BIN", 0o755),
+            ):
+                ti = tarfile.TarInfo(name=name)
+                ti.size = len(payload)
+                ti.mode = mode
+                tf.addfile(ti, io.BytesIO(payload))
+        out_bins = _extract_binaries_from_bytes(buf.getvalue(), "tar.gz", ["tool"], "demo/repo")
+        self.assertEqual(out_bins["tool"], b"ELF-BIN")
+
+        # Ambiguous double-executable archive raises RuntimeError
+        buf2 = io.BytesIO()
+        with tarfile.open(fileobj=buf2, mode="w:gz") as tf:
+            for name in ("a/tool", "b/tool"):
+                ti = tarfile.TarInfo(name=name)
+                ti.size = 3
+                ti.mode = 0o755
+                tf.addfile(ti, io.BytesIO(b"bin"))
+        with self.assertRaises(RuntimeError):
+            _extract_binaries_from_bytes(buf2.getvalue(), "tar.gz", ["tool"], "demo/repo")
+
+        # 3. DockHandler.apply ignores SKIPPED items when passed raw probe output
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            ctx = Context(repo_root=home, current_os="macos", arch="arm64", home=home)
+            dspec = ModuleSpec(name="dock", os="macos", kind="dock", description="", file="dock.toml")
+            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/dockutil"):
+                res_noop = DockHandler().apply(ctx, dspec, [Change("dock", "app:/Missing.app", SKIPPED)])
+            self.assertTrue(res_noop.ok)
+            self.assertEqual(res_noop.applied, 0)
+
+        # 4. _cmd_doctor reports unreadable /etc/sudoers.d as info instead of false green check
+        with tempfile.TemporaryDirectory() as td:
+            ctx = Context(repo_root=Path(td), current_os="linux", arch="x86_64", home=Path(td))
+            fake_dir = mock.MagicMock()
+            fake_dir.is_dir.return_value = True
+            fake_dir.iterdir.side_effect = PermissionError("denied")
+            fake_dir.__str__ = lambda _s: "/etc/sudoers.d"
+            orig_path = Path
+            out_buf = io.StringIO()
+            p_p = mock.patch("dot.cli.Path", side_effect=lambda p, *a: fake_dir if str(p) == "/etc/sudoers.d" else orig_path(p, *a))
+            p_w = mock.patch.object(ctx, "which", return_value=None)
+            with p_p, p_w, mock.patch("sys.stdout", out_buf):
+                rc = _cmd_doctor(ctx)
+            self.assertEqual(rc, 0)
+            self.assertIn("not readable without sudo", out_buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

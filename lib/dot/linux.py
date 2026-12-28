@@ -158,7 +158,8 @@ def _keyring_matches(keyring: Path, expected_sha256: str | None) -> bool:
     if not data:
         return False
     if expected_sha256:
-        return hashlib.sha256(data).hexdigest().lower() == expected_sha256.strip().lower()
+        exp = expected_sha256.strip().lower().removeprefix("sha256:")
+        return hashlib.sha256(data).hexdigest().lower() == exp
     return True
 
 
