@@ -5,19 +5,13 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import platform
-import shutil
 import stat
-import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import (
-    TYPE_CHECKING,
-    Any,
-)
+from typing import Any
 
 from theme.config import (
     DEFAULT_T3_BASE,
@@ -26,18 +20,24 @@ from theme.config import (
     VALID_APPS,
     EffectiveSelection,
 )
+from theme.context import (
+    DiffItem,
+    TargetContext,
+    TargetRenderInput,
+    TargetResult,
+)
 from theme.discovery import (
-    _common_bin_dirs,
-    _find_bat,
-    _find_delta,
-    _find_vscode,
-    _ghostty_supports_sigusr2,
-    _has_macos_app,
-    _is_ghostty_installed,
-    _is_sublime_installed,
-    _is_vscode_installed,
-    _is_zed_installed,
-    _read_jsonc_dict,
+    common_bin_dirs,
+    find_bat,
+    find_delta,
+    find_vscode,
+    ghostty_supports_sigusr2,
+    has_macos_app,
+    is_ghostty_installed,
+    is_sublime_installed,
+    is_vscode_installed,
+    is_zed_installed,
+    read_jsonc_dict,
     resolve_bat_paths,
 )
 from theme.io_safety import (
@@ -68,172 +68,6 @@ from theme.renderers import (
 
 BAT_MANAGED_HEADER = "# Managed by bin/theme"
 T3_MAX_ENV_THEMES = 32
-LIVE_PREVIEW_APPS = frozenset({"zed", "sublime", "t3"})
-
-if TYPE_CHECKING:
-    WhichFn = Callable[[str, tuple[Path, ...]], str | None]
-    RunCmdFn = Callable[[Sequence[str]], subprocess.CompletedProcess]
-    SpawnCmdFn = Callable[[Sequence[str]], None]
-
-
-def _default_which(name: str, extra_dirs: tuple[Path, ...] = ()) -> str | None:
-    found = shutil.which(name)
-    if found:
-        return found
-    for directory in extra_dirs:
-        cand = directory / name
-        if cand.is_file() and os.access(str(cand), os.X_OK):
-            return str(cand)
-    return None
-
-
-def _default_run_cmd(argv: Sequence[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        list(argv),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-
-def _default_spawn_cmd(argv: Sequence[str]) -> None:
-    subprocess.Popen(
-        list(argv),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-
-
-@dataclass
-class TargetContext:
-    repo_root: Path
-    home: Path
-    xdg_config_home: Path
-    xdg_state_home: Path
-    t3code_home: Path
-    os_name: str  # "macos" or "linux"
-    which: WhichFn = _default_which
-    run_cmd: RunCmdFn = _default_run_cmd
-    spawn_cmd: SpawnCmdFn = _default_spawn_cmd
-    app_dirs: tuple[Path, ...] = ()
-
-    @classmethod
-    def from_env(cls, repo_root: Path) -> TargetContext:
-        home = Path.home()
-        xdg_cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config"))
-        xdg_state = Path(os.environ.get("XDG_STATE_HOME") or (home / ".local" / "state"))
-        t3_home = Path(os.environ.get("T3CODE_HOME") or (home / ".t3"))
-        os_name = "macos" if platform.system().lower() == "darwin" else "linux"
-        app_dirs = (Path("/Applications"), home / "Applications") if os_name == "macos" else ()
-        return cls(
-            repo_root=repo_root,
-            home=home,
-            xdg_config_home=xdg_cfg,
-            xdg_state_home=xdg_state,
-            t3code_home=t3_home,
-            os_name=os_name,
-            app_dirs=app_dirs,
-        )
-
-    @property
-    def lock_path(self) -> Path:
-        return self.xdg_state_home / "dot" / "theme.lock"
-
-    @property
-    def ghostty_theme_path(self) -> Path:
-        # ghostty/config includes `?~/.config/ghostty/themes/global-theme` (expands ~, not XDG).
-        return self.home / ".config" / "ghostty" / "themes" / "global-theme"
-
-    @property
-    def shell_palette_path(self) -> Path:
-        return self.xdg_config_home / "dot" / "palette.sh"
-
-    @property
-    def starship_config_path(self) -> Path:
-        return self.xdg_config_home / "dot" / "starship.toml"
-
-    @property
-    def starship_base_path(self) -> Path:
-        return self.repo_root / "starship" / "starship.toml"
-
-    @property
-    def dircolors_sh_path(self) -> Path:
-        return self.xdg_config_home / "dot" / "dircolors.sh"
-
-    @property
-    def dircolors_base_path(self) -> Path:
-        return self.repo_root / "shell" / ".dircolors"
-
-    @property
-    def delta_gitconfig_path(self) -> Path:
-        # Git's `[include] path = ~/.config/dot/delta.gitconfig` expands ~, not XDG_CONFIG_HOME.
-        return self.home / ".config" / "dot" / "delta.gitconfig"
-
-    @property
-    def zed_theme_path(self) -> Path:
-        return self.xdg_config_home / "zed" / "themes" / "global-theme.json"
-
-    @property
-    def zed_settings_path(self) -> Path:
-        return self.xdg_config_home / "zed" / "settings.json"
-
-    @property
-    def vscode_settings_path(self) -> Path:
-        if self.os_name == "macos":
-            return self.home / "Library" / "Application Support" / "Code" / "User" / "settings.json"
-        return self.xdg_config_home / "Code" / "User" / "settings.json"
-
-    @property
-    def sublime_packages_dir(self) -> Path:
-        if self.os_name == "macos":
-            return self.home / "Library" / "Application Support" / "Sublime Text" / "Packages"
-        return self.xdg_config_home / "sublime-text" / "Packages"
-
-    @property
-    def sublime_dot_dir(self) -> Path:
-        return self.sublime_packages_dir / "Dot"
-
-    @property
-    def sublime_scheme_path(self) -> Path:
-        return self.sublime_dot_dir / "global-theme.sublime-color-scheme"
-
-    @property
-    def sublime_prefs_path(self) -> Path:
-        return self.sublime_dot_dir / "Preferences.sublime-settings"
-
-    @property
-    def t3_userdata_dir(self) -> Path:
-        return self.t3code_home / "userdata"
-
-    @property
-    def t3_themes_dir(self) -> Path:
-        return self.t3_userdata_dir / "themes"
-
-    @property
-    def t3_active_path(self) -> Path:
-        return self.t3_themes_dir / "global-theme.json"
-
-    @property
-    def t3_settings_path(self) -> Path:
-        return self.t3_userdata_dir / "settings.json"
-
-
-@dataclass
-class TargetResult:
-    app: str
-    palette_id: str
-    status: str  # "applied" | "unchanged" | "unmanaged" | "skipped" | "error"
-    detail: str = ""
-    warnings: tuple[str, ...] = ()
-    hints: tuple[str, ...] = ()
-    inactive_reason: str = ""
-    changed: bool = False
-
-    def __post_init__(self) -> None:
-        if self.status == "applied":
-            self.changed = True
 
 
 # ─── T3 Base Theme Resolution ────────────────────────────────────────────────
@@ -320,7 +154,7 @@ def resolve_t3_base(
     return "default", synthetic_t3_default_base(palette), "synthetic", warnings
 
 
-# ─── Binary & App Discovery (re-exported from theme.discovery) ───────────────
+# ─── Binary & App Discovery ──────────────────────────────────────────────────
 
 
 def detect_installed_apps(ctx: TargetContext) -> dict[str, bool]:
@@ -334,9 +168,9 @@ def detect_installed_apps(ctx: TargetContext) -> dict[str, bool]:
 def _detect_app_inactive(ctx: TargetContext, app: str) -> tuple[str, list[str]]:
     """Return `(short_inactive_reason, parse_warnings)` for `app`."""
     if app == "bat":
-        if not _find_delta(ctx) or not ctx.delta_gitconfig_path.is_file():
+        if not find_delta(ctx) or not ctx.delta_gitconfig_path.is_file():
             return "", []
-        git_bin = ctx.which("git", _common_bin_dirs(ctx))
+        git_bin = ctx.which("git", common_bin_dirs(ctx))
         if not git_bin:
             return "", []
         res = ctx.run_cmd([git_bin, "config", "--global", "--includes", "--get", "delta.syntax-theme"])
@@ -348,7 +182,7 @@ def _detect_app_inactive(ctx: TargetContext, app: str) -> tuple[str, list[str]]:
         return f"delta.syntax-theme is {val!r} — include ~/.config/dot/delta.gitconfig", []
 
     if app == "zed":
-        parsed, warns = _read_jsonc_dict(ctx.zed_settings_path, "Zed")
+        parsed, warns = read_jsonc_dict(ctx.zed_settings_path, "Zed")
         if parsed is None:
             return "", warns
         theme = parsed.get("theme")
@@ -367,7 +201,7 @@ def _detect_app_inactive(ctx: TargetContext, app: str) -> tuple[str, list[str]]:
 
     if app == "sublime":
         user_prefs = ctx.sublime_packages_dir / "User" / "Preferences.sublime-settings"
-        parsed, warns = _read_jsonc_dict(user_prefs, "Sublime")
+        parsed, warns = read_jsonc_dict(user_prefs, "Sublime")
         if parsed is None or "color_scheme" not in parsed:
             return "", warns
         cs = parsed["color_scheme"]
@@ -381,7 +215,7 @@ def _detect_app_inactive(ctx: TargetContext, app: str) -> tuple[str, list[str]]:
         return f"User/Preferences.sublime-settings overrides color_scheme ({short_cs!r})", []
 
     if app == "vscode":
-        parsed, warns = _read_jsonc_dict(ctx.vscode_settings_path, "VS Code")
+        parsed, warns = read_jsonc_dict(ctx.vscode_settings_path, "VS Code")
         if parsed is None:
             return "", warns
         ct = parsed.get("workbench.colorTheme")
@@ -392,7 +226,7 @@ def _detect_app_inactive(ctx: TargetContext, app: str) -> tuple[str, list[str]]:
         return f"using {ct!r} — select 'Global Theme' in VS Code", []
 
     if app == "t3":
-        parsed, _warns = _read_jsonc_dict(ctx.t3_settings_path, "T3 Code")
+        parsed, _warns = read_jsonc_dict(ctx.t3_settings_path, "T3 Code")
         if parsed is None:
             return "", []
         dt = parsed.get("defaultTheme")
@@ -442,7 +276,6 @@ def render_preview_artifacts(
         ).encode("utf-8")
         return [(ctx.zed_theme_path, data)], str(ctx.zed_theme_path), []
     if app == "sublime":
-        # Write color scheme first, then package Preferences referencing it
         scheme = render_sublime_scheme(palette).encode("utf-8")
         prefs = render_sublime_prefs().encode("utf-8")
         return [
@@ -468,22 +301,21 @@ def render_preview_artifacts(
 
 def _apply_ghostty(
     ctx: TargetContext,
-    palette: Palette,
-    *,
+    spec: TargetRenderInput,
     reload_app: bool = True,
-    terminal_bg_shift: int = 0,
-    surface_roles: Mapping[str, str] | None = None,
+    _include_hints: bool = True,
 ) -> TargetResult:
-    if not _is_ghostty_installed(ctx):
+    palette = spec.palette
+    if not is_ghostty_installed(ctx):
         return TargetResult(app="ghostty", palette_id=palette.id, status="skipped", detail="not installed")
     content = render_ghostty(
-        palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
+        palette, terminal_bg_shift=spec.terminal_bg_shift, surface_roles=spec.surface_roles
     ).encode("utf-8")
     changed = safe_atomic_write(ctx.ghostty_theme_path, content, repo_root=ctx.repo_root)
     hints: list[str] = []
     if reload_app and changed:
         reloaded = False
-        if _ghostty_supports_sigusr2(ctx):
+        if ghostty_supports_sigusr2(ctx):
             pkill = ctx.which("pkill", (Path("/usr/bin"), Path("/bin")))
             if pkill:
                 res = ctx.run_cmd([pkill, "-USR2", "-x", "-U", str(os.getuid()), "ghostty"])
@@ -524,11 +356,11 @@ def _render_dircolors_bytes(
 
 def _apply_shell(
     ctx: TargetContext,
-    palette: Palette,
-    *,
-    prompt_roles: Mapping[str, str] | None = None,
-    dircolor_roles: Mapping[str, str] | None = None,
+    spec: TargetRenderInput,
+    _reload_app: bool = True,
+    _include_hints: bool = True,
 ) -> TargetResult:
+    palette = spec.palette
     content = render_shell(palette).encode("utf-8")
 
     def _validate_bash(tmp_path: Path) -> None:
@@ -547,8 +379,9 @@ def _apply_shell(
     )
 
     changed_ss = False
-    ss_bytes = _render_starship_bytes(ctx, palette, prompt_roles)
+    ss_bytes = _render_starship_bytes(ctx, palette, spec.prompt_roles)
     if ss_bytes is not None:
+
         def _validate_toml(tmp_path: Path) -> None:
             try:
                 load_toml_file(tmp_path)
@@ -563,7 +396,7 @@ def _apply_shell(
         )
 
     changed_dc = False
-    dc_bytes = _render_dircolors_bytes(ctx, palette, dircolor_roles)
+    dc_bytes = _render_dircolors_bytes(ctx, palette, spec.dircolor_roles)
     if dc_bytes is not None:
         changed_dc = safe_atomic_write(
             ctx.dircolors_sh_path,
@@ -588,28 +421,22 @@ def _apply_shell(
 def _apply_artifact_target(
     ctx: TargetContext,
     app: str,
-    palette: Palette,
+    installed_fn: Callable[[TargetContext], bool],
+    spec: TargetRenderInput,
     *,
-    t3_base: str = DEFAULT_T3_BASE,
-    terminal_bg_shift: int = 0,
-    surface_roles: Mapping[str, str] | None = None,
     include_hints: bool = True,
 ) -> TargetResult:
-    installed_map = {
-        "zed": _is_zed_installed,
-        "sublime": _is_sublime_installed,
-        "t3": lambda c: c.t3_userdata_dir.is_dir(),
-    }
-    if not installed_map[app](ctx):
+    palette = spec.palette
+    if not installed_fn(ctx):
         return TargetResult(app=app, palette_id=palette.id, status="skipped", detail="not installed")
 
     artifacts, detail, warnings = render_preview_artifacts(
         ctx,
         app,
         palette,
-        t3_base,
-        terminal_bg_shift=terminal_bg_shift,
-        surface_roles=surface_roles,
+        spec.t3_base,
+        terminal_bg_shift=spec.terminal_bg_shift,
+        surface_roles=spec.surface_roles,
     )
     any_changed = False
     for path, data in artifacts:
@@ -683,15 +510,14 @@ def _locate_vscode_ext_dir(
 
 def _apply_vscode(
     ctx: TargetContext,
-    palette: Palette,
-    *,
-    terminal_bg_shift: int = 0,
-    surface_roles: Mapping[str, str] | None = None,
+    spec: TargetRenderInput,
+    _reload_app: bool = True,
     include_hints: bool = True,
 ) -> TargetResult:
-    code_bin = _find_vscode(ctx)
+    palette = spec.palette
+    code_bin = find_vscode(ctx)
     if not code_bin:
-        reason = "code CLI not in PATH" if _has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
+        reason = "code CLI not in PATH" if has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
         return TargetResult(app="vscode", palette_id=palette.id, status="skipped", detail=reason)
 
     expected_pkg = render_vscode_package_json()
@@ -700,7 +526,7 @@ def _apply_vscode(
 
     if ext_dir is None or not _vscode_manifest_matches(ext_dir, expected_pkg):
         vsix_bytes = build_vscode_vsix(
-            palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
+            palette, terminal_bg_shift=spec.terminal_bg_shift, surface_roles=spec.surface_roles
         )
         fd, tmp_vsix = tempfile.mkstemp(prefix="dot-theme-", suffix=".vsix")
         try:
@@ -742,7 +568,7 @@ def _apply_vscode(
     changed = safe_atomic_write(
         theme_path,
         render_vscode_theme(
-            palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
+            palette, terminal_bg_shift=spec.terminal_bg_shift, surface_roles=spec.surface_roles
         ).encode("utf-8"),
         repo_root=ctx.repo_root,
     )
@@ -759,18 +585,18 @@ def _apply_vscode(
     )
 
 
-def _bat_list_themes(ctx: TargetContext, bat_bin: str) -> set | None:
+def _bat_list_themes(ctx: TargetContext, bat_bin: str) -> set[str] | None:
     res = ctx.run_cmd([bat_bin, "--list-themes"])
     if res.returncode != 0:
         return None
     return {line.strip() for line in (res.stdout or "").splitlines() if line.strip()}
 
 
-def _delta_list_themes(ctx: TargetContext, delta_bin: str) -> set | None:
+def _delta_list_themes(ctx: TargetContext, delta_bin: str) -> set[str] | None:
     res = ctx.run_cmd([delta_bin, "--list-syntax-themes"])
     if res.returncode != 0:
         return None
-    names = set()
+    names: set[str] = set()
     for line in (res.stdout or "").splitlines():
         if "\t" in line:
             names.add(line.split("\t", 1)[1].strip())
@@ -796,8 +622,14 @@ def _write_managed_file(
     return safe_atomic_write(path, content.encode("utf-8"), repo_root=repo_root)
 
 
-def _apply_bat(ctx: TargetContext, palette: Palette, *, include_hints: bool = True) -> TargetResult:
-    bat_bin = _find_bat(ctx)
+def _apply_bat(
+    ctx: TargetContext,
+    spec: TargetRenderInput,
+    _reload_app: bool = True,
+    include_hints: bool = True,
+) -> TargetResult:
+    palette = spec.palette
+    bat_bin = find_bat(ctx)
     if not bat_bin:
         return TargetResult(app="bat", palette_id=palette.id, status="skipped", detail="not installed")
 
@@ -823,8 +655,7 @@ def _apply_bat(ctx: TargetContext, palette: Palette, *, include_hints: bool = Tr
             except OSError:
                 cache_stale = True
 
-    # Short-circuit pre-check when we already know a rebuild is required
-    bat_themes: set | None = None
+    bat_themes: set[str] | None = None
     needs_rebuild = tm_changed or cache_stale
     if not needs_rebuild:
         bat_themes = _bat_list_themes(ctx, bat_bin)
@@ -858,9 +689,8 @@ def _apply_bat(ctx: TargetContext, palette: Palette, *, include_hints: bool = Tr
     else:
         warnings.append("bat --list-themes does not include 'global-theme'; skipped writing bat config")
 
-    # Independently gate git-delta config on `delta --list-syntax-themes`
     delta_changed = False
-    delta_bin = _find_delta(ctx)
+    delta_bin = find_delta(ctx)
     if delta_bin:
         delta_themes = _delta_list_themes(ctx, delta_bin)
         if delta_themes is not None and "global-theme" in delta_themes:
@@ -903,22 +733,7 @@ def _apply_bat(ctx: TargetContext, palette: Palette, *, include_hints: bool = Tr
     )
 
 
-# ─── Target Adapter Registry & Unmanage Helpers ──────────────────────────────
-
-
-@dataclass(frozen=True)
-class TargetAdapter:
-    """Declarative plugin descriptor unifying install check, artifacts, apply, probe, and unmanage."""
-
-    name: str
-    supports_live_preview: bool
-    is_installed: Callable[[TargetContext], bool]
-    preview_paths: Callable[[TargetContext], list[Path]]
-    apply_fn: Callable[[TargetContext, Palette, str, bool, bool], TargetResult]
-    probe_state: Callable[[TargetContext, Palette, str, list[str]], str]
-    detect_inactive: Callable[[TargetContext], tuple[str, list[str]]]
-    unmanage: Callable[[TargetContext], TargetResult]
-    managed_paths: Callable[[TargetContext], list[Path]]
+# ─── Unmanage, Managed Paths, Probe & Diff Helpers ───────────────────────────
 
 
 def _unlink_if_regular(path: Path, *, repo_root: Path) -> bool:
@@ -991,7 +806,7 @@ def _unmanage_vscode(ctx: TargetContext) -> TargetResult:
 
 def _unmanage_bat(ctx: TargetContext) -> TargetResult:
     removed_any = False
-    bat_bin = _find_bat(ctx)
+    bat_bin = find_bat(ctx)
     if bat_bin:
         bat_paths, _err = resolve_bat_paths(ctx, bat_bin, need_cache=True)
         if bat_paths is not None:
@@ -1021,57 +836,34 @@ def _unmanage_bat(ctx: TargetContext) -> TargetResult:
 
 def _bat_managed_paths(ctx: TargetContext) -> list[Path]:
     paths: list[Path] = []
-    bat_bin = _find_bat(ctx)
+    bat_bin = find_bat(ctx)
     if bat_bin:
         bat_paths, _err = resolve_bat_paths(ctx, bat_bin)
         if bat_paths is not None:
             paths.extend([bat_paths.tmtheme_path, bat_paths.config_file])
-    if _find_delta(ctx):
+    if find_delta(ctx):
         paths.append(ctx.delta_gitconfig_path)
     return paths
 
 
-def _probe_ghostty(
-    ctx: TargetContext,
-    palette: Palette,
-    _t3b: str,
-    _warns: list[str],
-    terminal_bg_shift: int = 0,
-    surface_roles: Mapping[str, str] | None = None,
-) -> str:
-    if not _is_ghostty_installed(ctx):
-        return "skipped (not installed)"
-    return _bytes_state(
-        ctx.ghostty_theme_path,
-        render_ghostty(
-            palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
-        ).encode("utf-8"),
-    )
+def _bat_removable_paths(ctx: TargetContext) -> list[Path]:
+    header_gated: set[Path] = {ctx.delta_gitconfig_path}
+    bat_bin = find_bat(ctx)
+    if bat_bin:
+        bat_paths, _err = resolve_bat_paths(ctx, bat_bin)
+        if bat_paths is not None:
+            header_gated.add(bat_paths.config_file)
+    return [
+        p
+        for p in _bat_managed_paths(ctx)
+        if p.is_file()
+        and not p.is_symlink()
+        and (p not in header_gated or p.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER))
+    ]
 
 
-def _probe_shell(
-    ctx: TargetContext,
-    palette: Palette,
-    _t3b: str,
-    _warns: list[str],
-    prompt_roles: Mapping[str, str] | None = None,
-    dircolor_roles: Mapping[str, str] | None = None,
-) -> str:
-    try:
-        st = _bytes_state(ctx.shell_palette_path, render_shell(palette).encode("utf-8"))
-        if st != "synced":
-            return st
-        ss_bytes = _render_starship_bytes(ctx, palette, prompt_roles)
-        if ss_bytes is not None:
-            st_ss = _bytes_state(ctx.starship_config_path, ss_bytes)
-            if st_ss != "synced":
-                return st_ss
-        dc_bytes = _render_dircolors_bytes(ctx, palette, dircolor_roles)
-        if dc_bytes is not None:
-            return _bytes_state(ctx.dircolors_sh_path, dc_bytes)
-        return "synced"
-    except (RenderError, ThemeIOError, ValueError, OSError) as exc:
-        return f"error ({exc})"
+def _default_removable_paths(managed_fn: Callable[[TargetContext], list[Path]]) -> Callable[[TargetContext], list[Path]]:
+    return lambda ctx: [p for p in managed_fn(ctx) if p.is_file() and not p.is_symlink()]
 
 
 def _shell_managed_paths(ctx: TargetContext) -> list[Path]:
@@ -1083,15 +875,46 @@ def _shell_managed_paths(ctx: TargetContext) -> list[Path]:
     return paths
 
 
+def _vscode_managed_paths(_ctx: TargetContext) -> list[Path]:
+    # `_unmanage_vscode` leaves the local VSIX extension intact so VS Code keeps its chosen workbench.colorTheme.
+    return []
+
+
+def _probe_ghostty(ctx: TargetContext, spec: TargetRenderInput, _warns: list[str]) -> str:
+    if not is_ghostty_installed(ctx):
+        return "skipped (not installed)"
+    return _bytes_state(
+        ctx.ghostty_theme_path,
+        render_ghostty(
+            spec.palette, terminal_bg_shift=spec.terminal_bg_shift, surface_roles=spec.surface_roles
+        ).encode("utf-8"),
+    )
+
+
+def _probe_shell(ctx: TargetContext, spec: TargetRenderInput, _warns: list[str]) -> str:
+    try:
+        st = _bytes_state(ctx.shell_palette_path, render_shell(spec.palette).encode("utf-8"))
+        if st != "synced":
+            return st
+        ss_bytes = _render_starship_bytes(ctx, spec.palette, spec.prompt_roles)
+        if ss_bytes is not None:
+            st_ss = _bytes_state(ctx.starship_config_path, ss_bytes)
+            if st_ss != "synced":
+                return st_ss
+        dc_bytes = _render_dircolors_bytes(ctx, spec.palette, spec.dircolor_roles)
+        if dc_bytes is not None:
+            return _bytes_state(ctx.dircolors_sh_path, dc_bytes)
+        return "synced"
+    except (RenderError, ThemeIOError, ValueError, OSError) as exc:
+        return f"error ({exc})"
+
+
 def _probe_artifact_target(
     ctx: TargetContext,
     app: str,
     installed_fn: Callable[[TargetContext], bool],
-    palette: Palette,
-    t3_base: str,
+    spec: TargetRenderInput,
     warnings: list[str],
-    terminal_bg_shift: int = 0,
-    surface_roles: Mapping[str, str] | None = None,
 ) -> str:
     if not installed_fn(ctx):
         return "skipped (not installed)"
@@ -1099,10 +922,10 @@ def _probe_artifact_target(
         artifacts, _detail, bwarns = render_preview_artifacts(
             ctx,
             app,
-            palette,
-            t3_base,
-            terminal_bg_shift=terminal_bg_shift,
-            surface_roles=surface_roles,
+            spec.palette,
+            spec.t3_base,
+            terminal_bg_shift=spec.terminal_bg_shift,
+            surface_roles=spec.surface_roles,
         )
         warnings.extend(bwarns)
     except (RenderError, ThemeIOError, ValueError, OSError) as exc:
@@ -1114,17 +937,10 @@ def _probe_artifact_target(
     return "synced"
 
 
-def _probe_vscode(
-    ctx: TargetContext,
-    palette: Palette,
-    _t3b: str,
-    _warns: list[str],
-    terminal_bg_shift: int = 0,
-    surface_roles: Mapping[str, str] | None = None,
-) -> str:
-    code_bin = _find_vscode(ctx)
+def _probe_vscode(ctx: TargetContext, spec: TargetRenderInput, _warns: list[str]) -> str:
+    code_bin = find_vscode(ctx)
     if not code_bin:
-        reason = "code CLI not in PATH" if _has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
+        reason = "code CLI not in PATH" if has_macos_app(ctx, "Visual Studio Code.app") else "not installed"
         return f"skipped ({reason})"
     expected_pkg = render_vscode_package_json()
     ext_dir = _locate_vscode_ext_dir(ctx, code_bin, expected_pkg=expected_pkg)
@@ -1135,19 +951,19 @@ def _probe_vscode(
     return _bytes_state(
         ext_dir / "themes" / "global-theme.json",
         render_vscode_theme(
-            palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
+            spec.palette, terminal_bg_shift=spec.terminal_bg_shift, surface_roles=spec.surface_roles
         ).encode("utf-8"),
     )
 
 
-def _probe_bat(ctx: TargetContext, palette: Palette, _t3b: str, _warns: list[str]) -> str:
-    bat_bin = _find_bat(ctx)
+def _probe_bat(ctx: TargetContext, spec: TargetRenderInput, _warns: list[str]) -> str:
+    bat_bin = find_bat(ctx)
     if not bat_bin:
         return "skipped (not installed)"
     bat_paths, _err = resolve_bat_paths(ctx, bat_bin, need_cache=True)
     if bat_paths is None:
         return "error (bat --config-dir)"
-    st = _bytes_state(bat_paths.tmtheme_path, render_tmtheme(palette))
+    st = _bytes_state(bat_paths.tmtheme_path, render_tmtheme(spec.palette))
     if st != "synced":
         return st
     themes_bin = (bat_paths.cache_dir / "themes.bin") if bat_paths.cache_dir is not None else None
@@ -1167,7 +983,7 @@ def _probe_bat(ctx: TargetContext, palette: Palette, _t3b: str, _warns: list[str
         cur_cfg = bat_paths.config_file.read_text(encoding="utf-8", errors="replace")
         if cur_cfg.startswith(BAT_MANAGED_HEADER) and cur_cfg != expected_cfg:
             return "drifted (bat config; run 'theme apply --app bat')"
-    delta_bin = _find_delta(ctx)
+    delta_bin = find_delta(ctx)
     if delta_bin:
         delta_themes = _delta_list_themes(ctx, delta_bin)
         if delta_themes is not None and "global-theme" in delta_themes:
@@ -1186,90 +1002,231 @@ def _probe_bat(ctx: TargetContext, palette: Palette, _t3b: str, _warns: list[str
     return "synced"
 
 
-def _vscode_managed_paths(_ctx: TargetContext) -> list[Path]:
-    # `_unmanage_vscode` leaves the local VSIX extension intact so VS Code keeps its chosen workbench.colorTheme.
-    return []
+def _diff_pairs(app: str, pid: str, pairs: list[tuple[Path, bytes]]) -> list[DiffItem]:
+    items: list[DiffItem] = []
+    for path, expected in pairs:
+        st = _bytes_state(path, expected)
+        if st == "synced":
+            items.append(DiffItem(app=app, palette_id=pid, action="unchanged", path=path, detail="synced"))
+        elif st == "missing":
+            items.append(DiffItem(app=app, palette_id=pid, action="create", path=path, detail="new file"))
+        elif st == "drifted":
+            items.append(DiffItem(app=app, palette_id=pid, action="update", path=path, detail="content differs"))
+        else:
+            items.append(DiffItem(app=app, palette_id=pid, action="error", path=path, detail=st))
+    return items
 
+
+def _plan_ghostty_diff(ctx: TargetContext, spec: TargetRenderInput) -> list[DiffItem]:
+    pairs = [
+        (
+            ctx.ghostty_theme_path,
+            render_ghostty(
+                spec.palette,
+                terminal_bg_shift=spec.terminal_bg_shift,
+                surface_roles=spec.surface_roles,
+            ).encode("utf-8"),
+        )
+    ]
+    return _diff_pairs("ghostty", spec.palette.id, pairs)
+
+
+def _plan_shell_diff(ctx: TargetContext, spec: TargetRenderInput) -> list[DiffItem]:
+    pid = spec.palette.id
+    try:
+        pairs = [(ctx.shell_palette_path, render_shell(spec.palette).encode("utf-8"))]
+        ss_bytes = _render_starship_bytes(ctx, spec.palette, spec.prompt_roles)
+        if ss_bytes is not None:
+            pairs.append((ctx.starship_config_path, ss_bytes))
+        dc_bytes = _render_dircolors_bytes(ctx, spec.palette, spec.dircolor_roles)
+        if dc_bytes is not None:
+            pairs.append((ctx.dircolors_sh_path, dc_bytes))
+    except (OSError, ThemeIOError, RenderError, ValueError, TypeError) as exc:
+        return [DiffItem(app="shell", palette_id=pid, action="error", detail=str(exc))]
+    return _diff_pairs("shell", pid, pairs)
+
+
+def _plan_artifact_diff(ctx: TargetContext, app: str, spec: TargetRenderInput) -> list[DiffItem]:
+    pid = spec.palette.id
+    try:
+        pairs, _det, _w = render_preview_artifacts(
+            ctx,
+            app,
+            spec.palette,
+            spec.t3_base,
+            terminal_bg_shift=spec.terminal_bg_shift,
+            surface_roles=spec.surface_roles,
+        )
+    except (OSError, ThemeIOError, RenderError, ValueError, TypeError) as exc:
+        return [DiffItem(app=app, palette_id=pid, action="error", detail=str(exc))]
+    return _diff_pairs(app, pid, pairs)
+
+
+def _plan_probe_diff(
+    ctx: TargetContext,
+    app: str,
+    spec: TargetRenderInput,
+    probe_fn: Callable[[TargetContext, TargetRenderInput, list[str]], str],
+    managed_paths_fn: Callable[[TargetContext], list[Path]],
+) -> list[DiffItem]:
+    pid = spec.palette.id
+    st = probe_fn(ctx, spec, [])
+    paths = managed_paths_fn(ctx)
+    first_path = paths[0] if paths else None
+    if st == "synced":
+        return [DiffItem(app=app, palette_id=pid, action="unchanged", path=first_path, detail="synced")]
+    if st.startswith("missing"):
+        return [DiffItem(app=app, palette_id=pid, action="create", path=first_path, detail=st)]
+    if st.startswith("drifted"):
+        return [DiffItem(app=app, palette_id=pid, action="update", path=first_path, detail=st)]
+    if st.startswith("skipped"):
+        return [DiffItem(app=app, palette_id=pid, action="skipped", detail=st)]
+    return [DiffItem(app=app, palette_id=pid, action="error", path=first_path, detail=st)]
+
+
+# ─── Target Adapter Registry ─────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class TargetAdapter:
+    """Declarative plugin descriptor unifying install check, artifacts, apply, probe, diff, and unmanage."""
+
+    name: str
+    supports_live_preview: bool
+    is_installed: Callable[[TargetContext], bool]
+    preview_paths: Callable[[TargetContext], list[Path]]
+    apply_fn: Callable[[TargetContext, TargetRenderInput, bool, bool], TargetResult]
+    probe_state: Callable[[TargetContext, TargetRenderInput, list[str]], str]
+    plan_diff: Callable[[TargetContext, TargetRenderInput], list[DiffItem]]
+    detect_inactive: Callable[[TargetContext], tuple[str, list[str]]]
+    unmanage: Callable[[TargetContext], TargetResult]
+    managed_paths: Callable[[TargetContext], list[Path]]
+    removable_paths: Callable[[TargetContext], list[Path]]
+
+
+def _is_t3_installed(ctx: TargetContext) -> bool:
+    return ctx.t3_userdata_dir.is_dir()
+
+
+_GHOSTTY_PATHS: Callable[[TargetContext], list[Path]] = lambda ctx: [ctx.ghostty_theme_path]
+_ZED_PATHS: Callable[[TargetContext], list[Path]] = lambda ctx: [ctx.zed_theme_path]
+_SUBLIME_PATHS: Callable[[TargetContext], list[Path]] = lambda ctx: [ctx.sublime_scheme_path, ctx.sublime_prefs_path]
+_T3_PATHS: Callable[[TargetContext], list[Path]] = lambda ctx: [ctx.t3_active_path]
 
 TARGET_REGISTRY: dict[str, TargetAdapter] = {
     "ghostty": TargetAdapter(
         name="ghostty",
         supports_live_preview=False,
-        is_installed=_is_ghostty_installed,
+        is_installed=is_ghostty_installed,
         preview_paths=lambda _ctx: [],
-        apply_fn=lambda ctx, pal, _t3b, reload_app, _hints: _apply_ghostty(ctx, pal, reload_app=reload_app),
+        apply_fn=_apply_ghostty,
         probe_state=_probe_ghostty,
+        plan_diff=_plan_ghostty_diff,
         detect_inactive=lambda _ctx: ("", []),
         unmanage=_unmanage_ghostty,
-        managed_paths=lambda ctx: [ctx.ghostty_theme_path],
+        managed_paths=_GHOSTTY_PATHS,
+        removable_paths=_default_removable_paths(_GHOSTTY_PATHS),
     ),
     "shell": TargetAdapter(
         name="shell",
         supports_live_preview=False,
         is_installed=lambda _ctx: True,
         preview_paths=lambda _ctx: [],
-        apply_fn=lambda ctx, pal, _t3b, _reload, _hints: _apply_shell(ctx, pal),
+        apply_fn=_apply_shell,
         probe_state=_probe_shell,
+        plan_diff=_plan_shell_diff,
         detect_inactive=lambda _ctx: ("", []),
         unmanage=_unmanage_shell,
         managed_paths=_shell_managed_paths,
+        removable_paths=_default_removable_paths(_shell_managed_paths),
     ),
     "bat": TargetAdapter(
         name="bat",
         supports_live_preview=False,
-        is_installed=lambda ctx: bool(_find_bat(ctx)),
+        is_installed=lambda ctx: bool(find_bat(ctx)),
         preview_paths=lambda _ctx: [],
-        apply_fn=lambda ctx, pal, _t3b, _reload, hints: _apply_bat(ctx, pal, include_hints=hints),
+        apply_fn=_apply_bat,
         probe_state=_probe_bat,
+        plan_diff=lambda ctx, spec: _plan_probe_diff(ctx, "bat", spec, _probe_bat, _bat_managed_paths),
         detect_inactive=lambda ctx: _detect_app_inactive(ctx, "bat"),
         unmanage=_unmanage_bat,
         managed_paths=_bat_managed_paths,
+        removable_paths=_bat_removable_paths,
     ),
     "zed": TargetAdapter(
         name="zed",
         supports_live_preview=True,
-        is_installed=_is_zed_installed,
-        preview_paths=lambda ctx: [ctx.zed_theme_path] if _is_zed_installed(ctx) else [],
-        apply_fn=lambda ctx, pal, t3b, _reload, hints: _apply_artifact_target(ctx, "zed", pal, t3_base=t3b, include_hints=hints),
-        probe_state=lambda ctx, pal, t3b, warns: _probe_artifact_target(ctx, "zed", _is_zed_installed, pal, t3b, warns),
+        is_installed=is_zed_installed,
+        preview_paths=lambda ctx: [ctx.zed_theme_path] if is_zed_installed(ctx) else [],
+        apply_fn=lambda ctx, spec, _reload, hints: _apply_artifact_target(
+            ctx, "zed", is_zed_installed, spec, include_hints=hints
+        ),
+        probe_state=lambda ctx, spec, warns: _probe_artifact_target(ctx, "zed", is_zed_installed, spec, warns),
+        plan_diff=lambda ctx, spec: _plan_artifact_diff(ctx, "zed", spec),
         detect_inactive=lambda ctx: _detect_app_inactive(ctx, "zed"),
         unmanage=_unmanage_zed,
-        managed_paths=lambda ctx: [ctx.zed_theme_path],
+        managed_paths=_ZED_PATHS,
+        removable_paths=_default_removable_paths(_ZED_PATHS),
     ),
     "sublime": TargetAdapter(
         name="sublime",
         supports_live_preview=True,
-        is_installed=_is_sublime_installed,
-        preview_paths=lambda ctx: [ctx.sublime_scheme_path, ctx.sublime_prefs_path] if _is_sublime_installed(ctx) else [],
-        apply_fn=lambda ctx, pal, t3b, _reload, hints: _apply_artifact_target(ctx, "sublime", pal, t3_base=t3b, include_hints=hints),
-        probe_state=lambda ctx, pal, t3b, warns: _probe_artifact_target(ctx, "sublime", _is_sublime_installed, pal, t3b, warns),
+        is_installed=is_sublime_installed,
+        preview_paths=lambda ctx: [ctx.sublime_scheme_path, ctx.sublime_prefs_path] if is_sublime_installed(ctx) else [],
+        apply_fn=lambda ctx, spec, _reload, hints: _apply_artifact_target(
+            ctx, "sublime", is_sublime_installed, spec, include_hints=hints
+        ),
+        probe_state=lambda ctx, spec, warns: _probe_artifact_target(ctx, "sublime", is_sublime_installed, spec, warns),
+        plan_diff=lambda ctx, spec: _plan_artifact_diff(ctx, "sublime", spec),
         detect_inactive=lambda ctx: _detect_app_inactive(ctx, "sublime"),
         unmanage=_unmanage_sublime,
-        managed_paths=lambda ctx: [ctx.sublime_scheme_path, ctx.sublime_prefs_path],
+        managed_paths=_SUBLIME_PATHS,
+        removable_paths=_default_removable_paths(_SUBLIME_PATHS),
     ),
     "vscode": TargetAdapter(
         name="vscode",
         supports_live_preview=False,
-        is_installed=_is_vscode_installed,
+        is_installed=is_vscode_installed,
         preview_paths=lambda _ctx: [],
-        apply_fn=lambda ctx, pal, _t3b, _reload, hints: _apply_vscode(ctx, pal, include_hints=hints),
+        apply_fn=_apply_vscode,
         probe_state=_probe_vscode,
+        plan_diff=lambda ctx, spec: _plan_probe_diff(ctx, "vscode", spec, _probe_vscode, _vscode_managed_paths),
         detect_inactive=lambda ctx: _detect_app_inactive(ctx, "vscode"),
         unmanage=_unmanage_vscode,
         managed_paths=_vscode_managed_paths,
+        removable_paths=_default_removable_paths(_vscode_managed_paths),
     ),
     "t3": TargetAdapter(
         name="t3",
         supports_live_preview=True,
-        is_installed=lambda ctx: ctx.t3_userdata_dir.is_dir(),
-        preview_paths=lambda ctx: [ctx.t3_active_path] if ctx.t3_userdata_dir.is_dir() else [],
-        apply_fn=lambda ctx, pal, t3b, _reload, hints: _apply_artifact_target(ctx, "t3", pal, t3_base=t3b, include_hints=hints),
-        probe_state=lambda ctx, pal, t3b, warns: _probe_artifact_target(ctx, "t3", lambda c: c.t3_userdata_dir.is_dir(), pal, t3b, warns),
+        is_installed=_is_t3_installed,
+        preview_paths=lambda ctx: [ctx.t3_active_path] if _is_t3_installed(ctx) else [],
+        apply_fn=lambda ctx, spec, _reload, hints: _apply_artifact_target(
+            ctx, "t3", _is_t3_installed, spec, include_hints=hints
+        ),
+        probe_state=lambda ctx, spec, warns: _probe_artifact_target(ctx, "t3", _is_t3_installed, spec, warns),
+        plan_diff=lambda ctx, spec: _plan_artifact_diff(ctx, "t3", spec),
         detect_inactive=lambda ctx: _detect_app_inactive(ctx, "t3"),
         unmanage=_unmanage_t3,
-        managed_paths=lambda ctx: [ctx.t3_active_path],
+        managed_paths=_T3_PATHS,
+        removable_paths=_default_removable_paths(_T3_PATHS),
     ),
 }
+
+LIVE_PREVIEW_APPS: frozenset[str] = frozenset(
+    name for name, adapter in TARGET_REGISTRY.items() if adapter.supports_live_preview
+)
+
+
+def _spec_from_effective(effective: EffectiveSelection, palette: Palette) -> TargetRenderInput:
+    return TargetRenderInput(
+        palette=palette,
+        t3_base=effective.t3_base,
+        terminal_bg_shift=effective.terminal_bg_shift,
+        surface_roles=effective.surface_roles,
+        prompt_roles=effective.prompt_roles,
+        dircolor_roles=effective.dircolor_roles,
+    )
 
 
 def apply_single_target(
@@ -1289,40 +1246,15 @@ def apply_single_target(
         adapter = TARGET_REGISTRY.get(app)
         if adapter is None:
             raise ValueError(f"unknown app target: {app!r}")
-        if app == "ghostty":
-            return _apply_ghostty(
-                ctx,
-                palette,
-                reload_app=reload_apps,
-                terminal_bg_shift=terminal_bg_shift,
-                surface_roles=surface_roles,
-            )
-        if app == "shell":
-            return _apply_shell(
-                ctx,
-                palette,
-                prompt_roles=prompt_roles,
-                dircolor_roles=dircolor_roles,
-            )
-        if app in ("zed", "sublime", "t3"):
-            return _apply_artifact_target(
-                ctx,
-                app,
-                palette,
-                t3_base=t3_base,
-                terminal_bg_shift=terminal_bg_shift,
-                surface_roles=surface_roles,
-                include_hints=include_hints,
-            )
-        if app == "vscode":
-            return _apply_vscode(
-                ctx,
-                palette,
-                terminal_bg_shift=terminal_bg_shift,
-                surface_roles=surface_roles,
-                include_hints=include_hints,
-            )
-        return adapter.apply_fn(ctx, palette, t3_base, reload_apps, include_hints)
+        spec = TargetRenderInput(
+            palette=palette,
+            t3_base=t3_base,
+            terminal_bg_shift=terminal_bg_shift,
+            surface_roles=surface_roles,
+            prompt_roles=prompt_roles,
+            dircolor_roles=dircolor_roles,
+        )
+        return adapter.apply_fn(ctx, spec, reload_apps, include_hints)
     except (OSError, ThemeIOError, RenderError, ValueError, TypeError) as exc:
         return TargetResult(app=app, palette_id=palette.id, status="error", detail=str(exc))
 
@@ -1413,15 +1345,6 @@ def live_preview_paths_for_apps(ctx: TargetContext, apps: Iterable[str]) -> list
 # ─── Dry-Run Diff & Explain Introspection (`theme diff`, `theme explain`) ────
 
 
-@dataclass(frozen=True)
-class DiffItem:
-    app: str
-    palette_id: str
-    action: str  # "create" | "update" | "remove" | "unchanged" | "skipped" | "error"
-    path: Path | None = None
-    detail: str = ""
-
-
 def plan_target_diffs(
     ctx: TargetContext,
     effective: EffectiveSelection,
@@ -1438,21 +1361,7 @@ def plan_target_diffs(
         adapter = TARGET_REGISTRY[app]
         pid = effective.per_app[app]
         if pid == UNMANAGED_VALUE:
-            existing = [p for p in adapter.managed_paths(ctx) if p.is_file() and not p.is_symlink()]
-            bat_header_gated: set[Path] = set()
-            if app == "bat":
-                bat_header_gated.add(ctx.delta_gitconfig_path)
-                bat_bin = _find_bat(ctx)
-                if bat_bin:
-                    bp, _e = resolve_bat_paths(ctx, bat_bin)
-                    if bp is not None:
-                        bat_header_gated.add(bp.config_file)
-            removable = [
-                p
-                for p in existing
-                if p not in bat_header_gated
-                or p.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER)
-            ]
+            removable = adapter.removable_paths(ctx)
             if not removable:
                 items.append(DiffItem(app=app, palette_id=pid, action="unchanged", detail="already unmanaged"))
             else:
@@ -1465,80 +1374,7 @@ def plan_target_diffs(
             continue
 
         pal = catalog.palettes[pid]
-        warns: list[str] = []
-        if app == "ghostty":
-            pairs = [
-                (
-                    ctx.ghostty_theme_path,
-                    render_ghostty(
-                        pal,
-                        terminal_bg_shift=effective.terminal_bg_shift,
-                        surface_roles=effective.surface_roles,
-                    ).encode("utf-8"),
-                )
-            ]
-        elif app == "shell":
-            try:
-                pairs = [(ctx.shell_palette_path, render_shell(pal).encode("utf-8"))]
-                ss_bytes = _render_starship_bytes(ctx, pal, effective.prompt_roles)
-                if ss_bytes is not None:
-                    pairs.append((ctx.starship_config_path, ss_bytes))
-                dc_bytes = _render_dircolors_bytes(ctx, pal, effective.dircolor_roles)
-                if dc_bytes is not None:
-                    pairs.append((ctx.dircolors_sh_path, dc_bytes))
-            except (OSError, ThemeIOError, RenderError, ValueError, TypeError) as exc:
-                items.append(DiffItem(app=app, palette_id=pid, action="error", detail=str(exc)))
-                continue
-        elif app in ("zed", "sublime", "t3"):
-            try:
-                pairs, _det, _w = render_preview_artifacts(
-                    ctx,
-                    app,
-                    pal,
-                    effective.t3_base,
-                    terminal_bg_shift=effective.terminal_bg_shift,
-                    surface_roles=effective.surface_roles,
-                )
-            except (OSError, ThemeIOError, RenderError, ValueError, TypeError) as exc:
-                items.append(DiffItem(app=app, palette_id=pid, action="error", detail=str(exc)))
-                continue
-        else:
-            st = (
-                _probe_vscode(
-                    ctx,
-                    pal,
-                    effective.t3_base,
-                    warns,
-                    terminal_bg_shift=effective.terminal_bg_shift,
-                    surface_roles=effective.surface_roles,
-                )
-                if app == "vscode"
-                else adapter.probe_state(ctx, pal, effective.t3_base, warns)
-            )
-            paths = adapter.managed_paths(ctx)
-            first_path = paths[0] if paths else None
-            if st == "synced":
-                items.append(DiffItem(app=app, palette_id=pid, action="unchanged", path=first_path, detail="synced"))
-            elif st.startswith("missing"):
-                items.append(DiffItem(app=app, palette_id=pid, action="create", path=first_path, detail=st))
-            elif st.startswith("drifted"):
-                items.append(DiffItem(app=app, palette_id=pid, action="update", path=first_path, detail=st))
-            elif st.startswith("skipped"):
-                items.append(DiffItem(app=app, palette_id=pid, action="skipped", detail=st))
-            else:
-                items.append(DiffItem(app=app, palette_id=pid, action="error", path=first_path, detail=st))
-            continue
-
-        for path, expected in pairs:
-            st = _bytes_state(path, expected)
-            if st == "synced":
-                items.append(DiffItem(app=app, palette_id=pid, action="unchanged", path=path, detail="synced"))
-            elif st == "missing":
-                items.append(DiffItem(app=app, palette_id=pid, action="create", path=path, detail="new file"))
-            elif st == "drifted":
-                items.append(DiffItem(app=app, palette_id=pid, action="update", path=path, detail="content differs"))
-            else:
-                items.append(DiffItem(app=app, palette_id=pid, action="error", path=path, detail=st))
+        items.extend(adapter.plan_diff(ctx, _spec_from_effective(effective, pal)))
     return items
 
 
@@ -1617,7 +1453,6 @@ def collect_status_diagnostics(
     rows: list[tuple[str, str, str, str]] = []
     warnings: list[str] = list(effective.warnings)
 
-    # Active-theme drift checks (installed apps only, single source of truth)
     drift_labels = {
         "bat": ("delta", ctx.delta_gitconfig_path),
         "zed": ("Zed", ctx.zed_settings_path),
@@ -1631,7 +1466,7 @@ def collect_status_diagnostics(
     for app, (label, path) in drift_labels.items():
         if app in unmanaged_set or not installed.get(app):
             continue
-        reason, parse_warns = _detect_app_inactive(ctx, app)
+        reason, parse_warns = TARGET_REGISTRY[app].detect_inactive(ctx)
         drift_warnings.extend(parse_warns)
         if reason:
             inactive_reasons[app] = reason
@@ -1647,57 +1482,7 @@ def collect_status_diagnostics(
             rows.append((app, pid, src, "unmanaged"))
             continue
         pal = catalog.palettes[pid]
-        if app == "ghostty":
-            state = _probe_ghostty(
-                ctx,
-                pal,
-                effective.t3_base,
-                warnings,
-                terminal_bg_shift=effective.terminal_bg_shift,
-                surface_roles=effective.surface_roles,
-            )
-        elif app == "shell":
-            state = _probe_shell(
-                ctx,
-                pal,
-                effective.t3_base,
-                warnings,
-                prompt_roles=effective.prompt_roles,
-                dircolor_roles=effective.dircolor_roles,
-            )
-        elif app == "zed":
-            state = _probe_artifact_target(
-                ctx,
-                "zed",
-                _is_zed_installed,
-                pal,
-                effective.t3_base,
-                warnings,
-                terminal_bg_shift=effective.terminal_bg_shift,
-                surface_roles=effective.surface_roles,
-            )
-        elif app == "t3":
-            state = _probe_artifact_target(
-                ctx,
-                "t3",
-                lambda c: c.t3_userdata_dir.is_dir(),
-                pal,
-                effective.t3_base,
-                warnings,
-                terminal_bg_shift=effective.terminal_bg_shift,
-                surface_roles=effective.surface_roles,
-            )
-        elif app == "vscode":
-            state = _probe_vscode(
-                ctx,
-                pal,
-                effective.t3_base,
-                warnings,
-                terminal_bg_shift=effective.terminal_bg_shift,
-                surface_roles=effective.surface_roles,
-            )
-        else:
-            state = TARGET_REGISTRY[app].probe_state(ctx, pal, effective.t3_base, warnings)
+        state = TARGET_REGISTRY[app].probe_state(ctx, _spec_from_effective(effective, pal), warnings)
         if state == "synced" and app in inactive_reasons:
             state = "inactive"
         rows.append((app, pid, src, state))
@@ -1720,7 +1505,7 @@ def collect_status_diagnostics(
     # T3-specific folder hygiene checks (32-theme cap, legacy symlink / active drift)
     if installed["t3"] and ctx.t3_themes_dir.is_dir():
         server_default_theme: str | None = None
-        parsed_t3, _ = _read_jsonc_dict(ctx.t3_settings_path, "T3 Code")
+        parsed_t3, _ = read_jsonc_dict(ctx.t3_settings_path, "T3 Code")
         if parsed_t3 and isinstance(parsed_t3.get("defaultTheme"), str):
             server_default_theme = parsed_t3["defaultTheme"]
 

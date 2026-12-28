@@ -11,16 +11,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from theme.config import VALID_APPS, ConfigError
+from theme.context import TargetContext, default_run_cmd
 from theme.discovery import (
-    _find_bat,
-    _find_delta,
-    _find_ghostty,
-    _find_sublime,
-    _find_t3,
-    _find_vscode,
-    _find_zed,
-    _has_macos_app,
-    _read_jsonc_dict,
+    find_bat,
+    find_delta,
+    find_ghostty,
+    find_sublime,
+    find_t3,
+    find_vscode,
+    find_zed,
+    has_macos_app,
+    read_jsonc_dict,
 )
 from theme.io_safety import ensure_not_under_repo
 from theme.output import (
@@ -35,11 +36,7 @@ from theme.output import (
     style,
     use_color,
 )
-from theme.targets import (
-    TargetContext,
-    _default_run_cmd,
-    detect_installed_apps,
-)
+from theme.targets import detect_installed_apps
 
 T3_SANDBOX_TITLE = "sandbox"
 T3_VERIFY_THREAD_TITLE = "Theme verify"
@@ -123,8 +120,8 @@ def build_ghostty_verify_script(ctx: TargetContext, target_file: Path) -> str:
     """Build a shell script run inside a fresh Ghostty window; stays open at an interactive shell."""
     theme_bin = shlex.quote(str(ctx.repo_root / "bin" / "theme"))
     file_q = shlex.quote(str(target_file))
-    bat_bin = _find_bat(ctx)
-    delta_bin = _find_delta(ctx)
+    bat_bin = find_bat(ctx)
+    delta_bin = find_delta(ctx)
 
     lines = [
         f"{theme_bin} status || true",
@@ -161,31 +158,31 @@ def build_ghostty_verify_script(ctx: TargetContext, target_file: Path) -> str:
 def _launch_editor(ctx: TargetContext, app: str, target_file: Path) -> VerifyStep:
     fstr = str(target_file)
     if app == "sublime":
-        subl = _find_sublime(ctx)
+        subl = find_sublime(ctx)
         if subl:
             ctx.spawn_cmd([subl, "-n", fstr])
             return VerifyStep(app="sublime", status="opened", detail=f"new window ({target_file.name})")
-        if _has_macos_app(ctx, "Sublime Text.app"):
+        if has_macos_app(ctx, "Sublime Text.app"):
             ctx.spawn_cmd(["open", "-na", "Sublime Text.app", "--args", "-n", fstr])
             return VerifyStep(app="sublime", status="opened", detail=f"new window ({target_file.name})")
         return VerifyStep(app="sublime", status="skipped", detail="not installed")
 
     if app == "vscode":
-        code = _find_vscode(ctx)
+        code = find_vscode(ctx)
         if code:
             ctx.spawn_cmd([code, "-n", fstr])
             return VerifyStep(app="vscode", status="opened", detail=f"new window ({target_file.name})")
-        if _has_macos_app(ctx, "Visual Studio Code.app"):
+        if has_macos_app(ctx, "Visual Studio Code.app"):
             ctx.spawn_cmd(["open", "-na", "Visual Studio Code.app", "--args", "-n", fstr])
             return VerifyStep(app="vscode", status="opened", detail=f"new window ({target_file.name})")
         return VerifyStep(app="vscode", status="skipped", detail="not installed")
 
     if app == "zed":
-        zed = _find_zed(ctx)
+        zed = find_zed(ctx)
         if zed:
             ctx.spawn_cmd([zed, "-n", fstr])
             return VerifyStep(app="zed", status="opened", detail=f"new window ({target_file.name})")
-        if _has_macos_app(ctx, "Zed.app"):
+        if has_macos_app(ctx, "Zed.app"):
             ctx.spawn_cmd(["open", "-na", "Zed.app", "--args", "-n", fstr])
             return VerifyStep(app="zed", status="opened", detail=f"new window ({target_file.name})")
         return VerifyStep(app="zed", status="skipped", detail="not installed")
@@ -194,8 +191,8 @@ def _launch_editor(ctx: TargetContext, app: str, target_file: Path) -> VerifySte
 
 
 def _launch_ghostty(ctx: TargetContext, target_file: Path) -> VerifyStep:
-    has_app = _has_macos_app(ctx, "Ghostty.app")
-    ghostty_bin = _find_ghostty(ctx)
+    has_app = has_macos_app(ctx, "Ghostty.app")
+    ghostty_bin = find_ghostty(ctx)
     if not has_app and not ghostty_bin:
         return VerifyStep(app="ghostty", status="skipped", detail="not installed")
 
@@ -237,7 +234,7 @@ def _extract_thread_link(stdout: str) -> tuple[str, str]:
 
 def _resolve_t3_provider_model(ctx: TargetContext) -> tuple[str, str] | None:
     """Pick `(provider_instance_id, model)` from T3 `settings.json` favorites or project defaults."""
-    parsed, _warns = _read_jsonc_dict(ctx.t3_settings_path, "T3 Code")
+    parsed, _warns = read_jsonc_dict(ctx.t3_settings_path, "T3 Code")
     if parsed is None:
         return None
 
@@ -284,7 +281,7 @@ def _verify_t3(
     if not ctx.t3_userdata_dir.is_dir():
         return VerifyStep(app="t3", status="skipped", detail="not installed")
 
-    t3_bin = _find_t3(ctx)
+    t3_bin = find_t3(ctx)
     if not t3_bin:
         return VerifyStep(
             app="t3",
@@ -388,7 +385,7 @@ def clean_t3_sandbox(ctx: TargetContext) -> int:
     """Remove the T3 Code `sandbox` verification project and its threads."""
     sdir = t3_sandbox_dir(ctx)
     ensure_not_under_repo(sdir, ctx.repo_root)
-    t3_bin = _find_t3(ctx)
+    t3_bin = find_t3(ctx)
     if not t3_bin:
         sys.stderr.write(f"{style('error:', RED, BOLD, stream=sys.stderr)} t3 CLI not found in PATH\n")
         return 1
@@ -416,7 +413,7 @@ def clean_t3_sandbox(ctx: TargetContext) -> int:
 
 def _print_inline_terminal_preview(ctx: TargetContext, target_file: Path, *, show_bat: bool, show_ansi: bool) -> None:
     if show_bat:
-        bat_bin = _find_bat(ctx)
+        bat_bin = find_bat(ctx)
         if bat_bin:
             print()
             print(style(f"bat ({short_path(target_file, ctx.home)})", BOLD))
@@ -427,11 +424,11 @@ def _print_inline_terminal_preview(ctx: TargetContext, target_file: Path, *, sho
                 if not res.stdout.endswith("\n"):
                     sys.stdout.write("\n")
 
-        delta_bin = _find_delta(ctx)
+        delta_bin = find_delta(ctx)
         if delta_bin:
             print()
             print(style("delta (sample diff)", BOLD))
-            if ctx.run_cmd is _default_run_cmd:
+            if ctx.run_cmd is default_run_cmd:
                 dres = subprocess.run(
                     [delta_bin, "--paging=never"],
                     input=SAMPLE_DIFF,

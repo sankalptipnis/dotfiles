@@ -2364,7 +2364,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 st_inv, j_inv = _post("/api/apply", {"palette": "no-such-pal", "scope": "terminal"}, token)
                 self.assertEqual(st_inv, 400)
                 self.assertFalse(j_inv["ok"])
-                from theme.config import peek_history
+                from theme.history import peek_history
                 self.assertEqual(peek_history(ctx.xdg_state_home), [])
 
                 # 5) Valid token applies Main -> dracula
@@ -2434,7 +2434,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             set_theme_action,
             undo_theme_action,
         )
-        from theme.config import peek_history
+        from theme.history import peek_history
 
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
@@ -2468,7 +2468,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertNotIn("secret-priv", json.dumps(pub_state2))
 
     def test_bat_probe_detects_missing_bat_config(self) -> None:
-        from theme.targets import _probe_bat
+        from theme.targets import TargetRenderInput, _probe_bat
 
         with tempfile.TemporaryDirectory() as td:
             _repo, ctx = _make_isolated_env(td)
@@ -2492,10 +2492,11 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             tm.parent.mkdir(parents=True, exist_ok=True)
             tm.write_bytes(render_tmtheme(pal))
             # tmTheme + cache list present, but bat/config deleted -> probe reports missing!
-            st = _probe_bat(ctx, pal, "default", [])
+            spec = TargetRenderInput(palette=pal, t3_base="default")
+            st = _probe_bat(ctx, spec, [])
             self.assertIn("missing (bat config", st)
             (bat_cfg_dir / "config").write_text('# Managed by bin/theme\n--theme="global-theme"\n', encoding="utf-8")
-            self.assertEqual(_probe_bat(ctx, pal, "default", []), "synced")
+            self.assertEqual(_probe_bat(ctx, spec, []), "synced")
 
     def test_loop3_css_contracts_template_safety_and_accent_contrast(self) -> None:
         from theme.config import load_state
@@ -3245,8 +3246,9 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         import urllib.error
         import urllib.request
 
-        from theme.config import resolve_surface_colors, snapshot_to_doc
+        from theme.config import resolve_surface_colors
         from theme.gallery import load_gallery_tokens, render_gallery_html
+        from theme.history import snapshot_to_doc
         from theme.importer import (
             ImportError_,
             _norm_hex,
@@ -3382,6 +3384,71 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 srv.request_shutdown()
                 thread.join(timeout=2.0)
                 srv.server_close()
+
+    def test_milestone3_acyclic_dag_unified_adapters_and_js_bundle(self) -> None:
+        import ast
+
+        from theme.gallery import _load_web_assets
+        from theme.targets import LIVE_PREVIEW_APPS, TARGET_REGISTRY, TargetRenderInput
+
+        theme_dir = REPO_ROOT / "lib" / "theme"
+        graph: dict[str, list[str]] = {}
+        for py in sorted(theme_dir.glob("*.py")):
+            mod = py.stem
+            tree = ast.parse(py.read_text(encoding="utf-8"))
+            deps: set[str] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("theme."):
+                    deps.add(node.module.split(".")[1])
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name.startswith("theme."):
+                            deps.add(alias.name.split(".")[1])
+            deps.discard(mod)
+            graph[mod] = sorted(deps)
+
+        cycles: list[list[str]] = []
+
+        def _dfs(u: str, path: list[str]) -> None:
+            for v in graph.get(u, []):
+                if v in path:
+                    cycles.append(path[path.index(v) :] + [v])
+                else:
+                    _dfs(v, path + [v])
+
+        for m in graph:
+            _dfs(m, [m])
+        self.assertEqual(cycles, [], f"circular imports in lib/theme: {cycles}")
+
+        # TargetAdapter unified dispatch contract & derived LIVE_PREVIEW_APPS
+        self.assertEqual(tuple(TARGET_REGISTRY.keys()), VALID_APPS)
+        self.assertEqual(
+            LIVE_PREVIEW_APPS,
+            frozenset(k for k, ad in TARGET_REGISTRY.items() if ad.supports_live_preview),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            cat = load_catalog(ctx.repo_root, ctx.xdg_config_home)
+            pal = cat.palettes["panda-syntax"]
+            spec = TargetRenderInput(palette=pal, terminal_bg_shift=-15)
+            diffs = TARGET_REGISTRY["ghostty"].plan_diff(ctx, spec)
+            self.assertEqual(len(diffs), 1)
+            self.assertEqual(diffs[0].action, "create")
+
+        # Modular web JS bundle loads cleanly in strict order
+        _tpl, _css, js = _load_web_assets()
+        self.assertIn('"use strict";', js)
+        for mod_name in (
+            "01-core.js",
+            "02-state.js",
+            "03-renderers.js",
+            "04-rail-topbar.js",
+            "05-stage-terminal.js",
+            "06-stage-editors.js",
+            "07-dock.js",
+            "08-api-events.js",
+        ):
+            self.assertIn(f"/* === {mod_name} === */", js)
 
 
 if __name__ == "__main__":

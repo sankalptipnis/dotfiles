@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 
 from theme.config import VALID_APPS, resolve_surface_colors
 from theme.palettes import Palette, PaletteCatalog, hex_to_rgb
+from theme.roles import blend_hex as _mix_hex
 from theme.shell_specimen import CALM_SCHEME, ShellScheme, render_picker_shell_lines
 from theme.targets import LIVE_PREVIEW_APPS
 
@@ -34,16 +35,6 @@ def _fg(hex_color: str) -> str:
 def _bg(hex_color: str) -> str:
     r, g, b = hex_to_rgb(hex_color)
     return f"\x1b[48;2;{r};{g};{b}m"
-
-
-def _mix_hex(hex_a: str, hex_b: str, weight_b: float) -> str:
-    ra, ga, ba = hex_to_rgb(hex_a)
-    rb, gb, bb = hex_to_rgb(hex_b)
-    w = max(0.0, min(1.0, weight_b))
-    r = round(ra * (1.0 - w) + rb * w)
-    g = round(ga * (1.0 - w) + gb * w)
-    b = round(ba * (1.0 - w) + bb * w)
-    return f"#{r:02X}{g:02X}{b:02X}"
 
 
 def _vis_len(text: str) -> int:

@@ -1,6 +1,6 @@
 """Self-contained multi-language & shell HTML gallery generator (`theme index` / `theme studio`).
 
-Reads real frontend assets from `lib/theme/web/{index.html,studio.css,studio.js}`
+Reads real frontend assets from `lib/theme/web/{index.html,studio.css,js/*.js}`
 and inlines them in a single pass with pre-tokenized sentinel role spans
 (`themes/gallery-tokens.json`) and live catalog palettes — zero external runtime
 dependencies, zero network calls in static mode.
@@ -150,7 +150,17 @@ def _load_web_assets() -> tuple[str, str, str]:
     try:
         tpl = (_WEB_DIR / "index.html").read_text(encoding="utf-8")
         css = (_WEB_DIR / "studio.css").read_text(encoding="utf-8")
-        js = (_WEB_DIR / "studio.js").read_text(encoding="utf-8")
+        js_dir = _WEB_DIR / "js"
+        js_files = sorted(js_dir.glob("*.js"))
+        if not js_files:
+            raise ThemeIOError(f"missing studio JS modules under {js_dir}")
+        chunks = [f"  /* === {p.name} === */\n{p.read_text(encoding='utf-8').rstrip()}" for p in js_files]
+        js = (
+            "/* Theme Studio & Static Gallery client — dual Editors | Terminal Look Tree workspace, zero dependencies */\n"
+            '(() => {\n  "use strict";\n\n'
+            + "\n\n".join(chunks)
+            + "\n})();\n"
+        )
     except OSError as exc:
         raise ThemeIOError(f"missing studio web assets under {_WEB_DIR}: {exc}") from exc
     return tpl, css, js

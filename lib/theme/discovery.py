@@ -7,15 +7,13 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+from theme.context import TargetContext
 from theme.io_safety import strip_jsonc
 
-if TYPE_CHECKING:
-    from theme.targets import TargetContext
 
-
-def _common_bin_dirs(ctx: TargetContext, *extra: Path) -> tuple[Path, ...]:
+def common_bin_dirs(ctx: TargetContext, *extra: Path) -> tuple[Path, ...]:
     base: list[Path] = list(extra)
     base.extend(
         [
@@ -30,36 +28,36 @@ def _common_bin_dirs(ctx: TargetContext, *extra: Path) -> tuple[Path, ...]:
     return tuple(base)
 
 
-def _has_macos_app(ctx: TargetContext, app_bundle: str) -> bool:
+def has_macos_app(ctx: TargetContext, app_bundle: str) -> bool:
     if ctx.os_name != "macos":
         return False
     return any((d / app_bundle).is_dir() for d in ctx.app_dirs)
 
 
-def _find_bat(ctx: TargetContext) -> str | None:
-    dirs = _common_bin_dirs(ctx)
+def find_bat(ctx: TargetContext) -> str | None:
+    dirs = common_bin_dirs(ctx)
     return ctx.which("bat", dirs) or ctx.which("batcat", dirs)
 
 
-def _find_delta(ctx: TargetContext) -> str | None:
-    return ctx.which("delta", _common_bin_dirs(ctx))
+def find_delta(ctx: TargetContext) -> str | None:
+    return ctx.which("delta", common_bin_dirs(ctx))
 
 
-def _find_vscode(ctx: TargetContext) -> str | None:
+def find_vscode(ctx: TargetContext) -> str | None:
     app_bins = tuple(
         d / "Visual Studio Code.app" / "Contents" / "Resources" / "app" / "bin" for d in ctx.app_dirs
     )
-    return ctx.which("code", _common_bin_dirs(ctx, *app_bins))
+    return ctx.which("code", common_bin_dirs(ctx, *app_bins))
 
 
-def _find_ghostty(ctx: TargetContext) -> str | None:
+def find_ghostty(ctx: TargetContext) -> str | None:
     app_bins = tuple(d / "Ghostty.app" / "Contents" / "MacOS" for d in ctx.app_dirs)
-    return ctx.which("ghostty", _common_bin_dirs(ctx, *app_bins))
+    return ctx.which("ghostty", common_bin_dirs(ctx, *app_bins))
 
 
-def _find_zed(ctx: TargetContext) -> str | None:
+def find_zed(ctx: TargetContext) -> str | None:
     app_bins = tuple(d / "Zed.app" / "Contents" / "MacOS" for d in ctx.app_dirs)
-    dirs = _common_bin_dirs(ctx, *app_bins)
+    dirs = common_bin_dirs(ctx, *app_bins)
     found = ctx.which("zed", dirs) or ctx.which("zeditor", dirs)
     if found:
         return found
@@ -70,48 +68,48 @@ def _find_zed(ctx: TargetContext) -> str | None:
     return None
 
 
-def _find_sublime(ctx: TargetContext) -> str | None:
+def find_sublime(ctx: TargetContext) -> str | None:
     app_bins = tuple(
         d / "Sublime Text.app" / "Contents" / "SharedSupport" / "bin" for d in ctx.app_dirs
     )
     extra = app_bins + ((Path("/opt/sublime_text"),) if ctx.os_name != "macos" else ())
-    dirs = _common_bin_dirs(ctx, *extra)
+    dirs = common_bin_dirs(ctx, *extra)
     return ctx.which("subl", dirs) or ctx.which("sublime_text", dirs)
 
 
-def _find_t3(ctx: TargetContext) -> str | None:
-    return ctx.which("t3", _common_bin_dirs(ctx))
+def find_t3(ctx: TargetContext) -> str | None:
+    return ctx.which("t3", common_bin_dirs(ctx))
 
 
-def _is_ghostty_installed(ctx: TargetContext) -> bool:
-    return bool(_find_ghostty(ctx) or _has_macos_app(ctx, "Ghostty.app"))
+def is_ghostty_installed(ctx: TargetContext) -> bool:
+    return bool(find_ghostty(ctx) or has_macos_app(ctx, "Ghostty.app"))
 
 
-def _is_zed_installed(ctx: TargetContext) -> bool:
-    if _find_zed(ctx):
+def is_zed_installed(ctx: TargetContext) -> bool:
+    if find_zed(ctx):
         return True
-    if _has_macos_app(ctx, "Zed.app"):
+    if has_macos_app(ctx, "Zed.app"):
         return True
     return ctx.os_name != "macos" and (ctx.home / ".local" / "zed.app").is_dir()
 
 
-def _is_sublime_installed(ctx: TargetContext) -> bool:
-    if _find_sublime(ctx):
+def is_sublime_installed(ctx: TargetContext) -> bool:
+    if find_sublime(ctx):
         return True
-    if _has_macos_app(ctx, "Sublime Text.app"):
+    if has_macos_app(ctx, "Sublime Text.app"):
         return True
     return ctx.os_name != "macos" and Path("/opt/sublime_text/sublime_text").is_file()
 
 
-def _is_vscode_installed(ctx: TargetContext) -> bool:
-    return bool(_find_vscode(ctx) or _has_macos_app(ctx, "Visual Studio Code.app"))
+def is_vscode_installed(ctx: TargetContext) -> bool:
+    return bool(find_vscode(ctx) or has_macos_app(ctx, "Visual Studio Code.app"))
 
 
-def _ghostty_supports_sigusr2(ctx: TargetContext) -> bool:
+def ghostty_supports_sigusr2(ctx: TargetContext) -> bool:
     """Return True only on Linux Ghostty >= 1.2 (SIGUSR2 config reload is Linux-only)."""
     if ctx.os_name != "linux":
         return False
-    gbin = _find_ghostty(ctx)
+    gbin = find_ghostty(ctx)
     if not gbin:
         return False
     res = ctx.run_cmd([gbin, "+version"])
@@ -123,7 +121,7 @@ def _ghostty_supports_sigusr2(ctx: TargetContext) -> bool:
     return (int(m.group(1)), int(m.group(2))) >= (1, 2)
 
 
-def _read_jsonc_dict(path: Path, label: str) -> tuple[dict[str, Any] | None, list[str]]:
+def read_jsonc_dict(path: Path, label: str) -> tuple[dict[str, Any] | None, list[str]]:
     if not path.is_file():
         return None, []
     try:

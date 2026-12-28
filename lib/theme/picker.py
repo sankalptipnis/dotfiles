@@ -25,12 +25,12 @@ from theme.config import (
     load_state,
     local_config_path,
     materialize_local,
-    push_history,
     resolve_effective,
     resolve_surface_colors,
     save_local_config,
     with_updated_selection,
 )
+from theme.history import push_history
 from theme.io_safety import FileLock, ThemeIOError, safe_atomic_write, safe_unlink
 from theme.output import (
     BOLD,

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import difflib
-import json
-import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +10,7 @@ from types import MappingProxyType
 from typing import Any
 
 from theme.io_safety import safe_atomic_write, safe_unlink
+from theme.looks import TerminalLook, load_looks
 from theme.palettes import (
     SLUG_RE,
     T3_ID_RE,
@@ -20,6 +19,88 @@ from theme.palettes import (
     load_catalog,
     load_toml_file,
 )
+from theme.roles import (
+    DEFAULT_DIRCOLOR_ROLES,
+    DEFAULT_PROMPT_ROLES,
+    DEFAULT_SURFACE_ROLES,
+    DIRCOLOR_SEGMENT_IDS,
+    DIRCOLOR_SEGMENT_SET,
+    DIRCOLOR_SEGMENTS,
+    PROMPT_SEGMENT_IDS,
+    PROMPT_SEGMENT_SET,
+    PROMPT_SEGMENTS,
+    PROMPT_TOKEN_SOURCES,
+    PROMPT_TOKENS,
+    SURFACE_SEGMENT_IDS,
+    SURFACE_SEGMENT_SET,
+    SURFACE_SEGMENTS,
+    TERMINAL_BG_LIGHTEN_MAX,
+    TERMINAL_BG_SHIFT_MAX,
+    TERMINAL_BG_SHIFT_MIN,
+    ConfigError,
+    adjust_terminal_bg,
+    normalize_prompt_style,
+    normalize_surface_token,
+    parse_prompt_style,
+    resolve_prompt_token_hex,
+    resolve_surface_colors,
+    validate_slug,
+    validate_terminal_bg_shift,
+)
+
+__all__ = [
+    "APP_GROUPS",
+    "DEFAULT_DIRCOLOR_ROLES",
+    "DEFAULT_PROMPT_ROLES",
+    "DEFAULT_SURFACE_ROLES",
+    "DEFAULT_T3_BASE",
+    "DIRCOLOR_SEGMENTS",
+    "DIRCOLOR_SEGMENT_IDS",
+    "DIRCOLOR_SEGMENT_SET",
+    "FALLBACK_PALETTE_ID",
+    "LOCAL_TOP_KEYS",
+    "PROMPT_SEGMENTS",
+    "PROMPT_SEGMENT_IDS",
+    "PROMPT_SEGMENT_SET",
+    "PROMPT_TOKENS",
+    "PROMPT_TOKEN_SOURCES",
+    "RESERVED_T3_BASE_IDS",
+    "SEED_TOP_KEYS",
+    "SURFACE_SEGMENTS",
+    "SURFACE_SEGMENT_IDS",
+    "SURFACE_SEGMENT_SET",
+    "TERMINAL_BG_LIGHTEN_MAX",
+    "TERMINAL_BG_SHIFT_MAX",
+    "TERMINAL_BG_SHIFT_MIN",
+    "UNMANAGED_VALUE",
+    "VALID_APPS",
+    "VALID_APP_SET",
+    "ConfigError",
+    "EffectiveSelection",
+    "SelectionDoc",
+    "adjust_terminal_bg",
+    "load_local_config",
+    "load_shared_config",
+    "load_state",
+    "local_config_path",
+    "materialize_local",
+    "normalize_prompt_style",
+    "normalize_surface_token",
+    "parse_prompt_style",
+    "reset_local_config",
+    "resolve_effective",
+    "resolve_prompt_token_hex",
+    "resolve_surface_colors",
+    "save_local_config",
+    "save_seed_config",
+    "serialize_selection_toml",
+    "shared_config_path",
+    "validate_palette_for_save",
+    "validate_slug",
+    "validate_t3_base_id",
+    "validate_terminal_bg_shift",
+    "with_updated_selection",
+]
 
 VALID_APPS: tuple[str, ...] = (
     "ghostty",
@@ -35,256 +116,12 @@ APP_GROUPS: Mapping[str, tuple[str, ...]] = {
     "terminal": ("ghostty", "shell"),
 }
 UNMANAGED_VALUE = "default"
-HISTORY_MAX_ENTRIES = 20
 FALLBACK_PALETTE_ID = "monokai-pro"
 DEFAULT_T3_BASE = "t3-clawd-custom"
 RESERVED_T3_BASE_IDS = frozenset({"global-theme", "dot-active", "system", "light", "dark"})
 
 SEED_TOP_KEYS = frozenset({"default", "t3_base", "terminal_look"})
 LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "terminal_look", "terminal_bg_shift", "apps", "surface", "prompt", "dircolors"})
-
-TERMINAL_BG_SHIFT_MIN = -100
-TERMINAL_BG_SHIFT_MAX = 100
-TERMINAL_BG_LIGHTEN_MAX = 0.30
-
-
-def validate_terminal_bg_shift(value: Any, label: str = "terminal_bg_shift") -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ConfigError(f"{label} must be an integer between {TERMINAL_BG_SHIFT_MIN} and {TERMINAL_BG_SHIFT_MAX} (got {value!r})")
-    if value < TERMINAL_BG_SHIFT_MIN or value > TERMINAL_BG_SHIFT_MAX:
-        raise ConfigError(f"{label} must be between {TERMINAL_BG_SHIFT_MIN} and {TERMINAL_BG_SHIFT_MAX} (got {value})")
-    return value
-
-
-def adjust_terminal_bg(hex_color: str, shift: int) -> str:
-    """Shift a #RRGGBB terminal background darker (-100..0 -> toward #000000) or lighter (0..100 -> gently toward #FFFFFF).
-
-    Uses half-up rounding (`int(x + 0.5)`) to match JavaScript's `Math.floor(x + 0.5)` bit-for-bit.
-    """
-    s = validate_terminal_bg_shift(shift)
-    if s == 0:
-        return hex_color
-    h = hex_color.lstrip("#")
-    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-    if s < 0:
-        t = (100 + s) / 100.0
-        nr = max(0, min(255, int(r * t + 0.5)))
-        ng = max(0, min(255, int(g * t + 0.5)))
-        nb = max(0, min(255, int(b * t + 0.5)))
-    else:
-        f = (s / 100.0) * TERMINAL_BG_LIGHTEN_MAX
-        nr = max(0, min(255, int(r + (255 - r) * f + 0.5)))
-        ng = max(0, min(255, int(g + (255 - g) * f + 0.5)))
-        nb = max(0, min(255, int(b + (255 - b) * f + 0.5)))
-    return f"#{nr:02X}{ng:02X}{nb:02X}"
-
-# Canonical Starship prompt segments and semantic palette tokens
-PROMPT_SEGMENTS: tuple[tuple[str, str], ...] = (
-    ("directory", "Directory"),
-    ("git_branch", "Git branch"),
-    ("git_status", "Git status"),
-    ("python", "Python"),
-    ("character_ok", "Prompt $ (ok)"),
-    ("character_err", "Prompt $ (error)"),
-    ("username", "SSH user"),
-    ("hostname", "SSH host"),
-    ("jobs", "Jobs"),
-    ("cmd_duration", "Duration"),
-)
-PROMPT_SEGMENT_IDS: tuple[str, ...] = tuple(k for k, _ in PROMPT_SEGMENTS)
-PROMPT_SEGMENT_SET = frozenset(PROMPT_SEGMENT_IDS)
-
-PROMPT_TOKENS: tuple[tuple[str, str, str], ...] = (
-    ("red", "Red", "ansi:c1"),
-    ("green", "Green", "ansi:c2"),
-    ("yellow", "Yellow", "ansi:c3"),
-    ("blue", "Blue", "ansi:c4"),
-    ("magenta", "Magenta", "ansi:c5"),
-    ("cyan", "Cyan", "ansi:c6"),
-    ("white", "White", "ansi:c7"),
-    ("bright_black", "Bright Black", "ansi:c8"),
-    ("bright_red", "Bright Red", "ansi:c9"),
-    ("bright_green", "Bright Green", "ansi:c10"),
-    ("bright_yellow", "Bright Yellow", "ansi:c11"),
-    ("bright_blue", "Bright Blue", "ansi:c12"),
-    ("bright_magenta", "Bright Magenta", "ansi:c13"),
-    ("bright_cyan", "Bright Cyan", "ansi:c14"),
-    ("bright_white", "Bright White", "ansi:c15"),
-    ("fg", "Default", "ui:fg"),
-    ("accent", "Accent", "ui:accent"),
-)
-PROMPT_TOKEN_SOURCES: Mapping[str, str] = MappingProxyType(
-    {tid: src for tid, _lbl, src in PROMPT_TOKENS}
-)
-_PROMPT_TOKEN_ALIASES: Mapping[str, str] = MappingProxyType(
-    {
-        "purple": "magenta",
-        "bright_purple": "bright_magenta",
-        "gray": "bright_black",
-        "grey": "bright_black",
-        "default": "fg",
-    }
-)
-
-DEFAULT_PROMPT_ROLES: Mapping[str, str] = MappingProxyType(
-    {
-        "directory": "bold bright_blue",
-        "git_branch": "yellow",
-        "git_status": "bold bright_red",
-        "python": "green",
-        "character_ok": "bold green",
-        "character_err": "bold red",
-        "username": "bold bright_black",
-        "hostname": "bright_magenta",
-        "jobs": "cyan",
-        "cmd_duration": "dimmed white",
-    }
-)
-
-# Canonical LS_COLORS / eza file categories (mapped onto shell/.dircolors sections)
-DIRCOLOR_SEGMENTS: tuple[tuple[str, str], ...] = (
-    ("dir", "Directories"),
-    ("executable", "Executables"),
-    ("link", "Symlinks"),
-    ("orphan", "Broken links"),
-    ("code", "Code & Shell"),
-    ("data", "Data & Config"),
-    ("doc", "Documents"),
-    ("archive", "Archives"),
-    ("media", "Images & Media"),
-    ("log", "Logs & Temp"),
-)
-DIRCOLOR_SEGMENT_IDS: tuple[str, ...] = tuple(k for k, _ in DIRCOLOR_SEGMENTS)
-DIRCOLOR_SEGMENT_SET = frozenset(DIRCOLOR_SEGMENT_IDS)
-
-DEFAULT_DIRCOLOR_ROLES: Mapping[str, str] = MappingProxyType(
-    {
-        "dir": "bold bright_blue",
-        "executable": "bold bright_green",
-        "link": "bright_cyan",
-        "orphan": "bold red",
-        "code": "green",
-        "data": "bright_magenta",
-        "doc": "bright_red",
-        "archive": "bold yellow",
-        "media": "blue",
-        "log": "bright_black",
-    }
-)
-
-
-def parse_prompt_style(spec: str, label: str = "prompt style") -> tuple[str, bool, bool]:
-    """Parse a prompt style string like 'bold blue' or 'bright_red' into (token, bold, dimmed)."""
-    if not isinstance(spec, str) or not spec.strip():
-        raise ConfigError(f"{label} must be a non-empty string (e.g. 'bold blue')")
-    bold = False
-    dimmed = False
-    token: str | None = None
-    for raw_part in spec.strip().lower().split():
-        raw = raw_part.replace("-", "_")
-        if raw == "bold":
-            bold = True
-            continue
-        if raw in ("dim", "dimmed"):
-            dimmed = True
-            continue
-        raw = _PROMPT_TOKEN_ALIASES.get(raw, raw)
-        if raw in PROMPT_TOKEN_SOURCES:
-            if token is not None:
-                raise ConfigError(f"{label} cannot specify multiple color tokens ({token!r}, {raw!r})")
-            token = raw
-        else:
-            valid = ", ".join(PROMPT_TOKEN_SOURCES.keys())
-            raise ConfigError(f"{label} contains unknown color {raw_part!r} (valid modifiers: bold, dimmed; colors: {valid})")
-    if token is None:
-        raise ConfigError(f"{label} must include a color (got {spec!r})")
-    return token, bold, dimmed
-
-
-def normalize_prompt_style(spec: str, label: str = "prompt style") -> str:
-    """Validate and canonicalize a prompt style string."""
-    token, bold, dimmed = parse_prompt_style(spec, label=label)
-    parts: list[str] = []
-    if bold:
-        parts.append("bold")
-    if dimmed:
-        parts.append("dimmed")
-    parts.append(token)
-    return " ".join(parts)
-
-
-def resolve_prompt_token_hex(palette: Palette, token: str) -> str:
-    """Resolve a prompt paint pot token to its #RRGGBB hex color in `palette`."""
-    cleaned = token.strip().lower().replace("-", "_")
-    norm = _PROMPT_TOKEN_ALIASES.get(cleaned, cleaned)
-    src = PROMPT_TOKEN_SOURCES.get(norm)
-    if src is None:
-        raise ConfigError(f"unknown prompt color token: {token!r}")
-    table, key = src.split(":", 1)
-    if table == "ansi":
-        return palette.terminal_ansi[key]
-    return palette.ui[key]
-
-
-# ─── Terminal Surface Overrides (`[surface]` in theme.toml / looks/*.toml) ──
-
-SURFACE_SEGMENTS: tuple[tuple[str, str, str], ...] = (
-    ("fg", "Foreground (text)", "Plain terminal text in Ghostty, Zed, VS Code, T3"),
-    ("cursor", "Cursor", "Block/bar cursor color in Ghostty, VS Code, T3"),
-    ("selection", "Selection", "Text selection highlight in Ghostty, VS Code, T3"),
-)
-SURFACE_SEGMENT_IDS: tuple[str, ...] = tuple(s[0] for s in SURFACE_SEGMENTS)
-SURFACE_SEGMENT_SET: frozenset[str] = frozenset(SURFACE_SEGMENT_IDS)
-DEFAULT_SURFACE_ROLES: Mapping[str, str] = MappingProxyType(
-    {
-        "fg": "default",
-        "cursor": "default",
-        "selection": "default",
-    }
-)
-
-
-def normalize_surface_token(spec: str, label: str = "surface color") -> str:
-    """Validate a terminal surface color token ('default' or any palette paint pot)."""
-    if not isinstance(spec, str) or not spec.strip():
-        raise ConfigError(f"{label} must be a non-empty string (e.g. 'default', 'accent', 'bright_white')")
-    raw = spec.strip().lower().replace("-", "_")
-    if raw == "default":
-        return "default"
-    raw = _PROMPT_TOKEN_ALIASES.get(raw, raw)
-    if raw in PROMPT_TOKEN_SOURCES:
-        return raw
-    valid = ", ".join(("default",) + tuple(PROMPT_TOKEN_SOURCES.keys()))
-    raise ConfigError(f"{label} contains unknown color {spec!r} (valid: {valid})")
-
-
-def resolve_surface_colors(
-    palette: Palette,
-    *,
-    bg_shift: int = 0,
-    surface_roles: Mapping[str, str] | None = None,
-) -> dict[str, str]:
-    """Resolve effective terminal bg, fg, cursor, and selection #RRGGBB hexes."""
-    roles = surface_roles or DEFAULT_SURFACE_ROLES
-    bg = adjust_terminal_bg(palette.ui["bg"], bg_shift)
-
-    def _pick(slot: str) -> str:
-        raw_tok = roles.get(slot, "default")
-        tok = raw_tok.strip().lower().replace("-", "_") if isinstance(raw_tok, str) else "default"
-        if not tok or tok == "default":
-            return palette.ui[slot]
-        return resolve_prompt_token_hex(palette, tok)
-
-    return {
-        "bg": bg,
-        "fg": _pick("fg"),
-        "cursor": _pick("cursor"),
-        "selection": _pick("selection"),
-    }
-
-
-class ConfigError(ValueError):
-    """Raised when theme configuration or user input is invalid."""
 
 
 @dataclass(frozen=True)
@@ -354,12 +191,6 @@ class EffectiveSelection:
     def unmanaged_apps(self) -> frozenset[str]:
         """Apps explicitly pinned to `default` (unmanaged by bin/theme)."""
         return frozenset(a for a, v in self.per_app.items() if v == UNMANAGED_VALUE)
-
-
-def validate_slug(value: str, label: str) -> str:
-    if not isinstance(value, str) or not SLUG_RE.fullmatch(value):
-        raise ConfigError(f"{label} must match ^[a-z0-9][a-z0-9-]*$ (got {value!r})")
-    return value
 
 
 def validate_t3_base_id(value: str, label: str = "t3_base") -> str:
@@ -568,11 +399,9 @@ def load_state(
     lpath = local_config_path(xdg_config_home)
     local, local_warns = load_local_config(lpath)
     local_exists = lpath.exists() or lpath.is_symlink()
-    seed_look = None
+    seed_look: TerminalLook | None = None
     extra_warns = list(local_warns)
     if not local_exists and seed.terminal_look:
-        from theme.looks import load_looks
-
         look_cat = load_looks(repo_root, xdg_config_home, catalog)
         extra_warns.extend(look_cat.warnings)
         cand = look_cat.get(seed.terminal_look)
@@ -610,7 +439,7 @@ def resolve_effective(
     *,
     local_exists: bool = False,
     extra_warnings: tuple[str, ...] = (),
-    seed_look: Any = None,
+    seed_look: TerminalLook | None = None,
 ) -> EffectiveSelection:
     """Resolve effective palettes using 2 simple rules:
     1. Main theme = local.default (if set) else seed.default.
@@ -1061,186 +890,3 @@ def validate_palette_for_save(
                 f"cannot save '{palette_id}' to repo seed while a private overlay shadows it on this machine"
             )
     return pal
-
-
-# ─── Undo History (`~/.local/state/dot/theme-history.json`) ──────────────────
-
-
-def history_path(xdg_state_home: Path) -> Path:
-    return xdg_state_home / "dot" / "theme-history.json"
-
-
-def _doc_to_snapshot(doc: SelectionDoc, *, local_existed: bool, label: str = "") -> dict[str, Any]:
-    return {
-        "ts": int(time.time()),
-        "label": label,
-        "local_existed": bool(local_existed),
-        "default": doc.default,
-        "t3_base": doc.t3_base,
-        "terminal_look": doc.terminal_look,
-        "terminal_bg_shift": doc.terminal_bg_shift,
-        "apps": [[k, v] for k, v in doc.apps],
-        "surface": [[k, v] for k, v in doc.surface],
-        "prompt": [[k, v] for k, v in doc.prompt],
-        "dircolors": [[k, v] for k, v in doc.dircolors],
-    }
-
-
-def snapshot_to_doc(entry: Mapping[str, Any]) -> tuple[SelectionDoc, bool]:
-    apps_raw = entry.get("apps") or []
-    apps: list[tuple[str, str]] = []
-    if isinstance(apps_raw, list):
-        for pair in apps_raw:
-            if (
-                isinstance(pair, (list, tuple))
-                and len(pair) == 2
-                and isinstance(pair[0], str)
-                and isinstance(pair[1], str)
-                and pair[0] in VALID_APP_SET
-                and SLUG_RE.fullmatch(pair[1])
-            ):
-                apps.append((pair[0], pair[1]))
-    surface_raw = entry.get("surface") or []
-    surface_items: list[tuple[str, str]] = []
-    if isinstance(surface_raw, list):
-        for pair in surface_raw:
-            if (
-                isinstance(pair, (list, tuple))
-                and len(pair) == 2
-                and isinstance(pair[0], str)
-                and isinstance(pair[1], str)
-                and pair[0] in SURFACE_SEGMENT_SET
-            ):
-                try:
-                    norm = normalize_surface_token(pair[1], label=f"history.surface.{pair[0]}")
-                except ConfigError:
-                    continue
-                if norm != DEFAULT_SURFACE_ROLES[pair[0]]:
-                    surface_items.append((pair[0], norm))
-    prompt_raw = entry.get("prompt") or []
-    prompt_items: list[tuple[str, str]] = []
-    if isinstance(prompt_raw, list):
-        for pair in prompt_raw:
-            if (
-                isinstance(pair, (list, tuple))
-                and len(pair) == 2
-                and isinstance(pair[0], str)
-                and isinstance(pair[1], str)
-                and pair[0] in PROMPT_SEGMENT_SET
-            ):
-                try:
-                    norm = normalize_prompt_style(pair[1], label=f"history.prompt.{pair[0]}")
-                except ConfigError:
-                    continue
-                if norm != DEFAULT_PROMPT_ROLES[pair[0]]:
-                    prompt_items.append((pair[0], norm))
-    dc_raw = entry.get("dircolors") or []
-    dc_items: list[tuple[str, str]] = []
-    if isinstance(dc_raw, list):
-        for pair in dc_raw:
-            if (
-                isinstance(pair, (list, tuple))
-                and len(pair) == 2
-                and isinstance(pair[0], str)
-                and isinstance(pair[1], str)
-                and pair[0] in DIRCOLOR_SEGMENT_SET
-            ):
-                try:
-                    norm = normalize_prompt_style(pair[1], label=f"history.dircolors.{pair[0]}")
-                except ConfigError:
-                    continue
-                if norm != DEFAULT_DIRCOLOR_ROLES[pair[0]]:
-                    dc_items.append((pair[0], norm))
-    shift_val = 0
-    if "terminal_bg_shift" in entry:
-        try:
-            shift_val = validate_terminal_bg_shift(entry["terminal_bg_shift"])
-        except ConfigError:
-            shift_val = 0
-    look_val = entry.get("terminal_look")
-    if not (isinstance(look_val, str) and SLUG_RE.fullmatch(look_val)):
-        look_val = None
-    default_val = entry.get("default")
-    if not (isinstance(default_val, str) and SLUG_RE.fullmatch(default_val)):
-        default_val = None
-    t3_base_val = entry.get("t3_base")
-    if not (
-        isinstance(t3_base_val, str)
-        and T3_ID_RE.fullmatch(t3_base_val)
-        and t3_base_val not in RESERVED_T3_BASE_IDS
-    ):
-        t3_base_val = None
-    doc = SelectionDoc(
-        default=default_val,
-        t3_base=t3_base_val,
-        terminal_look=look_val,
-        terminal_bg_shift=shift_val,
-        apps=tuple(apps),
-        surface=tuple(surface_items),
-        prompt=tuple(prompt_items),
-        dircolors=tuple(dc_items),
-    )
-    return doc, bool(entry.get("local_existed", not doc.is_empty()))
-
-
-def peek_history(xdg_state_home: Path) -> list[dict[str, Any]]:
-    path = history_path(xdg_state_home)
-    if not path.is_file() or path.is_symlink():
-        return []
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(raw, list):
-            return [e for e in raw if isinstance(e, dict)]
-    except (OSError, ValueError):
-        return []
-    return []
-
-
-def push_history(
-    xdg_state_home: Path,
-    repo_root: Path,
-    doc: SelectionDoc,
-    *,
-    local_existed: bool,
-    label: str = "",
-) -> None:
-    if doc.malformed:
-        return
-    entries = peek_history(xdg_state_home)
-    snap = _doc_to_snapshot(doc, local_existed=local_existed, label=label)
-    if entries:
-        top = entries[-1]
-        if (
-            top.get("local_existed") == snap["local_existed"]
-            and top.get("default") == snap["default"]
-            and top.get("t3_base") == snap["t3_base"]
-            and top.get("terminal_look") == snap["terminal_look"]
-            and (top.get("terminal_bg_shift") or 0) == snap["terminal_bg_shift"]
-            and top.get("apps") == snap["apps"]
-            and (top.get("surface") or []) == snap["surface"]
-            and (top.get("prompt") or []) == snap["prompt"]
-            and (top.get("dircolors") or []) == snap["dircolors"]
-        ):
-            return
-    entries.append(snap)
-    entries = entries[-HISTORY_MAX_ENTRIES:]
-    safe_atomic_write(
-        history_path(xdg_state_home),
-        (json.dumps(entries, indent=2) + "\n").encode("utf-8"),
-        repo_root=repo_root,
-        mode=0o600,
-    )
-
-
-def pop_history(xdg_state_home: Path, repo_root: Path) -> dict[str, Any] | None:
-    entries = peek_history(xdg_state_home)
-    if not entries:
-        return None
-    entry = entries.pop()
-    safe_atomic_write(
-        history_path(xdg_state_home),
-        (json.dumps(entries, indent=2) + "\n").encode("utf-8"),
-        repo_root=repo_root,
-        mode=0o600,
-    )
-    return entry

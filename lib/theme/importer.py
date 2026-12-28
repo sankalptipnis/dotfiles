@@ -24,10 +24,10 @@ from theme.palettes import (
     Palette,
     PaletteError,
     contrast_ratio,
-    hex_to_rgb,
     lint_palette,
     parse_palette_file,
 )
+from theme.roles import blend_hex as _blend
 
 
 class ImportError_(ValueError):
@@ -59,16 +59,6 @@ def _norm_hex(val: Any, *, bg: str | None = None) -> str | None:
     if alpha_hex is not None and alpha_hex != "FF" and bg is not None:
         return _blend(bg, hx, int(alpha_hex, 16) / 255.0)
     return hx
-
-
-def _blend(hex_a: str, hex_b: str, weight_b: float) -> str:
-    ra, ga, ba = hex_to_rgb(hex_a)
-    rb, gb, bb = hex_to_rgb(hex_b)
-    w = max(0.0, min(1.0, weight_b))
-    r = round(ra * (1.0 - w) + rb * w)
-    g = round(ga * (1.0 - w) + gb * w)
-    b = round(ba * (1.0 - w) + bb * w)
-    return f"#{r:02X}{g:02X}{b:02X}"
 
 
 def _best_accent_fg(accent: str, bg: str) -> str:

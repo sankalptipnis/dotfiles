@@ -7,8 +7,9 @@ per-app outcomes, and complete public-mode redaction so CLI and Studio never dri
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from theme.config import (
@@ -29,17 +30,14 @@ from theme.config import (
     materialize_local,
     normalize_prompt_style,
     normalize_surface_token,
-    peek_history,
-    pop_history,
-    push_history,
     reset_local_config,
     resolve_effective,
     save_local_config,
-    snapshot_to_doc,
     validate_palette_for_save,
     validate_terminal_bg_shift,
     with_updated_selection,
 )
+from theme.history import peek_history, pop_history, push_history, snapshot_to_doc
 from theme.io_safety import FileLock
 from theme.looks import (
     delete_private_look,
@@ -94,12 +92,10 @@ def _redact_text(
 ) -> str:
     if not public_only or not text:
         return text
-    import re as _re
-
-    out = _re.sub(r"[^\s'\"]*/dot/(?:palettes|looks)/[^\s'\"]+", "(private-path)", text)
+    out = re.sub(r"[^\s'\"]*/dot/(?:palettes|looks)/[^\s'\"]+", "(private-path)", text)
     tokens = list(catalog.private_ids) + [s for s in extra_secrets if s]
     for tok in sorted(set(tokens), key=len, reverse=True):
-        out = _re.sub(rf"(?<![A-Za-z0-9_-]){_re.escape(tok)}(?![A-Za-z0-9_-])", "(private)", out)
+        out = re.sub(rf"(?<![A-Za-z0-9_-]){re.escape(tok)}(?![A-Za-z0-9_-])", "(private)", out)
     return out
 
 
@@ -503,47 +499,64 @@ def retry_targets_action(
         )
 
 
-def set_prompt_action(
+def _set_shell_roles_action(
     ctx: TargetContext,
-    prompt_updates: Mapping[str, str] | None = None,
+    role_updates: Mapping[str, str] | None,
     *,
-    reset: bool = False,
-    label_prefix: str = "prompt",
-    public_only: bool = False,
+    kind: str,
+    valid_ids: Sequence[str],
+    valid_set: frozenset[str],
+    reset: bool,
+    label_prefix: str,
+    public_only: bool,
+    err_noun: str,
+    desc_noun: str,
+    reset_desc: str,
+    synced_tag: str,
+    unmanaged_path: str,
 ) -> ActionOutcome:
-    """Update local `[prompt]` Starship segment styles, record history, and regenerate starship.toml."""
-    if sum(bool(x) for x in (reset, prompt_updates is not None)) != 1:
-        raise ConfigError("specify exactly one of prompt_updates or reset")
+    """Shared atomic updater for `[prompt]` and `[dircolors]` shell role overrides."""
+    param_name = "prompt_updates" if kind == "prompt" else "dircolor_updates"
+    if sum(bool(x) for x in (reset, role_updates is not None)) != 1:
+        raise ConfigError(f"specify exactly one of {param_name} or reset")
 
     updates: dict[str, str] | None = None
-    if prompt_updates is not None:
-        if not prompt_updates:
-            raise ConfigError("specify at least one prompt segment to update")
+    if role_updates is not None:
+        if not role_updates:
+            raise ConfigError(f"specify at least one {err_noun} to update")
         updates = {}
-        for seg, spec in prompt_updates.items():
+        for seg, spec in role_updates.items():
             seg_k = str(seg).strip().lower()
-            if seg_k not in PROMPT_SEGMENT_SET:
-                raise ConfigError(
-                    f"unknown prompt segment {seg!r} (valid: {', '.join(PROMPT_SEGMENT_IDS)})"
-                )
-            updates[seg_k] = normalize_prompt_style(spec, label=f"prompt.{seg_k}")
+            if seg_k not in valid_set:
+                raise ConfigError(f"unknown {err_noun} {seg!r} (valid: {', '.join(valid_ids)})")
+            updates[seg_k] = normalize_prompt_style(spec, label=f"{kind}.{seg_k}")
 
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
         _assert_writable(ctx, local)
 
         if reset:
-            base_local = materialize_local(seed, local, effective=cur_eff) if (not cur_eff.local_exists and cur_eff.terminal_look) else local
-            new_local = with_updated_selection(base_local, reset_prompt=True, terminal_look=None)
+            base_local = (
+                materialize_local(seed, local, effective=cur_eff)
+                if (not cur_eff.local_exists and cur_eff.terminal_look)
+                else local
+            )
+            if kind == "prompt":
+                new_local = with_updated_selection(base_local, reset_prompt=True, terminal_look=None)
+            else:
+                new_local = with_updated_selection(base_local, reset_dircolors=True, terminal_look=None)
             lbl = f"{label_prefix} reset"
-            desc = "Prompt colors → Palette Default"
+            desc = reset_desc
         else:
             assert updates is not None
             base_local = materialize_local(seed, local, effective=cur_eff)
-            new_local = with_updated_selection(base_local, prompt_updates=updates, terminal_look=None)
+            if kind == "prompt":
+                new_local = with_updated_selection(base_local, prompt_updates=updates, terminal_look=None)
+            else:
+                new_local = with_updated_selection(base_local, dircolor_updates=updates, terminal_look=None)
             lbl = f"{label_prefix} custom"
             n = len(updates)
-            desc = f"Updated {n} prompt segment" + ("" if n == 1 else "s")
+            desc = f"Updated {n} {desc_noun}" + ("" if n == 1 else "s")
 
         push_history(
             ctx.xdg_state_home,
@@ -561,32 +574,13 @@ def set_prompt_action(
         )
         results = apply_effective(ctx, effective, catalog, apps=("shell",))
 
-        extra_warns: list[str] = []
         if effective.per_app["shell"] == UNMANAGED_VALUE:
-            extra_warns.append(
-                "shell is currently unmanaged (App default) — re-enable shell to write ~/.config/dot/starship.toml"
-            )
-            effective = EffectiveSelection(
-                main_palette=effective.main_palette,
-                main_source=effective.main_source,
-                per_app=effective.per_app,
-                per_app_source=effective.per_app_source,
-                exceptions=effective.exceptions,
-                t3_base=effective.t3_base,
-                t3_base_source=effective.t3_base_source,
-                seed=effective.seed,
-                local=effective.local,
-                local_exists=effective.local_exists,
-                local_malformed=effective.local_malformed,
-                warnings=tuple(list(effective.warnings) + extra_warns),
-                surface_roles=effective.surface_roles,
-                surface_overrides=effective.surface_overrides,
-                prompt_roles=effective.prompt_roles,
-                prompt_overrides=effective.prompt_overrides,
-                dircolor_roles=effective.dircolor_roles,
-                dircolor_overrides=effective.dircolor_overrides,
-                terminal_bg_shift=effective.terminal_bg_shift,
-                terminal_look=effective.terminal_look,
+            effective = replace(
+                effective,
+                warnings=(
+                    *effective.warnings,
+                    f"shell is currently unmanaged (App default) — re-enable shell to write {unmanaged_path}",
+                ),
             )
 
         return _build_outcome(
@@ -596,10 +590,36 @@ def set_prompt_action(
             message_fn=lambda errs, _a, changed: (
                 f"Saved {desc}, but shell apply failed"
                 if errs
-                else (f"{desc} (Starship synced)" if changed else f"{desc} (already up to date)")
+                else (f"{desc} ({synced_tag} synced)" if changed else f"{desc} (already up to date)")
             ),
             public_only=public_only,
         )
+
+
+def set_prompt_action(
+    ctx: TargetContext,
+    prompt_updates: Mapping[str, str] | None = None,
+    *,
+    reset: bool = False,
+    label_prefix: str = "prompt",
+    public_only: bool = False,
+) -> ActionOutcome:
+    """Update local `[prompt]` Starship segment styles, record history, and regenerate starship.toml."""
+    return _set_shell_roles_action(
+        ctx,
+        prompt_updates,
+        kind="prompt",
+        valid_ids=PROMPT_SEGMENT_IDS,
+        valid_set=PROMPT_SEGMENT_SET,
+        reset=reset,
+        label_prefix=label_prefix,
+        public_only=public_only,
+        err_noun="prompt segment",
+        desc_noun="prompt segment",
+        reset_desc="Prompt colors → Palette Default",
+        synced_tag="Starship",
+        unmanaged_path="~/.config/dot/starship.toml",
+    )
 
 
 def set_dircolors_action(
@@ -611,93 +631,21 @@ def set_dircolors_action(
     public_only: bool = False,
 ) -> ActionOutcome:
     """Update local `[dircolors]` LS_COLORS category styles, record history, and regenerate dircolors.sh."""
-    if sum(bool(x) for x in (reset, dircolor_updates is not None)) != 1:
-        raise ConfigError("specify exactly one of dircolor_updates or reset")
-
-    updates: dict[str, str] | None = None
-    if dircolor_updates is not None:
-        if not dircolor_updates:
-            raise ConfigError("specify at least one dircolors category to update")
-        updates = {}
-        for seg, spec in dircolor_updates.items():
-            seg_k = str(seg).strip().lower()
-            if seg_k not in DIRCOLOR_SEGMENT_SET:
-                raise ConfigError(
-                    f"unknown dircolors category {seg!r} (valid: {', '.join(DIRCOLOR_SEGMENT_IDS)})"
-                )
-            updates[seg_k] = normalize_prompt_style(spec, label=f"dircolors.{seg_k}")
-
-    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
-        catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
-        _assert_writable(ctx, local)
-
-        if reset:
-            base_local = materialize_local(seed, local, effective=cur_eff) if (not cur_eff.local_exists and cur_eff.terminal_look) else local
-            new_local = with_updated_selection(base_local, reset_dircolors=True, terminal_look=None)
-            lbl = f"{label_prefix} reset"
-            desc = "File colors → Default"
-        else:
-            assert updates is not None
-            base_local = materialize_local(seed, local, effective=cur_eff)
-            new_local = with_updated_selection(base_local, dircolor_updates=updates, terminal_look=None)
-            lbl = f"{label_prefix} custom"
-            n = len(updates)
-            desc = f"Updated {n} file color" + ("" if n == 1 else "s")
-
-        push_history(
-            ctx.xdg_state_home,
-            ctx.repo_root,
-            local,
-            local_existed=cur_eff.local_exists,
-            label=lbl,
-        )
-        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
-        effective = resolve_effective(
-            seed,
-            new_local,
-            catalog,
-            local_exists=local_config_path(ctx.xdg_config_home).exists(),
-        )
-        results = apply_effective(ctx, effective, catalog, apps=("shell",))
-
-        if effective.per_app["shell"] == UNMANAGED_VALUE:
-            effective = EffectiveSelection(
-                main_palette=effective.main_palette,
-                main_source=effective.main_source,
-                per_app=effective.per_app,
-                per_app_source=effective.per_app_source,
-                exceptions=effective.exceptions,
-                t3_base=effective.t3_base,
-                t3_base_source=effective.t3_base_source,
-                seed=effective.seed,
-                local=effective.local,
-                local_exists=effective.local_exists,
-                local_malformed=effective.local_malformed,
-                warnings=tuple(
-                    list(effective.warnings)
-                    + ["shell is currently unmanaged (App default) — re-enable shell to write ~/.config/dot/dircolors.sh"]
-                ),
-                surface_roles=effective.surface_roles,
-                surface_overrides=effective.surface_overrides,
-                prompt_roles=effective.prompt_roles,
-                prompt_overrides=effective.prompt_overrides,
-                dircolor_roles=effective.dircolor_roles,
-                dircolor_overrides=effective.dircolor_overrides,
-                terminal_bg_shift=effective.terminal_bg_shift,
-                terminal_look=effective.terminal_look,
-            )
-
-        return _build_outcome(
-            effective=effective,
-            catalog=catalog,
-            results=results,
-            message_fn=lambda errs, _a, changed: (
-                f"Saved {desc}, but shell apply failed"
-                if errs
-                else (f"{desc} (LS_COLORS synced)" if changed else f"{desc} (already up to date)")
-            ),
-            public_only=public_only,
-        )
+    return _set_shell_roles_action(
+        ctx,
+        dircolor_updates,
+        kind="dircolors",
+        valid_ids=DIRCOLOR_SEGMENT_IDS,
+        valid_set=DIRCOLOR_SEGMENT_SET,
+        reset=reset,
+        label_prefix=label_prefix,
+        public_only=public_only,
+        err_noun="dircolors category",
+        desc_noun="file color",
+        reset_desc="File colors → Default",
+        synced_tag="LS_COLORS",
+        unmanaged_path="~/.config/dot/dircolors.sh",
+    )
 
 
 def set_terminal_bg_action(

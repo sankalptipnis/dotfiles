@@ -38,7 +38,6 @@ from theme.config import (
     local_config_path,
     materialize_local,
     parse_prompt_style,
-    push_history,
     reset_local_config,
     resolve_effective,
     resolve_prompt_token_hex,
@@ -49,6 +48,7 @@ from theme.config import (
     validate_t3_base_id,
     with_updated_selection,
 )
+from theme.history import push_history
 from theme.io_safety import FileLock, ThemeIOError, ThemeLockError
 from theme.output import BOLD as _BOLD
 from theme.output import CYAN as _CYAN

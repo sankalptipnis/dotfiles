@@ -17,7 +17,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from theme.config import (
+from theme.io_safety import safe_atomic_write, safe_unlink
+from theme.palettes import SLUG_RE, Palette, PaletteCatalog, load_toml_file
+from theme.roles import (
     DEFAULT_DIRCOLOR_ROLES,
     DEFAULT_PROMPT_ROLES,
     DEFAULT_SURFACE_ROLES,
@@ -36,8 +38,8 @@ from theme.config import (
     validate_slug,
     validate_terminal_bg_shift,
 )
-from theme.io_safety import safe_atomic_write, safe_unlink
-from theme.palettes import SLUG_RE, Palette, PaletteCatalog, load_toml_file
+from theme.roles import has_control_chars as _has_control_chars
+from theme.roles import toml_quote as _toml_str
 
 LOOK_ALLOWED_TABLES = frozenset({"meta", "surface", "prompt", "dircolors"})
 LOOK_META_ALLOWED_KEYS = frozenset({"id", "name", "description", "palette", "bg_shift"})
@@ -57,10 +59,6 @@ def slugify_look_name(name: str) -> str:
     if not slug or not SLUG_RE.fullmatch(slug):
         raise ConfigError(f"cannot derive valid look ID from {name!r} (use letters, digits, hyphens)")
     return slug[:48].rstrip("-")
-
-
-def _has_control_chars(value: str) -> bool:
-    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
 
 
 @dataclass(frozen=True)
@@ -281,11 +279,6 @@ def load_looks(
         shadowed_ids=frozenset(shadowed_ids),
         warnings=tuple(warnings),
     )
-
-
-def _toml_str(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
 
 
 def serialize_look_toml(
