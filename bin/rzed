@@ -41,7 +41,7 @@ DEFAULT_PORT = 52699
 MAX_REPLY_BYTES = 4096
 AGENT_LABEL = "dev.dot.rzed"
 _LINE_COL_RE = re.compile(r"^(.*?)(:\d+(?::\d+)?)$")
-_HOST_RE = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,127}$")
+_HOST_RE = re.compile(r"\A(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,127}\Z")
 
 
 def split_path_and_position(arg: str, cwd: str | None = None) -> tuple[str, str]:
@@ -107,8 +107,9 @@ def send_request(payload: dict[str, Any], sock_path: str | None, port: int, time
     wire = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
     candidates: list[tuple[str, object]] = []
     if sock_path:
-        _verify_user_socket(sock_path)
-        candidates.append(("unix", sock_path))
+        expanded_sock = os.path.expanduser(sock_path)
+        _verify_user_socket(expanded_sock)
+        candidates.append(("unix", expanded_sock))
     else:
         for cand in _default_unix_socket_candidates():
             try:
@@ -130,7 +131,8 @@ def send_request(payload: dict[str, Any], sock_path: str | None, port: int, time
                 s = socket.create_connection(target, timeout=timeout)  # type: ignore[arg-type]
                 s.settimeout(timeout)
             s.sendall(wire)
-            s.shutdown(socket.SHUT_WR)
+            with contextlib.suppress(OSError):
+                s.shutdown(socket.SHUT_WR)
             chunks: list[bytes] = []
             total = 0
             while total < MAX_REPLY_BYTES:

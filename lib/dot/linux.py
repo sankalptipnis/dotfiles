@@ -270,6 +270,7 @@ class LinuxReposHandler(ModuleHandler):
                     )
                 if repo.get("default_file"):
                     sudo_write_bytes(ctx, Path(repo["default_file"]), repo.get("default_content", "").encode("utf-8"))
+                ctx.apt_updated = False
                 repo_changed = True
             else:
                 raise TypeError(f"Unexpected payload in linux-repos: {type(p).__name__}")
@@ -296,6 +297,8 @@ class LinuxAptHandler(ModuleHandler):
             changes.append(Change(spec.name, f"apt:{pkg}", st, requires_sudo=(st == MISSING), payload=_AptPkgAction(pkg)))
 
         for repo in cfg.get("deb822_repos", []):
+            if not isinstance(repo, dict):
+                raise ConfigError("linux/packages.toml: each [[deb822_repos]] entry must be a table")
             name = _require_repo_str(repo, "name", "deb822_repos")
             sources_path = Path(_require_repo_str(repo, "sources_file", f"deb822_repos[{name}]"))
             keyring_path = Path(_require_repo_str(repo, "keyring", f"deb822_repos[{name}]"))

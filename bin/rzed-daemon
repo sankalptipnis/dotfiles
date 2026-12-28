@@ -26,9 +26,9 @@ MAX_REQUEST_BYTES = 8192
 MAX_PATHS = 20
 READ_TIMEOUT_S = 5.0
 ZED_TIMEOUT_S = 10.0
-_HOST_RE = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,127}$")
-_POS_RE = re.compile(r"^(.*?)(:\d+(?::\d+)?)$")
-_POS_ONLY_RE = re.compile(r"^(?::\d+(?::\d+)?)?$")
+_HOST_RE = re.compile(r"\A(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,127}\Z")
+_POS_RE = re.compile(r"\A(.*?)(:\d+(?::\d+)?)\Z")
+_POS_ONLY_RE = re.compile(r"\A(?::\d+(?::\d+)?)?\Z")
 
 
 def find_zed_cli() -> str | None:
@@ -162,7 +162,7 @@ def handle_stream(
         return f"ERR zed invocation failed: {exc}"
 
     if res.returncode != 0:
-        err = (res.stderr or res.stdout or f"rc={res.returncode}").strip().splitlines()[0]
+        err = ((res.stderr or "").strip() or (res.stdout or "").strip() or f"rc={res.returncode}").splitlines()[0]
         return f"ERR zed failed: {err}"
     return "OK"
 

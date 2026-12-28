@@ -87,11 +87,14 @@ class RzedTests(unittest.TestCase):
             {"host": "x@-Jattacker.com", "paths": ["/tmp/a"]},
             {"host": "a@b@c", "paths": ["/tmp/a"]},
             {"host": "a@", "paths": ["/tmp/a"]},
+            {"host": "my-server\n", "paths": ["/tmp/a"]},
             {"host": "my-server/evil", "paths": ["/tmp/a"]},
             {"host": "my-server:22", "paths": ["/tmp/a"]},
             {"host": "my-server", "paths": ["relative/path"]},
             {"host": "my-server", "paths": ["/tmp/bad\npath"]},
             {"host": "my-server", "paths": [{"path": "/tmp/a", "pos": ":not-digits"}]},
+            {"host": "my-server", "paths": [{"path": "/tmp/a", "pos": ":10\n"}]},
+            {"host": "my-server", "paths": [{"path": "/tmp/a", "pos": "\n"}]},
             {"host": "my-server", "paths": []},
             {"host": "my-server", "paths": [f"/tmp/{i}" for i in range(25)]},
         ]
@@ -144,6 +147,27 @@ class RzedTests(unittest.TestCase):
             )
         self.assertEqual(reply, "ERR zed CLI timed out")
 
+        # Whitespace-only stderr on failure does not raise IndexError
+        with mock.patch.object(
+            rzed_daemon.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(["zed"], 1, stdout="   ", stderr="\n"),
+        ):
+            reply_ws = rzed_daemon.handle_stream(
+                raw,
+                zed_cli="/opt/homebrew/bin/zed",
+                allowed_hosts=frozenset({"my-server"}),
+            )
+        self.assertEqual(reply_ws, "ERR zed failed: rc=1")
+
+        # _read_request_line times out cleanly on idle pipe
+        r_fd, w_fd = os.pipe()
+        try:
+            with os.fdopen(r_fd, "rb") as rf, self.assertRaises(TimeoutError):
+                rzed_daemon._read_request_line(rf, timeout=0.05)
+        finally:
+            os.close(w_fd)
+
     def test_explicit_missing_sock_fails_without_tcp_fallback_and_bad_port_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             missing = os.path.join(td, "does-not-exist.sock")
@@ -176,11 +200,9 @@ class RzedTests(unittest.TestCase):
             raise SystemExit(0)
 
         clean_env = {k: v for k, v in os.environ.items() if not k.startswith("SSH_")}
-        with (
-            mock.patch.dict(os.environ, clean_env, clear=True),
-            mock.patch.object(rzed.os, "execvp", side_effect=fake_execvp),
-            self.assertRaises(SystemExit),
-        ):
+        p_env = mock.patch.dict(os.environ, clean_env, clear=True)
+        p_exec = mock.patch.object(rzed.os, "execvp", side_effect=fake_execvp)
+        with p_env, p_exec, self.assertRaises(SystemExit):
             rzed.main(["-n", "--", "-weird-file"])
         self.assertEqual(captured, [("zed", ["zed", "-n", "--", "-weird-file"])])
 

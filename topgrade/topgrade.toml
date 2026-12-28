@@ -30,7 +30,7 @@ autoremove = true
 
 [commands]
 # topgrade's built-in `uv` step only runs `uv self update`; upgrade uv tools too (no-op if uv absent)
-"uv tools" = "sh -c 'command -v uv >/dev/null 2>&1 && uv tool upgrade --all || true'"
+"uv tools" = "sh -c 'if command -v uv >/dev/null 2>&1; then uv tool upgrade --all; fi'"
 
 # Updates standalone Linux GitHub release binaries (safe no-op on macOS)
 "Linux standalone binaries" = "update-linux-binaries"
