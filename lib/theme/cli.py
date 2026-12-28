@@ -431,10 +431,8 @@ def _cmd_prompt(
             tag = _style("custom", _YELLOW) if is_custom else _style("default", _DIM)
             print(f"  {sw} {_style(f'{seg_id:<14}', _BOLD)} {label:<16} {sample} {_style(hx, _DIM)}  {tag}")
         print("")
-        presets_txt = ", ".join(pid for pid, _l, _d, _r in PROMPT_PRESETS)
         tokens_txt = ", ".join(tid for tid, _l, _t in PROMPT_TOKENS)
-        print(_style(f"  Presets: {presets_txt}   (e.g. 'theme prompt preset calm')", _DIM))
-        print(_style(f"  Set one: 'theme prompt set directory bold cyan'   •   Reset: 'theme prompt reset'", _DIM))
+        print(_style("  Set one: 'theme prompt set directory bold cyan'   •   Reset: 'theme prompt reset'", _DIM))
         print(_style(f"  Colors : {tokens_txt}", _DIM))
         return 0
 
@@ -497,10 +495,8 @@ def _cmd_dircolors(
             tag = _style("custom", _YELLOW) if is_custom else _style("default", _DIM)
             print(f"  {sw} {_style(f'{seg_id:<14}', _BOLD)} {label:<16} {sample} {_style(hx, _DIM)}  {tag}")
         print("")
-        presets_txt = ", ".join(pid for pid, _l, _d, _r in DIRCOLOR_PRESETS)
         tokens_txt = ", ".join(tid for tid, _l, _t in PROMPT_TOKENS)
-        print(_style(f"  Presets: {presets_txt}   (e.g. 'theme dircolors preset calm')", _DIM))
-        print(_style(f"  Set one: 'theme dircolors set dir bold cyan'   •   Reset: 'theme dircolors reset'", _DIM))
+        print(_style("  Set one: 'theme dircolors set dir bold cyan'   •   Reset: 'theme dircolors reset'", _DIM))
         print(_style(f"  Colors : {tokens_txt}", _DIM))
         return 0
 
@@ -1080,7 +1076,7 @@ def build_parser() -> argparse.ArgumentParser:
         "prompt_action",
         nargs="?",
         choices=("show", "set", "preset", "reset"),
-        help="Action: show (default), set <segment> <style>, preset <default|calm|bright>, or reset",
+        help="Action: show (default), set <segment> <style>, or reset",
     )
     p_prompt.add_argument("prompt_args", nargs="*", help="Arguments for 'set' or 'preset'")
 
@@ -1092,7 +1088,7 @@ def build_parser() -> argparse.ArgumentParser:
         "dc_action",
         nargs="?",
         choices=("show", "set", "preset", "reset"),
-        help="Action: show (default), set <category> <style>, preset <default|calm|balanced>, or reset",
+        help="Action: show (default), set <category> <style>, or reset",
     )
     p_dc.add_argument("dc_args", nargs="*", help="Arguments for 'set' or 'preset'")
 

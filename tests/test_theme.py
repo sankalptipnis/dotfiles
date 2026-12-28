@@ -2605,7 +2605,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             (repo / "starship").mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO_ROOT / "starship" / "starship.toml", repo / "starship" / "starship.toml")
 
-            # CLI: show, preset, set, reset
+            # CLI: show, set, reset
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = theme_main(["prompt"], ctx=ctx)
@@ -2614,14 +2614,9 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
 
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                rc = theme_main(["prompt", "preset", "calm"], ctx=ctx)
-            self.assertEqual(rc, 0)
-            self.assertTrue(ctx.starship_config_path.is_file())
-
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
                 rc = theme_main(["prompt", "set", "directory", "bold", "accent"], ctx=ctx)
             self.assertEqual(rc, 0)
+            self.assertTrue(ctx.starship_config_path.is_file())
 
             # Studio HTTP /api/prompt endpoint
             srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=0)
@@ -2750,7 +2745,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(theme_main(["dircolors"], ctx=ctx), 0)
             self.assertIn("File & Directory Colors", buf.getvalue())
             with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(theme_main(["dircolors", "preset", "calm"], ctx=ctx), 0)
+                self.assertEqual(theme_main(["dircolors", "set", "dir", "bold", "cyan"], ctx=ctx), 0)
             self.assertIn(":di=01;36:", ctx.dircolors_sh_path.read_text(encoding="utf-8"))
 
             # Studio /api/dircolors endpoint
