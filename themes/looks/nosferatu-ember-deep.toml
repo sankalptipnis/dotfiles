@@ -1,21 +1,25 @@
 [meta]
 id = "nosferatu-ember-deep"
 name = "Nosferatu — Ember Deep"
-description = "Deepened Nosferatu — Ember terminal with warm copper/blue accents and balanced file colors"
+description = "Smoky slate-charcoal (#141517) Nosferatu — Ember terminal with copper docs, antique gold archives, and crimson error signals"
 palette = "nosferatu-ember"
-bg_shift = -30
+bg_shift = -15
 
 [prompt]
-git_branch = "bold yellow"
-character_ok = "green"
-character_err = "red"
+directory = "bold bright_blue"
+git_branch = "bright_magenta"
+git_status = "bold yellow"
+python = "green"
 username = "bold bright_black"
-hostname = "bold magenta"
-jobs = "blue"
+hostname = "bright_red"
+jobs = "cyan"
 
 [dircolors]
-dir = "bold blue"
-link = "bold cyan"
+dir = "bold bright_blue"
+link = "bright_cyan"
+orphan = "bold red"
 code = "green"
-data = "magenta"
-media = "bright_blue"
+doc = "bright_red"
+archive = "bold yellow"
+media = "blue"
+log = "bright_black"
