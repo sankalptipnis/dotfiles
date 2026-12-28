@@ -1,8 +1,8 @@
 [meta]
-id = "velvet-chalk"
-name = "Velvet Chalk"
+id = "velvet-dream"
+name = "Velvet Dream"
 appearance = "dark"
-description = "Near-black (#020202) base with amber cursor (#FF9200) and cohesive velvet-chalk pastel ANSI & syntax colors"
+description = "Near-black (#020202) base with amber cursor (#FF9200) and cohesive velvet-dream pastel ANSI & syntax colors"
 
 [ui]
 bg = "#020202"

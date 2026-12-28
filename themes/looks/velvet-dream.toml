@@ -1,8 +1,8 @@
 [meta]
-id = "velvet-chalk"
-name = "Velvet Chalk"
-description = "Matte graphite (#191919) terminal with velvet chalk pastels, lavender dirs, and amber cursor"
-palette = "velvet-chalk"
+id = "velvet-dream"
+name = "Velvet Dream"
+description = "Matte graphite (#191919) terminal with velvet pastels, lavender dirs, and amber cursor"
+palette = "velvet-dream"
 bg_shift = 30
 
 [prompt]

@@ -205,7 +205,7 @@ class PaletteCatalogTests(unittest.TestCase):
             self.assertEqual(
                 set(cat.repo_ids),
                 {
-                    "velvet-chalk",
+                    "velvet-dream",
                     "dark-modern",
                     "dark-plus-syntax",
                     "monokai-dark-soda",
@@ -302,11 +302,11 @@ class TwoRuleSelectionTests(unittest.TestCase):
             validate_palette_for_save("dracula", cat, shared=False)
 
             # Rule 1 & Rule 2: main = local.default, apps follow main except local [apps]
-            local = SelectionDoc(default="nosferatu", apps=(("shell", "velvet-chalk"),))
+            local = SelectionDoc(default="nosferatu", apps=(("shell", "velvet-dream"),))
             eff = resolve_effective(seed, local, cat, local_exists=True)
             self.assertEqual(eff.main_palette, "nosferatu")
             self.assertEqual(eff.main_source, "local")
-            self.assertEqual(eff.per_app["shell"], "velvet-chalk")
+            self.assertEqual(eff.per_app["shell"], "velvet-dream")
             self.assertEqual(eff.per_app_source["shell"], "exception")
             self.assertEqual(eff.per_app["ghostty"], "nosferatu")
             self.assertEqual(eff.per_app_source["ghostty"], "main")
@@ -845,16 +845,16 @@ class TargetsAndCLITests(unittest.TestCase):
                 # Set main + comma-separated app exception (100% hermetic — zero host binaries invoked)
                 with mock.patch("sys.stdout", io.StringIO()):
                     self.assertEqual(theme_main(["set", "dark-modern"], ctx=ctx), 0)
-                    self.assertEqual(theme_main(["set", "velvet-chalk", "--app", "ghostty,shell"], ctx=ctx), 0)
+                    self.assertEqual(theme_main(["set", "velvet-dream", "--app", "ghostty,shell"], ctx=ctx), 0)
                 doc, _ = load_local_config(local_config_path(ctx.xdg_config_home))
                 self.assertEqual(doc.default, "dark-modern")
-                self.assertEqual(doc.apps_dict(), {"ghostty": "velvet-chalk", "shell": "velvet-chalk"})
+                self.assertEqual(doc.apps_dict(), {"ghostty": "velvet-dream", "shell": "velvet-dream"})
 
                 # `theme follow shell` removes ONLY shell's exception
                 with mock.patch("sys.stdout", io.StringIO()):
                     self.assertEqual(theme_main(["follow", "shell"], ctx=ctx), 0)
                 doc2, _ = load_local_config(local_config_path(ctx.xdg_config_home))
-                self.assertEqual(doc2.apps_dict(), {"ghostty": "velvet-chalk"})
+                self.assertEqual(doc2.apps_dict(), {"ghostty": "velvet-dream"})
 
                 # `theme set blume --all` sets main AND clears remaining exceptions
                 with mock.patch("sys.stdout", io.StringIO()):
@@ -1192,7 +1192,7 @@ class TabbedPickerTests(unittest.TestCase):
             save_local_config(
                 ctx.xdg_config_home,
                 repo,
-                SelectionDoc(default="monokai-pro", apps=(("shell", "velvet-chalk"),)),
+                SelectionDoc(default="monokai-pro", apps=(("shell", "velvet-dream"),)),
             )
             cat = load_catalog(repo, ctx.xdg_config_home)
             seed = load_shared_config(shared_config_path(repo))
@@ -1217,7 +1217,7 @@ class TabbedPickerTests(unittest.TestCase):
                 )
             d_after_cancel, _ = load_local_config(local_config_path(ctx.xdg_config_home))
             self.assertEqual(d_after_cancel.default, "monokai-pro")
-            self.assertEqual(d_after_cancel.apps_dict(), {"shell": "velvet-chalk"})
+            self.assertEqual(d_after_cancel.apps_dict(), {"shell": "velvet-dream"})
             self.assertEqual(ctx.zed_theme_path.read_bytes(), orig_zed)
             self.assertEqual(ctx.t3_active_path.read_bytes(), orig_t3)
 
@@ -1261,7 +1261,7 @@ class TabbedPickerTests(unittest.TestCase):
             self.assertEqual(d_multi.default, "monokai-pro")
             self.assertEqual(
                 d_multi.apps_dict(),
-                {"shell": "velvet-chalk", "t3": last_pid, "zed": "blume"},
+                {"shell": "velvet-dream", "t3": last_pid, "zed": "blume"},
             )
             self.assertNotEqual(ctx.zed_theme_path.read_bytes(), orig_zed)
             self.assertNotEqual(ctx.t3_active_path.read_bytes(), orig_t3)
@@ -1302,7 +1302,7 @@ class TabbedPickerTests(unittest.TestCase):
             repo, ctx = _make_isolated_env(td, installed_apps=False)
             cat = load_catalog(repo, ctx.xdg_config_home)
             seed = load_shared_config(shared_config_path(repo))
-            local = SelectionDoc(default="dracula", apps=(("shell", "velvet-chalk"),))
+            local = SelectionDoc(default="dracula", apps=(("shell", "velvet-dream"),))
             eff = resolve_effective(seed, local, cat, local_exists=True)
 
             # First apply: shell is applied, every other app is not installed
@@ -1317,14 +1317,14 @@ class TabbedPickerTests(unittest.TestCase):
             self.assertFalse(ctx.zed_theme_path.exists())
             self.assertFalse(ctx.sublime_scheme_path.exists())
 
-            # Second apply: shell stays unchanged with reason (own theme: velvet-chalk)
+            # Second apply: shell stays unchanged with reason (own theme: velvet-dream)
             res2 = apply_effective(ctx, eff, cat)
             buf = io.StringIO()
             with mock.patch("sys.stdout", buf):
                 self.assertEqual(_print_results(res2, home=ctx.home, catalog=cat, effective=eff), 0)
             out = buf.getvalue()
             self.assertIn("Unchanged", out)
-            self.assertIn("shell (own theme: velvet-chalk)", out)
+            self.assertIn("shell (own theme: velvet-dream)", out)
             self.assertIn("(not installed)", out)
 
             # 3) Stage Main=blume with Space, then switch to shell and pick Row 0 (Follow main) + Enter
@@ -1351,7 +1351,7 @@ class TabbedPickerTests(unittest.TestCase):
             repo, ctx = _make_isolated_env(td)
             cat = load_catalog(repo, ctx.xdg_config_home)
             ordered = cat.ordered_ids()
-            exceptions = {"shell": "velvet-chalk", "zed": "blume"}
+            exceptions = {"shell": "velvet-dream", "zed": "blume"}
             staged = {None: "dracula", "zed": "blume"}
 
             for cols, rows in ((140, 40), (100, 30), (70, 20)):
@@ -1860,7 +1860,7 @@ class PhaseASafetyAndSyncTests(unittest.TestCase):
             catalog = load_catalog(ctx.repo_root, ctx.xdg_config_home)
             seed = load_shared_config(shared_config_path(ctx.repo_root))
             eff1 = resolve_effective(seed, SelectionDoc(default="dracula"), catalog, local_exists=True)
-            eff2 = resolve_effective(seed, SelectionDoc(default="velvet-chalk"), catalog, local_exists=True)
+            eff2 = resolve_effective(seed, SelectionDoc(default="velvet-dream"), catalog, local_exists=True)
             eff3 = resolve_effective(seed, SelectionDoc(default="dark-modern"), catalog, local_exists=True)
 
             tx = PreviewTransaction(ctx=ctx, live_apps=("zed",))
@@ -1896,7 +1896,7 @@ class PhaseASafetyAndSyncTests(unittest.TestCase):
             g1 = gen_path.read_text(encoding="utf-8").strip()
             self.assertTrue(g1.isdigit())
             with mock.patch("sys.stdout", buf):
-                rc2 = theme_main(["set", "velvet-chalk", "--app", "shell"], ctx=ctx)
+                rc2 = theme_main(["set", "velvet-dream", "--app", "shell"], ctx=ctx)
             self.assertEqual(rc2, 0)
             g2 = gen_path.read_text(encoding="utf-8").strip()
             self.assertGreater(int(g2), int(g1))
@@ -2054,7 +2054,7 @@ class PhaseBShellAndLintTests(unittest.TestCase):
             # Clean palettes (e.g. classic, dracula) pass lint with exit 0
             buf = io.StringIO()
             with mock.patch("sys.stdout", buf):
-                rc = theme_main(["lint", "--palette", "velvet-chalk", "--palette", "dracula"], ctx=ctx)
+                rc = theme_main(["lint", "--palette", "velvet-dream", "--palette", "dracula"], ctx=ctx)
             self.assertEqual(rc, 0)
             self.assertIn("passed ANSI contrast", buf.getvalue())
 
@@ -2076,11 +2076,11 @@ class PhaseC1ArchitectureAndWorkflowTests(unittest.TestCase):
             _repo, ctx = _make_isolated_env(td)
             buf = io.StringIO()
             with mock.patch("sys.stdout", buf):
-                rc = theme_main(["set", "velvet-chalk", "--app", "terminal"], ctx=ctx)
+                rc = theme_main(["set", "velvet-dream", "--app", "terminal"], ctx=ctx)
             self.assertEqual(rc, 0)
             local, _ = load_local_config(local_config_path(ctx.xdg_config_home))
-            self.assertEqual(local.apps_dict().get("ghostty"), "velvet-chalk")
-            self.assertEqual(local.apps_dict().get("shell"), "velvet-chalk")
+            self.assertEqual(local.apps_dict().get("ghostty"), "velvet-dream")
+            self.assertEqual(local.apps_dict().get("shell"), "velvet-dream")
 
             # Follow terminal clears both ghostty and shell
             with mock.patch("sys.stdout", io.StringIO()):
@@ -2149,7 +2149,7 @@ class PhaseC1ArchitectureAndWorkflowTests(unittest.TestCase):
             # Set main to dracula, then classic, then undo -> back to dracula -> undo -> back to repo seed
             with mock.patch("sys.stdout", io.StringIO()):
                 self.assertEqual(theme_main(["set", "dracula"], ctx=ctx), 0)
-                self.assertEqual(theme_main(["set", "velvet-chalk", "--app", "terminal"], ctx=ctx), 0)
+                self.assertEqual(theme_main(["set", "velvet-dream", "--app", "terminal"], ctx=ctx), 0)
 
             # Explain shows provenance, [terminal] / files / embedded pair
             e_buf = io.StringIO()
@@ -2157,7 +2157,7 @@ class PhaseC1ArchitectureAndWorkflowTests(unittest.TestCase):
                 self.assertEqual(theme_main(["explain"], ctx=ctx), 0)
             e_out = e_buf.getvalue()
             self.assertIn("own theme", e_out)
-            self.assertIn("host bg (dracula) + shell ANSI (velvet-chalk)", e_out)
+            self.assertIn("host bg (dracula) + shell ANSI (velvet-dream)", e_out)
 
             # Undo 1: reverts terminal exception back to dracula everywhere
             u1 = io.StringIO()
@@ -2355,10 +2355,10 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(j1["state"]["historyCount"], 1)
 
                 # 6) Valid token pins terminal group -> classic
-                st2, j2 = _post("/api/apply", {"palette": "velvet-chalk", "scope": "terminal"}, token)
+                st2, j2 = _post("/api/apply", {"palette": "velvet-dream", "scope": "terminal"}, token)
                 self.assertEqual(st2, 200)
-                self.assertEqual(j2["state"]["exceptions"].get("ghostty"), "velvet-chalk")
-                self.assertEqual(j2["state"]["exceptions"].get("shell"), "velvet-chalk")
+                self.assertEqual(j2["state"]["exceptions"].get("ghostty"), "velvet-dream")
+                self.assertEqual(j2["state"]["exceptions"].get("shell"), "velvet-dream")
 
                 # 7) Valid token sets zed -> default (unmanaged)
                 st3, j3 = _post("/api/apply", {"palette": "default", "scope": "zed"}, token)
@@ -2692,7 +2692,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         from theme.targets import collect_status_diagnostics, plan_target_diffs
 
         cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
-        pal = cat.palettes["velvet-chalk"]
+        pal = cat.palettes["velvet-dream"]
         base_dc = (REPO_ROOT / "shell" / ".dircolors").read_text(encoding="utf-8")
         rendered = render_dircolors_sh(
             base_dc,
@@ -2711,7 +2711,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             (repo / "shell").mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO_ROOT / "shell" / ".dircolors", repo / "shell" / ".dircolors")
 
-            out0 = set_theme_action(ctx, "velvet-chalk", apps=("shell",))
+            out0 = set_theme_action(ctx, "velvet-dream", apps=("shell",))
             self.assertTrue(out0.ok)
             self.assertTrue(ctx.dircolors_sh_path.is_file())
 
@@ -2929,7 +2929,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         # Built-in starter looks load cleanly against real repo catalog
         real_cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
         real_looks = load_looks(REPO_ROOT, Path("/nonexistent-xdg"), real_cat)
-        self.assertIn("velvet-chalk", real_looks.looks)
+        self.assertIn("velvet-dream", real_looks.looks)
         self.assertIn("monokai-pro-spectrum-deep", real_looks.looks)
         self.assertIn("nosferatu-ember-deep", real_looks.looks)
         self.assertEqual(real_looks.warnings, ())
@@ -2937,7 +2937,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             (repo / "themes" / "looks").mkdir(parents=True, exist_ok=True)
-            shutil.copy2(REPO_ROOT / "themes" / "looks" / "velvet-chalk.toml", repo / "themes" / "looks" / "velvet-chalk.toml")
+            shutil.copy2(REPO_ROOT / "themes" / "looks" / "velvet-dream.toml", repo / "themes" / "looks" / "velvet-dream.toml")
             (repo / "starship").mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO_ROOT / "starship" / "starship.toml", repo / "starship" / "starship.toml")
             (repo / "shell").mkdir(parents=True, exist_ok=True)
@@ -2969,10 +2969,10 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertNotIn("dracula-deep", [l["id"] for l in pub_state["looks"]])
 
             # 2) Switch to built-in look in 1 atomic call, then Undo restores dracula-deep completely
-            out_use = apply_terminal_action(ctx, look_id="velvet-chalk")
+            out_use = apply_terminal_action(ctx, look_id="velvet-dream")
             self.assertTrue(out_use.ok)
-            self.assertEqual(out_use.effective.terminal_look, "velvet-chalk")
-            self.assertEqual(out_use.effective.per_app["ghostty"], "velvet-chalk")
+            self.assertEqual(out_use.effective.terminal_look, "velvet-dream")
+            self.assertEqual(out_use.effective.per_app["ghostty"], "velvet-dream")
             self.assertEqual(out_use.effective.terminal_bg_shift, 30)
 
             undone = undo_theme_action(ctx)
@@ -2988,9 +2988,9 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(theme_main(["look"], ctx=ctx), 0)
             self.assertIn("dracula-deep", buf.getvalue())
             with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(theme_main(["look", "use", "velvet-chalk"], ctx=ctx), 0)
+                self.assertEqual(theme_main(["look", "use", "velvet-dream"], ctx=ctx), 0)
             _, _, _, eff_cl = load_state(ctx.repo_root, ctx.xdg_config_home)
-            self.assertEqual(eff_cl.terminal_look, "velvet-chalk")
+            self.assertEqual(eff_cl.terminal_look, "velvet-dream")
             self.assertEqual(eff_cl.terminal_bg_shift, 30)
 
             # 4) Studio API: /api/terminal, /api/looks/save, /api/looks/delete
@@ -3017,13 +3017,13 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                         return e.code, json.loads(e.read().decode("utf-8"))
 
             try:
-                st_csrf, _ = _post("/api/terminal", {"palette": "velvet-chalk"}, None)
+                st_csrf, _ = _post("/api/terminal", {"palette": "velvet-dream"}, None)
                 self.assertEqual(st_csrf, 403)
 
                 st_t, j_t = _post(
                     "/api/terminal",
                     {
-                        "palette": "velvet-chalk",
+                        "palette": "velvet-dream",
                         "bgShift": 15,
                         "prompt": {"directory": "bold green"},
                         "dircolors": {"dir": "bold green"},
@@ -3041,7 +3041,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                     "/api/looks/save",
                     {
                         "name": "Green Classic",
-                        "palette": "velvet-chalk",
+                        "palette": "velvet-dream",
                         "bgShift": 15,
                         "prompt": {"directory": "bold green"},
                         "dircolors": {"dir": "bold green"},
@@ -3071,7 +3071,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(j_so["state"]["terminalBgShift"], 15)
 
                 # Refusing to delete built-in repo look
-                st_del_repo, _ = _post("/api/looks/delete", {"id": "velvet-chalk"}, token)
+                st_del_repo, _ = _post("/api/looks/delete", {"id": "velvet-dream"}, token)
                 self.assertEqual(st_del_repo, 400)
 
                 # Deleting private look succeeds and clears active terminalLook
@@ -3113,7 +3113,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         from theme.gallery import load_gallery_tokens
 
         cat, _seed, _local, eff = load_state(REPO_ROOT, Path("/nonexistent-xdg"))
-        html = render_gallery_html(cat, eff, load_gallery_tokens(REPO_ROOT), initial_theme="velvet-chalk")
+        html = render_gallery_html(cat, eff, load_gallery_tokens(REPO_ROOT), initial_theme="velvet-dream")
         for marker in ("btn-new-look", "look-tree-children", "overview-grid", "import-btn", "surface-slots-grid"):
             self.assertIn(marker, html)
 
@@ -3166,7 +3166,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             (repo / "themes" / "looks").mkdir(parents=True, exist_ok=True)
-            shutil.copy2(REPO_ROOT / "themes" / "looks" / "velvet-chalk.toml", repo / "themes" / "looks" / "velvet-chalk.toml")
+            shutil.copy2(REPO_ROOT / "themes" / "looks" / "velvet-dream.toml", repo / "themes" / "looks" / "velvet-dream.toml")
             ctx.which = lambda name, _dirs=(): "/usr/bin/ghostty" if name == "ghostty" else None
 
             out = save_look_action(
@@ -3181,7 +3181,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertEqual(out.effective.surface_roles["cursor"], "red")
             self.assertEqual(out.effective.surface_roles["selection"], "magenta")
 
-            apply_terminal_action(ctx, look_id="velvet-chalk")
+            apply_terminal_action(ctx, look_id="velvet-dream")
             _, _, _, eff_c = load_state(ctx.repo_root, ctx.xdg_config_home)
             self.assertEqual(eff_c.surface_roles["cursor"], "default")
 

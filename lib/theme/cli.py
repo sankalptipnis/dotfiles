@@ -960,7 +960,7 @@ examples:
   theme index --out ~/Desktop/themes.html --no-open  Write gallery HTML to a custom path without opening browser
   theme set dark-modern              Change the main theme (keeps existing app exceptions)
   theme set dark-modern --all        Change the main theme AND clear all app exceptions
-  theme set velvet-chalk --app shell Keep shell on 'velvet-chalk' while other apps follow main
+  theme set velvet-dream --app shell Keep shell on 'velvet-dream' while other apps follow main
   theme follow shell                 Make shell follow the main theme again
   theme follow --all                 Make every app follow the main theme
   theme reset                        Delete ~/.config/dot/theme.toml and follow repo seed
