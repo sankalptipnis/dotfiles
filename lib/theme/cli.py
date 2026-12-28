@@ -6,8 +6,8 @@ import argparse
 import difflib
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
 
 from theme.actions import (
     apply_terminal_action,
@@ -22,17 +22,16 @@ from theme.actions import (
 )
 from theme.config import (
     APP_GROUPS,
-    DEFAULT_PROMPT_ROLES,
     DIRCOLOR_PRESETS,
-    DIRCOLOR_SEGMENTS,
     DIRCOLOR_SEGMENT_IDS,
+    DIRCOLOR_SEGMENTS,
     PROMPT_PRESETS,
-    PROMPT_SEGMENTS,
     PROMPT_SEGMENT_IDS,
+    PROMPT_SEGMENTS,
     PROMPT_TOKENS,
     UNMANAGED_VALUE,
-    VALID_APPS,
     VALID_APP_SET,
+    VALID_APPS,
     ConfigError,
     EffectiveSelection,
     SelectionDoc,
@@ -53,21 +52,19 @@ from theme.config import (
     with_updated_selection,
 )
 from theme.io_safety import FileLock, ThemeIOError, ThemeLockError
-from theme.output import (
-    BOLD as _BOLD,
-    CYAN as _CYAN,
-    DIM as _DIM,
-    GREEN as _GREEN,
-    RED as _RED,
-    YELLOW as _YELLOW,
-    format_palette_swatches as _format_palette_swatches,
-    friendly_source as _friendly_source,
-    print_results as _print_results,
-    print_warnings as _print_warnings,
-    short_path as _short_path,
-    style as _style,
-    use_color as _use_color,
-)
+from theme.output import BOLD as _BOLD
+from theme.output import CYAN as _CYAN
+from theme.output import DIM as _DIM
+from theme.output import GREEN as _GREEN
+from theme.output import RED as _RED
+from theme.output import YELLOW as _YELLOW
+from theme.output import format_palette_swatches as _format_palette_swatches
+from theme.output import friendly_source as _friendly_source
+from theme.output import print_results as _print_results
+from theme.output import print_warnings as _print_warnings
+from theme.output import short_path as _short_path
+from theme.output import style as _style
+from theme.output import use_color as _use_color
 from theme.palettes import PaletteCatalog, PaletteError, lint_catalog, lint_palette
 from theme.renderers import RenderError, render_t3
 from theme.targets import (
@@ -82,11 +79,11 @@ from theme.targets import (
 )
 
 
-def _parse_app_args(raw_apps: Optional[Sequence[str]]) -> Optional[Tuple[str, ...]]:
+def _parse_app_args(raw_apps: Sequence[str] | None) -> tuple[str, ...] | None:
     """Parse repeatable and/or comma-separated app names and groups (`terminal`) in canonical order."""
     if not raw_apps:
         return None
-    chosen: List[str] = []
+    chosen: list[str] = []
     valid_choices = list(VALID_APPS) + sorted(APP_GROUPS.keys())
     for item in raw_apps:
         for part in item.split(","):
@@ -152,10 +149,10 @@ def _cmd_list(ctx: TargetContext, *, show_swatch: bool) -> int:
 
     _render_group("Built-in palettes", repo_ids)
     if priv_ids:
-        print("")
+        print()
         _render_group(f"Private palettes ({_short_path(ctx.xdg_config_home / 'dot' / 'palettes', ctx.home)})", priv_ids)
     if _use_color():
-        print("")
+        print()
         print(_style("  * active main theme   •   run 'theme' to preview interactively, or 'theme set <id>'", _DIM))
     return 0
 
@@ -164,7 +161,7 @@ def _cmd_status(ctx: TargetContext) -> int:
     catalog, seed, _local, effective = _load_state(ctx)
     rows, warnings = collect_status_diagnostics(ctx, effective, catalog)
 
-    def _pal_badge(pid: Optional[str]) -> str:
+    def _pal_badge(pid: str | None) -> str:
         if not pid:
             return _style("none", _DIM)
         pal = catalog.get(pid)
@@ -217,7 +214,7 @@ def _cmd_status(ctx: TargetContext) -> int:
             f"{_style(f'({orig_bg} → {adj} on {gh_pal.id})', _DIM)}"
         )
 
-    print("")
+    print()
     print(_style("Targets", _BOLD))
     hdr = f"  {'APP':<8} {'PALETTE':<36} {'MODE':<16} STATE"
     print(_style(hdr, _DIM))
@@ -247,7 +244,7 @@ def _cmd_status(ctx: TargetContext) -> int:
         print(f"  {_style(f'{app:<8}', _BOLD)} {sw}{pid:<{pad_w}} {src_col} {st_col}")
 
     if warnings:
-        print("")
+        print()
         print(_style("Notes", _BOLD))
         _print_warnings(warnings, indent="  ", home=ctx.home)
     return 0
@@ -282,7 +279,7 @@ def _emit_live_osc_if_tty(
         pass
 
 
-def _cmd_apply(ctx: TargetContext, apps: Optional[Tuple[str, ...]], *, verbose: bool = False) -> int:
+def _cmd_apply(ctx: TargetContext, apps: tuple[str, ...] | None, *, verbose: bool = False) -> int:
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, _seed, _local, effective = _load_state(ctx)
         _print_warnings(effective.warnings, home=ctx.home)
@@ -296,7 +293,7 @@ def _cmd_apply(ctx: TargetContext, apps: Optional[Tuple[str, ...]], *, verbose: 
 def _cmd_set(
     ctx: TargetContext,
     palette_id: str,
-    apps: Optional[Tuple[str, ...]],
+    apps: tuple[str, ...] | None,
     clear_all_exceptions: bool,
 ) -> int:
     outcome = set_theme_action(
@@ -321,7 +318,7 @@ def _cmd_set(
     return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
 
-def _cmd_follow(ctx: TargetContext, apps: Optional[Tuple[str, ...]], follow_all: bool) -> int:
+def _cmd_follow(ctx: TargetContext, apps: tuple[str, ...] | None, follow_all: bool) -> int:
     outcome = follow_theme_action(ctx, apps=apps, follow_all=follow_all, label_prefix="follow")
     label = "all apps" if follow_all else ", ".join(apps or ())
     pal = outcome.catalog.palettes[outcome.effective.main_palette]
@@ -358,10 +355,10 @@ def _cmd_reset(ctx: TargetContext) -> int:
 
 def _cmd_seed(
     ctx: TargetContext,
-    palette_id: Optional[str],
+    palette_id: str | None,
     *,
     from_local: bool,
-    t3_base: Optional[str],
+    t3_base: str | None,
 ) -> int:
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, seed, _local, effective = _load_state(ctx)
@@ -404,7 +401,7 @@ def _cmd_seed(
 
 def _cmd_prompt(
     ctx: TargetContext,
-    action: Optional[str],
+    action: str | None,
     rest: Sequence[str],
 ) -> int:
     if not action or action == "show":
@@ -430,7 +427,7 @@ def _cmd_prompt(
                 sample = f"{spec:<20}"
             tag = _style("custom", _YELLOW) if is_custom else _style("default", _DIM)
             print(f"  {sw} {_style(f'{seg_id:<14}', _BOLD)} {label:<16} {sample} {_style(hx, _DIM)}  {tag}")
-        print("")
+        print()
         tokens_txt = ", ".join(tid for tid, _l, _t in PROMPT_TOKENS)
         print(_style("  Set one: 'theme prompt set directory bold cyan'   •   Reset: 'theme prompt reset'", _DIM))
         print(_style(f"  Colors : {tokens_txt}", _DIM))
@@ -468,7 +465,7 @@ def _cmd_prompt(
 
 def _cmd_dircolors(
     ctx: TargetContext,
-    action: Optional[str],
+    action: str | None,
     rest: Sequence[str],
 ) -> int:
     if not action or action == "show":
@@ -494,7 +491,7 @@ def _cmd_dircolors(
                 sample = f"{spec:<20}"
             tag = _style("custom", _YELLOW) if is_custom else _style("default", _DIM)
             print(f"  {sw} {_style(f'{seg_id:<14}', _BOLD)} {label:<16} {sample} {_style(hx, _DIM)}  {tag}")
-        print("")
+        print()
         tokens_txt = ", ".join(tid for tid, _l, _t in PROMPT_TOKENS)
         print(_style("  Set one: 'theme dircolors set dir bold cyan'   •   Reset: 'theme dircolors reset'", _DIM))
         print(_style(f"  Colors : {tokens_txt}", _DIM))
@@ -530,7 +527,7 @@ def _cmd_dircolors(
     raise ConfigError(f"unknown dircolors subcommand {action!r} (valid: show, set, preset, reset)")
 
 
-def _cmd_terminal_bg(ctx: TargetContext, value: Optional[str]) -> int:
+def _cmd_terminal_bg(ctx: TargetContext, value: str | None) -> int:
     if not value or value == "show":
         catalog, _seed, _local, effective = _load_state(ctx)
         _print_warnings(effective.warnings, home=ctx.home)
@@ -567,11 +564,11 @@ def _cmd_terminal_bg(ctx: TargetContext, value: Optional[str]) -> int:
 
 def _cmd_look(
     ctx: TargetContext,
-    action: Optional[str],
-    target_id: Optional[str],
+    action: str | None,
+    target_id: str | None,
     *,
-    name: Optional[str],
-    description: Optional[str],
+    name: str | None,
+    description: str | None,
 ) -> int:
     from theme.looks import load_looks, slugify_look_name
 
@@ -669,7 +666,7 @@ def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
         return _print_results(results, home=ctx.home, catalog=catalog, effective=effective)
 
 
-def _cmd_pick(ctx: TargetContext, app: Optional[str], no_live: bool) -> int:
+def _cmd_pick(ctx: TargetContext, app: str | None, no_live: bool) -> int:
     from theme.picker import run_picker
 
     return run_picker(ctx, app=app, no_live=no_live)
@@ -677,8 +674,8 @@ def _cmd_pick(ctx: TargetContext, app: Optional[str], no_live: bool) -> int:
 
 def _cmd_verify(
     ctx: TargetContext,
-    file_path: Optional[str],
-    apps: Optional[Tuple[str, ...]],
+    file_path: str | None,
+    apps: tuple[str, ...] | None,
     *,
     with_t3: bool,
     t3_new: bool,
@@ -699,7 +696,7 @@ def _cmd_verify(
 def _cmd_lint(
     ctx: TargetContext,
     *,
-    palette_ids: Optional[Sequence[str]],
+    palette_ids: Sequence[str] | None,
     raw_ansi: bool,
     strict: bool,
 ) -> int:
@@ -757,7 +754,7 @@ def _cmd_lint(
                 )
                 pair_issues.append((host_app, host_pid, shell_pid, p_issues))
             if pair_issues:
-                print("")
+                print()
                 print(_style("Embedded terminal pairs (shell ANSI × host bg)", _BOLD))
                 for host_app, host_pid, sh_pid, p_issues in pair_issues:
                     pair_lbl = f"{host_app}({host_pid}) + shell({sh_pid})"
@@ -776,7 +773,7 @@ def _cmd_lint(
                                 col = _YELLOW
                             print(f"      {_style(issue.severity, col)} [{issue.code}] {issue.message}")
 
-    print("")
+    print()
     if err_count == 0 and warn_count == 0:
         print(_style(f"All {len(ids)} palette(s) passed ANSI contrast & hue checks.", _GREEN, _BOLD))
         return 0
@@ -800,7 +797,7 @@ def _cmd_undo(ctx: TargetContext) -> int:
     return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
 
-def _cmd_diff(ctx: TargetContext, apps: Optional[Tuple[str, ...]]) -> int:
+def _cmd_diff(ctx: TargetContext, apps: tuple[str, ...] | None) -> int:
     catalog, _seed, _local, effective = _load_state(ctx)
     _print_warnings(effective.warnings, home=ctx.home)
     items = plan_target_diffs(ctx, effective, catalog, apps=apps)
@@ -832,7 +829,7 @@ def _cmd_diff(ctx: TargetContext, apps: Optional[Tuple[str, ...]]) -> int:
             sym = _style("✓", _GREEN)
             tag = _style("unchanged", _DIM)
         print(f"  {sym} {it.app:<8} {it.palette_id:<24} {tag}  {_style(p_txt, _DIM)}")
-    print("")
+    print()
     if errors:
         print(_style(f"{changes} pending change(s), {errors} error(s).", _RED, _BOLD))
         return 1
@@ -843,7 +840,7 @@ def _cmd_diff(ctx: TargetContext, apps: Optional[Tuple[str, ...]]) -> int:
     return 0
 
 
-def _cmd_explain(ctx: TargetContext, apps: Optional[Tuple[str, ...]]) -> int:
+def _cmd_explain(ctx: TargetContext, apps: tuple[str, ...] | None) -> int:
     catalog, _seed, _local, effective = _load_state(ctx)
     _print_warnings(effective.warnings, home=ctx.home)
     exps = explain_targets(ctx, effective, catalog, apps=apps)
@@ -868,8 +865,8 @@ def _cmd_import(
     ctx: TargetContext,
     *,
     source_path: str,
-    palette_id: Optional[str],
-    name: Optional[str],
+    palette_id: str | None,
+    name: str | None,
     force: bool,
     dry_run: bool,
 ) -> int:
@@ -907,8 +904,8 @@ def _cmd_import(
 def _cmd_index(
     ctx: TargetContext,
     *,
-    out_path: Optional[str],
-    theme_id: Optional[str],
+    out_path: str | None,
+    theme_id: str | None,
     no_open: bool,
     public_only: bool,
     include_private: bool,
@@ -1123,10 +1120,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(
-    argv: Optional[Sequence[str]] = None,
+    argv: Sequence[str] | None = None,
     *,
-    repo_root: Optional[str] = None,
-    ctx: Optional[TargetContext] = None,
+    repo_root: str | None = None,
+    ctx: TargetContext | None = None,
 ) -> int:
     if ctx is None:
         root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]

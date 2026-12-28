@@ -14,6 +14,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
 from unittest import mock
 
@@ -25,8 +26,9 @@ LIB_DIR = REPO_ROOT / "lib"
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
-from theme.cli import _print_results, main as theme_main  # noqa: E402
-from theme.config import (  # noqa: E402
+from theme.cli import _print_results
+from theme.cli import main as theme_main
+from theme.config import (
     VALID_APPS,
     ConfigError,
     SelectionDoc,
@@ -41,22 +43,21 @@ from theme.config import (  # noqa: E402
     validate_t3_base_id,
     with_updated_selection,
 )
-from theme.io_safety import (  # noqa: E402
+from theme.io_safety import (
     FileLock,
     ThemeIOError,
     ThemeLockError,
     safe_atomic_write,
     strip_jsonc,
 )
-from theme.palettes import (  # noqa: E402
+from theme.palettes import (
     PaletteError,
     contrast_ratio,
     load_catalog,
     parse_palette_file,
     relative_luminance,
 )
-from theme.picker import (  # noqa: E402
-    FOLLOW_MAIN_ROW,
+from theme.picker import (
     PreviewTransaction,
     _clip_ansi,
     _vis_len,
@@ -67,7 +68,7 @@ from theme.picker import (  # noqa: E402
     render_picker_frame,
     run_picker,
 )
-from theme.renderers import (  # noqa: E402
+from theme.renderers import (
     SHIKI_DIFF_RULES,
     SHIKI_GENERAL_RULES,
     T3_BETA_WARN_BYTES,
@@ -86,7 +87,7 @@ from theme.renderers import (  # noqa: E402
     render_zed,
     synthetic_t3_default_base,
 )
-from theme.targets import (  # noqa: E402
+from theme.targets import (
     BAT_MANAGED_HEADER,
     TargetContext,
     apply_effective,
@@ -674,14 +675,13 @@ class TargetsAndCLITests(unittest.TestCase):
             bad_lock = ctx.xdg_state_home / "dot" / "bad.lock"
             bad_lock.parent.mkdir(parents=True, exist_ok=True)
             bad_lock.symlink_to("/tmp/other")
-            with self.assertRaises(ThemeIOError):
-                with FileLock(bad_lock, repo_root=repo):
-                    pass
+            with self.assertRaises(ThemeIOError), FileLock(bad_lock, repo_root=repo):
+                pass
 
-            with FileLock(ctx.lock_path, repo_root=repo):
-                with self.assertRaises(ThemeLockError):
-                    with FileLock(ctx.lock_path, repo_root=repo):
-                        pass
+            with FileLock(ctx.lock_path, repo_root=repo), self.assertRaises(ThemeLockError), FileLock(
+                ctx.lock_path, repo_root=repo
+            ):
+                pass
 
     def test_active_theme_drift_warnings_on_apply_and_status(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -804,7 +804,7 @@ class TargetsAndCLITests(unittest.TestCase):
             ctx.delta_gitconfig_path.parent.mkdir(parents=True, exist_ok=True)
             ctx.delta_gitconfig_path.write_text("# Managed by bin/theme\n[delta]\n\tsyntax-theme = global-theme\n", encoding="utf-8")
             ctx.which = lambda name, _dirs=(): f"/usr/bin/{name}" if name in ("bat", "delta", "git") else None
-            git_calls: List[List[str]] = []
+            git_calls: list[list[str]] = []
 
             def _fake_git(argv: Sequence[str], rc: int, out: str) -> subprocess.CompletedProcess:
                 git_calls.append(list(argv))
@@ -823,7 +823,12 @@ class TargetsAndCLITests(unittest.TestCase):
         bash = shutil.which("bash")
         if not bash:
             self.skipTest("bash unavailable")
-        res = subprocess.run([bash, "-n", str(REPO_ROOT / "shell" / ".palette.sh")], capture_output=True, text=True)
+        res = subprocess.run(
+            [bash, "-n", str(REPO_ROOT / "shell" / ".palette.sh")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_cli_workflows_set_follow_reset_seed_and_typos(self) -> None:
@@ -1231,7 +1236,7 @@ class TabbedPickerTests(unittest.TestCase):
             # 2) Stage zed=blume with Space, switch to t3, hover monokai-pro-spectrum (unstaged),
             #    switch to sublime -> t3 rolls back to original while zed stays previewed as blume!
             #    Then switch to t3, pick end (monokai-pro-spectrum), press Enter -> BOTH zed & t3 saved!
-            observed_mid: Dict[str, bytes] = {}
+            observed_mid: dict[str, bytes] = {}
             seq_multi = [
                 "tab:4", "down", "select",        # zed -> blume (staged)
                 "tab:7", "end", None,             # hover t3 -> monokai-pro-spectrum (live preview)
@@ -1240,7 +1245,7 @@ class TabbedPickerTests(unittest.TestCase):
             ]
             idx_box = {"i": 0}
 
-            def _read_multi(_fd: int, _to: Optional[float]) -> Optional[str]:
+            def _read_multi(_fd: int, _to: float | None) -> str | None:
                 i = idx_box["i"]
                 if i == 7:
                     # Right after switching to tab:5: t3 must be rolled back, zed must stay blume!
@@ -1250,17 +1255,19 @@ class TabbedPickerTests(unittest.TestCase):
                 return seq_multi[i] if i < len(seq_multi) else "cancel"
 
             tick2 = iter([0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0])
-            with mock.patch("sys.stdout", io.StringIO()):
-                with mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(tick2, 10.0)):
-                    self.assertEqual(
-                        run_picker(
-                            ctx,
-                            stdout=io.StringIO(),
-                            env={"TERM": "xterm-256color"},
-                            read_key_fn=_read_multi,
-                        ),
-                        0,
-                    )
+            with (
+                mock.patch("sys.stdout", io.StringIO()),
+                mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(tick2, 10.0)),
+            ):
+                self.assertEqual(
+                    run_picker(
+                        ctx,
+                        stdout=io.StringIO(),
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=_read_multi,
+                    ),
+                    0,
+                )
             self.assertNotEqual(observed_mid["zed"], orig_zed)
             self.assertEqual(observed_mid["t3"], orig_t3)
             d_multi, _ = load_local_config(local_config_path(ctx.xdg_config_home))
@@ -1277,17 +1284,19 @@ class TabbedPickerTests(unittest.TestCase):
             cap_out = io.StringIO()
             keys_live_commit = iter(["tab:7", "down", None, "enter"])
             tick3 = iter([0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 2.0])
-            with mock.patch("sys.stdout", cap_out):
-                with mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(tick3, 10.0)):
-                    self.assertEqual(
-                        run_picker(
-                            ctx,
-                            stdout=io.StringIO(),
-                            env={"TERM": "xterm-256color"},
-                            read_key_fn=lambda _fd, _to: next(keys_live_commit, "cancel"),
-                        ),
-                        0,
-                    )
+            with (
+                mock.patch("sys.stdout", cap_out),
+                mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(tick3, 10.0)),
+            ):
+                self.assertEqual(
+                    run_picker(
+                        ctx,
+                        stdout=io.StringIO(),
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: next(keys_live_commit, "cancel"),
+                    ),
+                    0,
+                )
             self.assertIn("Updated", cap_out.getvalue())
             self.assertIn("t3", cap_out.getvalue())
             self.assertNotIn("unchanged", cap_out.getvalue())
@@ -1498,15 +1507,17 @@ class TabbedPickerTests(unittest.TestCase):
             ticks_fail = iter([0.0, 0.0, 0.5, 0.5, 1.0])
             tty_out = io.StringIO()
             err_buf = io.StringIO()
-            with mock.patch("theme.picker.save_local_config", side_effect=ThemeIOError("disk full")):
-                with mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(ticks_fail, 5.0)):
-                    with mock.patch("sys.stderr", err_buf):
-                        rc = run_picker(
-                            ctx,
-                            stdout=tty_out,
-                            env={"TERM": "xterm-256color"},
-                            read_key_fn=lambda _fd, _to: next(keys_fail, "cancel"),
-                        )
+            with (
+                mock.patch("theme.picker.save_local_config", side_effect=ThemeIOError("disk full")),
+                mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(ticks_fail, 5.0)),
+                mock.patch("sys.stderr", err_buf),
+            ):
+                rc = run_picker(
+                    ctx,
+                    stdout=tty_out,
+                    env={"TERM": "xterm-256color"},
+                    read_key_fn=lambda _fd, _to: next(keys_fail, "cancel"),
+                )
             self.assertEqual(rc, 1)
             self.assertIn("disk full", err_buf.getvalue())
             self.assertEqual(ctx.zed_theme_path.read_bytes(), orig_zed2)
@@ -1547,14 +1558,16 @@ class TabbedPickerTests(unittest.TestCase):
             keys_t3 = iter(["down", None, "enter"])
             ticks_t3 = iter([0.0, 0.0, 0.5, 0.5, 1.0])
             out_t3 = io.StringIO()
-            with mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(ticks_t3, 5.0)):
-                with mock.patch("sys.stdout", out_t3):
-                    rc_t3 = run_picker(
-                        ctx,
-                        stdout=io.StringIO(),
-                        env={"TERM": "xterm-256color"},
-                        read_key_fn=lambda _fd, _to: next(keys_t3, "cancel"),
-                    )
+            with (
+                mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(ticks_t3, 5.0)),
+                mock.patch("sys.stdout", out_t3),
+            ):
+                rc_t3 = run_picker(
+                    ctx,
+                    stdout=io.StringIO(),
+                    env={"TERM": "xterm-256color"},
+                    read_key_fn=lambda _fd, _to: next(keys_t3, "cancel"),
+                )
             self.assertEqual(rc_t3, 0)
             self.assertIn("Shell (apply_palette)", out_t3.getvalue())
 
@@ -1576,12 +1589,12 @@ class VerifyCommandTests(unittest.TestCase):
             self.assertIn("exec ", script)
             bash = shutil.which("bash")
             if bash:
-                res = subprocess.run([bash, "-n"], input=script, text=True, capture_output=True)
+                res = subprocess.run([bash, "-n"], input=script, text=True, capture_output=True, check=False)
                 self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_verify_launches_new_windows_ghostty_and_t3_sandbox_lifecycle(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            repo, ctx = _make_isolated_env(td)
+            _repo, ctx = _make_isolated_env(td)
             ctx.t3_userdata_dir.mkdir(parents=True)
             ctx.t3_settings_path.write_text(
                 json.dumps(
@@ -1597,7 +1610,7 @@ class VerifyCommandTests(unittest.TestCase):
             (app_dir / "Ghostty.app").mkdir(parents=True, exist_ok=True)
             ctx.app_dirs = (app_dir,)
 
-            spawned: List[List[str]] = []
+            spawned: list[list[str]] = []
             ctx.spawn_cmd = lambda argv: spawned.append(list(argv))
             ctx.which = (
                 lambda name, _dirs=(): f"/usr/local/bin/{name}"
@@ -1605,9 +1618,9 @@ class VerifyCommandTests(unittest.TestCase):
                 else None
             )
 
-            t3_calls: List[List[str]] = []
+            t3_calls: list[list[str]] = []
             sandbox_registered = {"added": False}
-            threads_state: List[Dict[str, object]] = []
+            threads_state: list[dict[str, object]] = []
 
             def _cp(rc: int, out: str = "", err: str = "") -> subprocess.CompletedProcess:
                 return subprocess.CompletedProcess([], rc, out, err)
@@ -1705,7 +1718,7 @@ class VerifyCommandTests(unittest.TestCase):
             _repo, ctx = _make_isolated_env(td)
             ctx.os_name = "linux"
             ctx.which = lambda name, _dirs=(): f"/usr/bin/{name}" if name in ("bat", "delta") else None
-            ran: List[List[str]] = []
+            ran: list[list[str]] = []
 
             def fake_run(argv: Sequence[str]) -> subprocess.CompletedProcess:
                 ran.append(list(argv))
@@ -1746,7 +1759,7 @@ class GalleryIndexTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            spawned: List[List[str]] = []
+            spawned: list[list[str]] = []
             ctx.spawn_cmd = lambda argv: spawned.append(list(argv))
 
             buf = io.StringIO()
@@ -1761,7 +1774,7 @@ class GalleryIndexTests(unittest.TestCase):
 
             content = out_file.read_text(encoding="utf-8")
             self.assertNotIn("<iframe", content)
-            m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', content, re.S)
+            m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', content, re.DOTALL)
             self.assertIsNotNone(m)
             data = json.loads(m.group(1))
             pal_ids = [p["id"] for p in data["palettes"]]
@@ -1781,7 +1794,7 @@ class GalleryIndexTests(unittest.TestCase):
     def test_index_custom_out_theme_no_open_and_safety_guards(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
-            spawned: List[List[str]] = []
+            spawned: list[list[str]] = []
             ctx.spawn_cmd = lambda argv: spawned.append(list(argv))
 
             custom_out = Path(td) / "my-gallery.html"
@@ -1916,9 +1929,11 @@ class PhaseASafetyAndSyncTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             _repo, ctx = _make_isolated_env(td)
             tty_buf = _FakeTTY()
-            with mock.patch.dict(os.environ, {"TERM": "xterm-256color"}, clear=True):
-                with mock.patch("sys.stdout", tty_buf):
-                    rc = theme_main(["set", "panda-syntax", "--app", "shell"], ctx=ctx)
+            with (
+                mock.patch.dict(os.environ, {"TERM": "xterm-256color"}, clear=True),
+                mock.patch("sys.stdout", tty_buf),
+            ):
+                rc = theme_main(["set", "panda-syntax", "--app", "shell"], ctx=ctx)
             self.assertEqual(rc, 0)
             # OSC 4 palette sequence emitted directly to TTY
             self.assertIn("\x1b]4;0;", tty_buf.getvalue())
@@ -2047,7 +2062,7 @@ class PhaseBShellAndLintTests(unittest.TestCase):
             with mock.patch("sys.stdout", buf):
                 rc = theme_main(["index", "--out", str(out), "--no-open"], ctx=ctx)
             self.assertEqual(rc, 0)
-            m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', out.read_text(encoding="utf-8"), re.S)
+            m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', out.read_text(encoding="utf-8"), re.DOTALL)
             self.assertIsNotNone(m)
             data = json.loads(m.group(1))
             self.assertEqual([s["id"] for s in data["shellSchemes"]], ["live", "calm", "balanced"])
@@ -2285,6 +2300,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
     def test_studio_server_csrf_apply_undo_and_shutdown(self) -> None:
         import http.client
         import threading
+
         from theme.studio import StudioHTTPServer
         from theme.targets import TargetResult
 
@@ -2314,14 +2330,14 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertIn("theme-search", body)
                 self.assertIn("compare-sel", body)
                 self.assertIn('id="dock"', body)
-                m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', body, re.S)
+                m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', body, re.DOTALL)
                 self.assertIsNotNone(m)
                 data = json.loads(m.group(1))
                 self.assertTrue(data["studio"]["live"])
                 token = data["studio"]["token"]
                 self.assertEqual(token, srv.token)
 
-                def _post(path: str, payload: dict, tok: Optional[str]) -> Tuple[int, dict]:
+                def _post(path: str, payload: dict, tok: str | None) -> tuple[int, dict]:
                     c = http.client.HTTPConnection(host, port, timeout=5)
                     try:
                         hdrs = {"Content-Type": "application/json"}
@@ -2416,7 +2432,11 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 srv.server_close()
 
     def test_studio_public_mode_redacts_private_selections_and_undo_preserves_history_on_save_error(self) -> None:
-        from theme.actions import build_state_payload, set_theme_action, undo_theme_action
+        from theme.actions import (
+            build_state_payload,
+            set_theme_action,
+            undo_theme_action,
+        )
         from theme.config import peek_history
 
         with tempfile.TemporaryDirectory() as td:
@@ -2436,9 +2456,11 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             # If restoring config fails during undo, history MUST NOT be popped!
             before_n = len(peek_history(ctx.xdg_state_home))
             self.assertGreaterEqual(before_n, 1)
-            with mock.patch("theme.actions.reset_local_config", side_effect=ThemeIOError("disk readonly")):
-                with self.assertRaises(ThemeIOError):
-                    undo_theme_action(ctx)
+            with (
+                mock.patch("theme.actions.reset_local_config", side_effect=ThemeIOError("disk readonly")),
+                self.assertRaises(ThemeIOError),
+            ):
+                undo_theme_action(ctx)
             self.assertEqual(len(peek_history(ctx.xdg_state_home)), before_n)
 
             # Public-mode undo MUST redact private palette IDs from outcome.message as well as state!
@@ -2480,7 +2502,11 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
 
     def test_loop3_css_contracts_template_safety_and_accent_contrast(self) -> None:
         from theme.config import load_state
-        from theme.gallery import _safe_accent_fg, load_gallery_tokens, render_gallery_html
+        from theme.gallery import (
+            _safe_accent_fg,
+            load_gallery_tokens,
+            render_gallery_html,
+        )
         from theme.palettes import contrast_ratio
 
         # 1) Mid-gray accent #777777 picks #000000 (>= 4.5:1)
@@ -2509,7 +2535,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             )
             cat, _seed, _loc, eff = load_state(ctx.repo_root, ctx.xdg_config_home)
             html_out = render_gallery_html(cat, eff, load_gallery_tokens(ctx.repo_root), initial_theme="marker-test")
-            m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', html_out, re.S)
+            m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', html_out, re.DOTALL)
             self.assertIsNotNone(m)
             parsed = json.loads(m.group(1))
             mt = next(p for p in parsed["palettes"] if p["id"] == "marker-test")
@@ -2606,6 +2632,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         import threading
         import urllib.error
         import urllib.request
+
         from theme.studio import StudioHTTPServer
 
         with tempfile.TemporaryDirectory() as td:
@@ -2633,7 +2660,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             base = srv.url
             token = srv.token
 
-            def _post(path: str, payload: dict, tok: Optional[str]) -> Tuple[int, dict]:
+            def _post(path: str, payload: dict, tok: str | None) -> tuple[int, dict]:
                 req = urllib.request.Request(
                     base + path.lstrip("/"),
                     data=json.dumps(payload).encode("utf-8"),
@@ -2653,7 +2680,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 # HTML includes prompt metadata + promptTokens
                 with urllib.request.urlopen(base, timeout=3) as resp:
                     html_body = resp.read().decode("utf-8")
-                m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', html_body, re.S)
+                m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', html_body, re.DOTALL)
                 self.assertIsNotNone(m)
                 gdata = json.loads(m.group(1))
                 self.assertIn("prompt", gdata)
@@ -2692,7 +2719,12 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         import threading
         import urllib.error
         import urllib.request
-        from theme.actions import set_dircolors_action, set_theme_action, undo_theme_action
+
+        from theme.actions import (
+            set_dircolors_action,
+            set_theme_action,
+            undo_theme_action,
+        )
         from theme.config import DEFAULT_DIRCOLOR_ROLES, load_state, local_config_path
         from theme.renderers import render_dircolors_sh
         from theme.studio import StudioHTTPServer
@@ -2763,7 +2795,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             base = srv.url
             token = srv.token
 
-            def _post(path: str, payload: dict, tok: Optional[str]) -> Tuple[int, dict]:
+            def _post(path: str, payload: dict, tok: str | None) -> tuple[int, dict]:
                 req = urllib.request.Request(
                     base + path.lstrip("/"),
                     data=json.dumps(payload).encode("utf-8"),
@@ -2806,6 +2838,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         import threading
         import urllib.error
         import urllib.request
+
         from theme.actions import set_terminal_bg_action, undo_theme_action
         from theme.config import adjust_terminal_bg, load_state, local_config_path
         from theme.renderers import (
@@ -2884,7 +2917,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             base = srv.url
             token = srv.token
 
-            def _post(path: str, payload: dict, tok: Optional[str]) -> Tuple[int, dict]:
+            def _post(path: str, payload: dict, tok: str | None) -> tuple[int, dict]:
                 req = urllib.request.Request(
                     base + path.lstrip("/"),
                     data=json.dumps(payload).encode("utf-8"),
@@ -2922,6 +2955,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         import threading
         import urllib.error
         import urllib.request
+
         from theme.actions import (
             apply_terminal_action,
             build_state_payload,
@@ -3007,7 +3041,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             base = srv.url
             token = srv.token
 
-            def _post(path: str, payload: dict, tok: Optional[str]) -> Tuple[int, dict]:
+            def _post(path: str, payload: dict, tok: str | None) -> tuple[int, dict]:
                 req = urllib.request.Request(
                     base + path.lstrip("/"),
                     data=json.dumps(payload).encode("utf-8"),
@@ -3130,9 +3164,18 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertIn(marker, html)
 
     def test_terminal_surface_overrides_across_renderers_looks_and_undo(self) -> None:
-        from theme.actions import apply_terminal_action, save_look_action, undo_theme_action
+        from theme.actions import (
+            apply_terminal_action,
+            save_look_action,
+            undo_theme_action,
+        )
         from theme.config import load_state, resolve_surface_colors
-        from theme.renderers import render_ghostty, render_t3, render_vscode_theme, render_zed
+        from theme.renderers import (
+            render_ghostty,
+            render_t3,
+            render_vscode_theme,
+            render_zed,
+        )
 
         cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
         pal = cat.palettes["panda-syntax"]

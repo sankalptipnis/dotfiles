@@ -10,12 +10,12 @@ from __future__ import annotations
 import json
 import plistlib
 import re
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any
 
 from theme.io_safety import safe_atomic_write, strip_jsonc
 from theme.palettes import (
-    ANSI_KEYS,
     SLUG_RE,
     SYNTAX_KEYS,
     UI_KEYS,
@@ -36,7 +36,7 @@ class ImportError_(ValueError):
 _HEX_ANY_RE = re.compile(r"^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$")
 
 
-def _norm_hex(val: Any) -> Optional[str]:
+def _norm_hex(val: Any) -> str | None:
     if not isinstance(val, str):
         return None
     m = _HEX_ANY_RE.fullmatch(val.strip())
@@ -49,9 +49,9 @@ def _blend(hex_a: str, hex_b: str, weight_b: float) -> str:
     ra, ga, ba = hex_to_rgb(hex_a)
     rb, gb, bb = hex_to_rgb(hex_b)
     w = max(0.0, min(1.0, weight_b))
-    r = int(round(ra * (1.0 - w) + rb * w))
-    g = int(round(ga * (1.0 - w) + gb * w))
-    b = int(round(ba * (1.0 - w) + bb * w))
+    r = round(ra * (1.0 - w) + rb * w)
+    g = round(ga * (1.0 - w) + gb * w)
+    b = round(ba * (1.0 - w) + bb * w)
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
@@ -69,10 +69,10 @@ def slugify(text: str) -> str:
 
 
 def _complete_palette_tables(
-    ui_in: Mapping[str, Optional[str]],
-    syn_in: Mapping[str, Optional[str]],
-    ansi_in: Mapping[str, Optional[str]],
-) -> Tuple[Dict[str, str], Dict[str, str], Dict[str, str]]:
+    ui_in: Mapping[str, str | None],
+    syn_in: Mapping[str, str | None],
+    ansi_in: Mapping[str, str | None],
+) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
     """Fill any missing UI/syntax/ANSI keys coherently from whatever the source provided."""
     bg = ui_in.get("bg") or ansi_in.get("c0") or "#1E1E1E"
     fg = ui_in.get("fg") or ansi_in.get("c7") or "#E6E6E6"
@@ -89,7 +89,7 @@ def _complete_palette_tables(
         "c7": fg,
         "c8": ui_in.get("fg_subtle") or _blend(bg, fg, 0.42),
     }
-    ansi: Dict[str, str] = {}
+    ansi: dict[str, str] = {}
     for i in range(9):
         k = f"c{i}"
         ansi[k] = ansi_in.get(k) or ansi_defaults[k]
@@ -100,7 +100,7 @@ def _complete_palette_tables(
     ansi["c15"] = ansi_in.get("c15") or "#FFFFFF"
 
     accent = ui_in.get("accent") or ansi["c4"]
-    ui: Dict[str, str] = {
+    ui: dict[str, str] = {
         "bg": bg,
         "bg_chrome": ui_in.get("bg_chrome") or _blend(bg, "#000000", 0.24),
         "bg_surface": ui_in.get("bg_surface") or _blend(bg, fg, 0.06),
@@ -116,7 +116,7 @@ def _complete_palette_tables(
         "cursor": ui_in.get("cursor") or accent,
     }
 
-    syntax: Dict[str, str] = {
+    syntax: dict[str, str] = {
         "comment": syn_in.get("comment") or ui["fg_subtle"],
         "keyword": syn_in.get("keyword") or ansi["c5"],
         "operator": syn_in.get("operator") or ui["fg_muted"],
@@ -141,20 +141,20 @@ def _complete_palette_tables(
 # ─── Format Parsers ──────────────────────────────────────────────────────────
 
 
-def _parse_itermcolors(path: Path) -> Tuple[str, Dict[str, str], Dict[str, str], Dict[str, str]]:
+def _parse_itermcolors(path: Path) -> tuple[str, dict[str, str], dict[str, str], dict[str, str]]:
     with path.open("rb") as fh:
         plist = plistlib.load(fh)
     if not isinstance(plist, dict):
         raise ImportError_(f"{path}: .itermcolors must be a plist dictionary")
 
-    def _entry(key: str) -> Optional[str]:
+    def _entry(key: str) -> str | None:
         d = plist.get(key)
         if not isinstance(d, dict):
             return None
         try:
-            r = int(round(max(0.0, min(1.0, float(d["Red Component"]))) * 255))
-            g = int(round(max(0.0, min(1.0, float(d["Green Component"]))) * 255))
-            b = int(round(max(0.0, min(1.0, float(d["Blue Component"]))) * 255))
+            r = round(max(0.0, min(1.0, float(d["Red Component"]))) * 255)
+            g = round(max(0.0, min(1.0, float(d["Green Component"]))) * 255)
+            b = round(max(0.0, min(1.0, float(d["Blue Component"]))) * 255)
             return f"#{r:02X}{g:02X}{b:02X}"
         except (KeyError, TypeError, ValueError):
             return None
@@ -171,12 +171,11 @@ def _parse_itermcolors(path: Path) -> Tuple[str, Dict[str, str], Dict[str, str],
     return path.stem.replace("_", " "), ui, syn, ansi
 
 
-def _parse_ghostty(path: Path) -> Tuple[str, Dict[str, str], Dict[str, str], Dict[str, str]]:
-    ansi_in: Dict[str, Optional[str]] = {}
-    ui_in: Dict[str, Optional[str]] = {}
+def _parse_ghostty(path: Path) -> tuple[str, dict[str, str], dict[str, str], dict[str, str]]:
+    ansi_in: dict[str, str | None] = {}
+    ui_in: dict[str, str | None] = {}
     found_any = False
     for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw_line.split("#", 1)[0].strip() if not raw_line.strip().startswith("#") else ""
         if "=" not in raw_line or raw_line.strip().startswith("#"):
             continue
         k, v = raw_line.split("=", 1)
@@ -218,7 +217,7 @@ def _parse_ghostty(path: Path) -> Tuple[str, Dict[str, str], Dict[str, str], Dic
     return path.stem.replace("-", " ").title(), ui, syn, ansi
 
 
-def _parse_zed_json(doc: Mapping[str, Any], path: Path) -> Tuple[str, Dict[str, str], Dict[str, str], Dict[str, str]]:
+def _parse_zed_json(doc: Mapping[str, Any], path: Path) -> tuple[str, dict[str, str], dict[str, str], dict[str, str]]:
     themes = doc.get("themes")
     if not isinstance(themes, list) or not themes:
         raise ImportError_(f"{path}: Zed theme JSON has empty 'themes' list")
@@ -228,10 +227,10 @@ def _parse_zed_json(doc: Mapping[str, Any], path: Path) -> Tuple[str, Dict[str, 
     st = theme["style"]
     syn_map = st.get("syntax") if isinstance(st.get("syntax"), dict) else {}
 
-    def _s(k: str) -> Optional[str]:
+    def _s(k: str) -> str | None:
         return _norm_hex(st.get(k))
 
-    def _syn(k: str) -> Optional[str]:
+    def _syn(k: str) -> str | None:
         entry = syn_map.get(k)
         if isinstance(entry, dict):
             return _norm_hex(entry.get("color"))
@@ -287,18 +286,18 @@ def _parse_zed_json(doc: Mapping[str, Any], path: Path) -> Tuple[str, Dict[str, 
     return name, ui, syn, ansi
 
 
-def _parse_vscode_json(doc: Mapping[str, Any], path: Path) -> Tuple[str, Dict[str, str], Dict[str, str], Dict[str, str]]:
+def _parse_vscode_json(doc: Mapping[str, Any], path: Path) -> tuple[str, dict[str, str], dict[str, str], dict[str, str]]:
     colors = doc.get("colors") if isinstance(doc.get("colors"), dict) else {}
     tokens = doc.get("tokenColors") if isinstance(doc.get("tokenColors"), list) else []
 
-    def _c(*keys: str) -> Optional[str]:
+    def _c(*keys: str) -> str | None:
         for k in keys:
             hx = _norm_hex(colors.get(k))
             if hx:
                 return hx
         return None
 
-    scope_fg: Dict[str, str] = {}
+    scope_fg: dict[str, str] = {}
     for rule in tokens:
         if not isinstance(rule, dict):
             continue
@@ -318,7 +317,7 @@ def _parse_vscode_json(doc: Mapping[str, Any], path: Path) -> Tuple[str, Dict[st
         for sc in scope_list:
             scope_fg.setdefault(sc, fg)
 
-    def _tok(*prefixes: str) -> Optional[str]:
+    def _tok(*prefixes: str) -> str | None:
         for pref in prefixes:
             if pref in scope_fg:
                 return scope_fg[pref]
@@ -410,11 +409,11 @@ def import_palette_file(
     *,
     xdg_config_home: Path,
     repo_root: Path,
-    palette_id: Optional[str] = None,
-    name: Optional[str] = None,
+    palette_id: str | None = None,
+    name: str | None = None,
     force: bool = False,
     dry_run: bool = False,
-) -> Tuple[Palette, Path, str, List[LintIssue]]:
+) -> tuple[Palette, Path, str, list[LintIssue]]:
     """Parse `source_path`, validate as Palette, lint it, and write to `~/.config/dot/palettes/<id>.toml`."""
     if not source_path.is_file():
         raise ImportError_(f"source theme file not found: {source_path}")

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple, Union
 
 from theme.config import EffectiveSelection
 from theme.palettes import Palette, PaletteCatalog, hex_to_rgb
@@ -35,7 +35,7 @@ def style(text: str, *codes: str, stream=None) -> str:
     return "".join(codes) + text + RST
 
 
-def short_path(path: Union[Path, str], home: Path) -> str:
+def short_path(path: Path | str, home: Path) -> str:
     p_str = str(path)
     h_str = str(home)
     if p_str == h_str:
@@ -78,7 +78,7 @@ def friendly_source(src: str) -> str:
     }.get(src, src)
 
 
-def print_warnings(warnings: Sequence[str], *, indent: str = "", home: Optional[Path] = None) -> None:
+def print_warnings(warnings: Sequence[str], *, indent: str = "", home: Path | None = None) -> None:
     use_err_color = use_color(sys.stderr)
     h_str = str(home if home is not None else Path.home())
     for w in warnings:
@@ -90,10 +90,10 @@ def print_warnings(warnings: Sequence[str], *, indent: str = "", home: Optional[
 def _classify_result(
     r: TargetResult,
     *,
-    effective: Optional[EffectiveSelection],
+    effective: EffectiveSelection | None,
     multi_target: bool,
     home: Path,
-) -> Tuple[str, str]:
+) -> tuple[str, str]:
     """Return `(kind, reason_text)` where `kind` is one of:
     'inactive' | 'applied' | 'exception' | 'same' | 'skipped' | 'error'.
     """
@@ -119,9 +119,9 @@ def _classify_result(
 def print_results(
     results: Sequence[TargetResult],
     *,
-    home: Optional[Path] = None,
-    catalog: Optional[PaletteCatalog] = None,
-    effective: Optional[EffectiveSelection] = None,
+    home: Path | None = None,
+    catalog: PaletteCatalog | None = None,
+    effective: EffectiveSelection | None = None,
     verbose: bool = False,
 ) -> int:
     had_error = False
@@ -166,7 +166,7 @@ def print_results(
             for hint in r.hints:
                 print(f"      {style('→', CYAN)} {style(hint, DIM)}")
 
-        summary_parts: List[str] = []
+        summary_parts: list[str] = []
         if counts["applied"]:
             summary_parts.append(style(f"{counts['applied']} updated", GREEN))
         if counts["unchanged"]:
@@ -179,16 +179,16 @@ def print_results(
             print(f"\n  {', '.join(summary_parts)}")
         return 1 if had_error else 0
 
-    applied_apps: List[str] = []
-    inactive_rows: List[Tuple[str, str]] = []
-    exc_items: List[Tuple[str, str]] = []
-    same_groups: List[Tuple[str, List[str]]] = []
-    skip_groups: List[Tuple[str, List[str]]] = []
-    error_rows: List[Tuple[str, str]] = []
-    all_warnings: List[str] = []
-    all_hints: List[str] = []
+    applied_apps: list[str] = []
+    inactive_rows: list[tuple[str, str]] = []
+    exc_items: list[tuple[str, str]] = []
+    same_groups: list[tuple[str, list[str]]] = []
+    skip_groups: list[tuple[str, list[str]]] = []
+    error_rows: list[tuple[str, str]] = []
+    all_warnings: list[str] = []
+    all_hints: list[str] = []
 
-    def _add_group(groups: List[Tuple[str, List[str]]], key: str, app_name: str) -> None:
+    def _add_group(groups: list[tuple[str, list[str]]], key: str, app_name: str) -> None:
         for k, apps_list in groups:
             if k == key:
                 apps_list.append(app_name)

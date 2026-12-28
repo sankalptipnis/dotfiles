@@ -16,7 +16,7 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 from urllib.parse import urlparse
 
 from theme.actions import (
@@ -36,8 +36,8 @@ from theme.actions import (
 )
 from theme.config import VALID_APPS, ConfigError, load_state
 from theme.gallery import _open_in_browser, load_gallery_tokens, render_gallery_html
-from theme.looks import slugify_look_name
 from theme.io_safety import ThemeIOError, ThemeLockError
+from theme.looks import slugify_look_name
 from theme.output import BOLD, CYAN, DIM, GREEN, YELLOW, print_warnings, style
 from theme.palettes import PaletteError
 from theme.shell_specimen import BALANCED_SCHEME, CALM_SCHEME, load_live_shell_scheme
@@ -56,7 +56,7 @@ class StudioHTTPServer(ThreadingHTTPServer):
         ctx: TargetContext,
         *,
         port: int = 0,
-        initial_theme: Optional[str] = None,
+        initial_theme: str | None = None,
         public_only: bool = False,
         idle_timeout_s: float = DEFAULT_IDLE_TIMEOUT_SECONDS,
     ) -> None:
@@ -105,7 +105,7 @@ class StudioHTTPServer(ThreadingHTTPServer):
             self._shutdown_requested = True
 
 
-def _outcome_json(ctx: TargetContext, outcome: ActionOutcome, *, public_only: bool) -> Dict[str, Any]:
+def _outcome_json(ctx: TargetContext, outcome: ActionOutcome, *, public_only: bool) -> dict[str, Any]:
     return {
         "ok": outcome.ok,
         "message": outcome.message,
@@ -121,14 +121,14 @@ def _outcome_json(ctx: TargetContext, outcome: ActionOutcome, *, public_only: bo
 class _StudioRequestHandler(BaseHTTPRequestHandler):
     server: StudioHTTPServer  # type: ignore[assignment]
 
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+    def log_message(self, format: str, *args: Any) -> None:
         return
 
-    def _allowed_hosts(self) -> Tuple[str, ...]:
+    def _allowed_hosts(self) -> tuple[str, ...]:
         port = self.server.server_address[1]
         return (f"127.0.0.1:{port}", f"localhost:{port}")
 
-    def _check_host_and_origin(self, *, require_token: bool) -> Optional[str]:
+    def _check_host_and_origin(self, *, require_token: bool) -> str | None:
         host = (self.headers.get("Host") or "").strip().lower()
         if host not in self._allowed_hosts():
             return "invalid Host header"
@@ -143,7 +143,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                 return "missing or invalid X-Dot-Token"
         return None
 
-    def _send_json(self, status: int, data: Dict[str, Any]) -> None:
+    def _send_json(self, status: int, data: dict[str, Any]) -> None:
         raw = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -152,7 +152,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _read_json_body(self) -> Dict[str, Any]:
+    def _read_json_body(self) -> dict[str, Any]:
         try:
             length = int(self.headers.get("Content-Length") or "0")
         except ValueError as exc:
@@ -162,10 +162,10 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length > 0 else b"{}"
         parsed = json.loads(raw.decode("utf-8"))
         if not isinstance(parsed, dict):
-            raise ValueError("JSON body must be an object")
+            raise TypeError("JSON body must be an object")
         return parsed
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         self.server.touch()
         err = self._check_host_and_origin(require_token=False)
         if err:
@@ -200,7 +200,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                     shell_schemes=[live_scheme, CALM_SCHEME, BALANCED_SCHEME],
                     studio_config=studio_cfg,
                 )
-            except Exception as exc:
+            except (OSError, ValueError, RuntimeError, LookupError) as exc:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
                 return
             raw = page.encode("utf-8")
@@ -231,13 +231,13 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         ),
                     },
                 )
-            except Exception as exc:
+            except (OSError, ValueError, RuntimeError, LookupError) as exc:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         self.server.touch()
         err = self._check_host_and_origin(require_token=True)
         if err:
@@ -287,7 +287,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         HTTPStatus.OK,
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
-                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
@@ -328,7 +328,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         HTTPStatus.OK,
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
-                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
@@ -369,7 +369,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         HTTPStatus.OK,
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
-                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
@@ -396,7 +396,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         HTTPStatus.OK,
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
-                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
@@ -436,7 +436,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         HTTPStatus.OK,
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
-                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
@@ -479,7 +479,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                     if not self.server.public_only:
                         resp_payload["savedLookId"] = saved_id
                     self._send_json(HTTPStatus.OK, resp_payload)
-                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
@@ -498,7 +498,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         HTTPStatus.OK,
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
-                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
@@ -542,7 +542,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         HTTPStatus.OK,
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
-                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
@@ -553,7 +553,7 @@ def run_studio(
     ctx: TargetContext,
     *,
     port: int = 0,
-    theme_id: Optional[str] = None,
+    theme_id: str | None = None,
     open_browser: bool = True,
     public_only: bool = False,
     idle_timeout_s: float = DEFAULT_IDLE_TIMEOUT_SECONDS,
@@ -584,7 +584,7 @@ def run_studio(
     watcher.start()
 
     url = server.url
-    idle_mins = max(1, int(round(idle_timeout_s / 60))) if idle_timeout_s > 0 else 0
+    idle_mins = max(1, round(idle_timeout_s / 60)) if idle_timeout_s > 0 else 0
     idle_note = f" (auto-stops after {idle_mins}m idle)" if idle_mins else ""
     print(f"{style('◆', CYAN, BOLD)} {style('Theme Studio', BOLD)} listening at {style(url, GREEN, BOLD)}")
     print(f"  {style(f'Press Ctrl+C or click Done in the browser to exit{idle_note}.', DIM)}")

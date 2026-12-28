@@ -7,8 +7,9 @@ per-app outcomes, and complete public-mode redaction so CLI and Studio never dri
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any
 
 from theme.config import (
     APP_GROUPS,
@@ -20,8 +21,8 @@ from theme.config import (
     PROMPT_SEGMENT_SET,
     SURFACE_SEGMENT_SET,
     UNMANAGED_VALUE,
-    VALID_APPS,
     VALID_APP_SET,
+    VALID_APPS,
     ConfigError,
     EffectiveSelection,
     SelectionDoc,
@@ -65,13 +66,13 @@ class ActionOutcome:
     message: str
     effective: EffectiveSelection
     catalog: PaletteCatalog
-    results: Tuple[TargetResult, ...]
-    errors: Tuple[str, ...]
-    warnings: Tuple[str, ...]
-    hints: Tuple[str, ...]
-    attention: Tuple[Dict[str, str], ...]
-    failed_apps: Tuple[str, ...]
-    changed_apps: Tuple[str, ...]
+    results: tuple[TargetResult, ...]
+    errors: tuple[str, ...]
+    warnings: tuple[str, ...]
+    hints: tuple[str, ...]
+    attention: tuple[dict[str, str], ...]
+    failed_apps: tuple[str, ...]
+    changed_apps: tuple[str, ...]
     noop: bool = False
 
 
@@ -100,7 +101,7 @@ def build_state_payload(
     catalog: PaletteCatalog,
     *,
     public_only: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build a JSON-serializable state snapshot respecting public-mode privacy."""
     installed = detect_installed_apps(ctx)
     inactive = detect_inactive_apps(
@@ -164,20 +165,20 @@ def _summarize_results(
     catalog: PaletteCatalog,
     *,
     public_only: bool = False,
-) -> Tuple[
-    Tuple[str, ...],
-    Tuple[str, ...],
-    Tuple[str, ...],
-    Tuple[Dict[str, str], ...],
-    Tuple[str, ...],
-    Tuple[str, ...],
+) -> tuple[
+    tuple[str, ...],
+    tuple[str, ...],
+    tuple[str, ...],
+    tuple[dict[str, str], ...],
+    tuple[str, ...],
+    tuple[str, ...],
 ]:
-    errors: List[str] = []
-    warnings: List[str] = []
-    hints: List[str] = []
-    attention: List[Dict[str, str]] = []
-    failed_apps: List[str] = []
-    changed: List[str] = []
+    errors: list[str] = []
+    warnings: list[str] = []
+    hints: list[str] = []
+    attention: list[dict[str, str]] = []
+    failed_apps: list[str] = []
+    changed: list[str] = []
 
     for r in results:
         if r.status in ("applied", "unmanaged"):
@@ -215,7 +216,7 @@ def _assert_writable(ctx: TargetContext, local: SelectionDoc) -> None:
         )
 
 
-def resolve_scope_apps(scope: str) -> Optional[Tuple[str, ...]]:
+def resolve_scope_apps(scope: str) -> tuple[str, ...] | None:
     """Map Studio scope (`main`, `terminal`, or single app) to canonical app tuple or None for Main."""
     s = scope.strip().lower()
     if s == "main":
@@ -266,7 +267,7 @@ def set_theme_action(
     ctx: TargetContext,
     palette_id: str,
     *,
-    apps: Optional[Tuple[str, ...]] = None,
+    apps: tuple[str, ...] | None = None,
     clear_all_exceptions: bool = False,
     label_prefix: str = "set",
     public_only: bool = False,
@@ -337,7 +338,7 @@ def set_theme_action(
 def follow_theme_action(
     ctx: TargetContext,
     *,
-    apps: Optional[Tuple[str, ...]] = None,
+    apps: tuple[str, ...] | None = None,
     follow_all: bool = False,
     label_prefix: str = "follow",
     public_only: bool = False,
@@ -352,7 +353,7 @@ def follow_theme_action(
 
         if follow_all:
             new_local = with_updated_selection(local, clear_apps=True)
-            apply_apps: Optional[Tuple[str, ...]] = None
+            apply_apps: tuple[str, ...] | None = None
             label = "all apps"
         else:
             assert apps is not None
@@ -465,9 +466,9 @@ def retry_targets_action(
 
 def set_prompt_action(
     ctx: TargetContext,
-    prompt_updates: Optional[Mapping[str, str]] = None,
+    prompt_updates: Mapping[str, str] | None = None,
     *,
-    preset: Optional[str] = None,
+    preset: str | None = None,
     reset: bool = False,
     label_prefix: str = "prompt",
     public_only: bool = False,
@@ -476,7 +477,7 @@ def set_prompt_action(
     if sum(bool(x) for x in (reset, preset is not None, prompt_updates is not None)) != 1:
         raise ConfigError("specify exactly one of prompt_updates, preset, or reset")
 
-    updates: Optional[Dict[str, str]] = None
+    updates: dict[str, str] | None = None
     if preset is not None:
         preset_key = preset.strip().lower()
         if preset_key not in PROMPT_PRESET_MAP:
@@ -532,7 +533,7 @@ def set_prompt_action(
         )
         results = apply_effective(ctx, effective, catalog, apps=("shell",))
 
-        extra_warns: List[str] = []
+        extra_warns: list[str] = []
         if effective.per_app["shell"] == UNMANAGED_VALUE:
             extra_warns.append(
                 "shell is currently unmanaged (App default) — re-enable shell to write ~/.config/dot/starship.toml"
@@ -575,9 +576,9 @@ def set_prompt_action(
 
 def set_dircolors_action(
     ctx: TargetContext,
-    dircolor_updates: Optional[Mapping[str, str]] = None,
+    dircolor_updates: Mapping[str, str] | None = None,
     *,
-    preset: Optional[str] = None,
+    preset: str | None = None,
     reset: bool = False,
     label_prefix: str = "dircolors",
     public_only: bool = False,
@@ -586,7 +587,7 @@ def set_dircolors_action(
     if sum(bool(x) for x in (reset, preset is not None, dircolor_updates is not None)) != 1:
         raise ConfigError("specify exactly one of dircolor_updates, preset, or reset")
 
-    updates: Optional[Dict[str, str]] = None
+    updates: dict[str, str] | None = None
     if preset is not None:
         preset_key = preset.strip().lower()
         if preset_key not in DIRCOLOR_PRESET_MAP:
@@ -691,7 +692,7 @@ def set_terminal_bg_action(
 ) -> ActionOutcome:
     """Update local `terminal_bg_shift` (-100..100), record history, and re-apply terminal-bearing targets."""
     val = validate_terminal_bg_shift(shift, label="shift")
-    affected_apps: Tuple[str, ...] = ("ghostty", "zed", "vscode", "t3")
+    affected_apps: tuple[str, ...] = ("ghostty", "zed", "vscode", "t3")
 
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
@@ -740,26 +741,26 @@ def set_terminal_bg_action(
 def apply_terminal_action(
     ctx: TargetContext,
     *,
-    palette_id: Optional[str] = None,
-    bg_shift: Optional[int] = None,
-    surface_roles: Optional[Mapping[str, str]] = None,
-    prompt_roles: Optional[Mapping[str, str]] = None,
-    dircolor_roles: Optional[Mapping[str, str]] = None,
-    look_id: Optional[str] = None,
+    palette_id: str | None = None,
+    bg_shift: int | None = None,
+    surface_roles: Mapping[str, str] | None = None,
+    prompt_roles: Mapping[str, str] | None = None,
+    dircolor_roles: Mapping[str, str] | None = None,
+    look_id: str | None = None,
     follow_main: bool = False,
     label_prefix: str = "terminal",
     public_only: bool = False,
 ) -> ActionOutcome:
     """Atomically apply an entire Terminal Look (palette + surface + prompt + dircolors) in one transaction."""
-    affected_apps: Tuple[str, ...] = ("ghostty", "shell", "zed", "vscode", "t3")
+    affected_apps: tuple[str, ...] = ("ghostty", "shell", "zed", "vscode", "t3")
 
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
         _assert_writable(ctx, local)
         look_cat = load_looks(ctx.repo_root, ctx.xdg_config_home, catalog)
 
-        resolved_look_id: Optional[str] = None
-        resolved_look_name: Optional[str] = None
+        resolved_look_id: str | None = None
+        resolved_look_name: str | None = None
         if look_id is not None and palette_id is None and not follow_main:
             lk = look_cat.get(look_id)
             if lk is None:
@@ -786,7 +787,7 @@ def apply_terminal_action(
             label="bg_shift",
         )
 
-        clean_surface: Optional[Dict[str, str]] = None
+        clean_surface: dict[str, str] | None = None
         if surface_roles is not None:
             clean_surface = {}
             for seg, tok in surface_roles.items():
@@ -795,7 +796,7 @@ def apply_terminal_action(
                     raise ConfigError(f"unknown surface key {seg!r}")
                 clean_surface[sk] = normalize_surface_token(tok, label=f"surface.{sk}")
 
-        clean_prompt: Optional[Dict[str, str]] = None
+        clean_prompt: dict[str, str] | None = None
         if prompt_roles is not None:
             clean_prompt = {}
             for seg, spec in prompt_roles.items():
@@ -804,7 +805,7 @@ def apply_terminal_action(
                     raise ConfigError(f"unknown prompt segment {seg!r}")
                 clean_prompt[sk] = normalize_prompt_style(spec, label=f"prompt.{sk}")
 
-        clean_dc: Optional[Dict[str, str]] = None
+        clean_dc: dict[str, str] | None = None
         if dircolor_roles is not None:
             clean_dc = {}
             for seg, spec in dircolor_roles.items():
@@ -890,12 +891,12 @@ def save_look_action(
     ctx: TargetContext,
     *,
     name: str,
-    look_id: Optional[str] = None,
-    palette_id: Optional[str] = None,
-    bg_shift: Optional[int] = None,
-    surface_roles: Optional[Mapping[str, str]] = None,
-    prompt_roles: Optional[Mapping[str, str]] = None,
-    dircolor_roles: Optional[Mapping[str, str]] = None,
+    look_id: str | None = None,
+    palette_id: str | None = None,
+    bg_shift: int | None = None,
+    surface_roles: Mapping[str, str] | None = None,
+    prompt_roles: Mapping[str, str] | None = None,
+    dircolor_roles: Mapping[str, str] | None = None,
     description: str = "",
     apply_now: bool = True,
     public_only: bool = False,

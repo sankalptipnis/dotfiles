@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 try:
     import tomllib  # type: ignore[import-not-found]
@@ -68,7 +68,7 @@ class PaletteError(ValueError):
     """Raised when a palette TOML file is malformed or violates schema rules."""
 
 
-def load_toml_file(path: Path) -> Dict[str, object]:
+def load_toml_file(path: Path) -> dict[str, object]:
     with path.open("rb") as fh:
         data = tomllib.load(fh)
     if not isinstance(data, dict):
@@ -92,7 +92,7 @@ class Palette:
     syntax: Mapping[str, str]
     ansi: Mapping[str, str]
     terminal: Mapping[str, str] = MappingProxyType({})
-    extends: Optional[str] = None
+    extends: str | None = None
 
     @property
     def has_terminal_overrides(self) -> bool:
@@ -107,7 +107,7 @@ class Palette:
         merged.update(self.terminal)
         return MappingProxyType(merged)
 
-    def ansi_list(self, *, use_terminal: bool = True) -> Tuple[str, ...]:
+    def ansi_list(self, *, use_terminal: bool = True) -> tuple[str, ...]:
         src = self.terminal_ansi if use_terminal else self.ansi
         return tuple(src[f"c{i}"] for i in range(16))
 
@@ -115,15 +115,15 @@ class Palette:
 @dataclass(frozen=True)
 class PaletteCatalog:
     palettes: Mapping[str, Palette]
-    repo_ids: FrozenSet[str]
-    private_ids: FrozenSet[str]
-    shadowed_ids: FrozenSet[str]
-    warnings: Tuple[str, ...]
+    repo_ids: frozenset[str]
+    private_ids: frozenset[str]
+    shadowed_ids: frozenset[str]
+    warnings: tuple[str, ...]
 
-    def ordered_ids(self) -> Tuple[str, ...]:
+    def ordered_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self.palettes.keys()))
 
-    def get(self, palette_id: str) -> Optional[Palette]:
+    def get(self, palette_id: str) -> Palette | None:
         return self.palettes.get(palette_id)
 
     def is_repo_shared_eligible(self, palette_id: str) -> bool:
@@ -132,7 +132,7 @@ class PaletteCatalog:
 
 def _validate_color_table(
     raw: object,
-    expected_keys: FrozenSet[str],
+    expected_keys: frozenset[str],
     table_name: str,
     path: Path,
     *,
@@ -149,7 +149,7 @@ def _validate_color_table(
         if missing:
             raise PaletteError(f"{path}: [{table_name}] missing keys: {', '.join(missing)}")
 
-    cleaned: Dict[str, str] = {}
+    cleaned: dict[str, str] = {}
     for k in sorted(keys):
         v = raw[k]
         if not isinstance(v, str) or not HEX_RE.fullmatch(v):
@@ -168,7 +168,7 @@ class _RawPaletteDoc:
     description: str
     source: str
     path: Path
-    extends: Optional[str]
+    extends: str | None
     ui: Mapping[str, str]
     syntax: Mapping[str, str]
     ansi: Mapping[str, str]
@@ -205,7 +205,7 @@ def _parse_raw_palette_file(path: Path, *, source: str) -> _RawPaletteDoc:
         raise PaletteError(f"{path}: [meta] unknown keys: {', '.join(extra_m)}")
 
     extends_raw = meta.get("extends")
-    extends: Optional[str] = None
+    extends: str | None = None
     if extends_raw is not None:
         if not isinstance(extends_raw, str) or not SLUG_RE.fullmatch(extends_raw):
             raise PaletteError(f"{path}: [meta].extends {extends_raw!r} must match ^[a-z0-9][a-z0-9-]*$")
@@ -219,7 +219,7 @@ def _parse_raw_palette_file(path: Path, *, source: str) -> _RawPaletteDoc:
     pid = meta["id"]
     name = meta["name"]
     appearance = meta.get("appearance", "dark" if extends is not None else "")
-    desc = meta.get("description", "" if extends is not None else "")
+    desc = meta.get("description", "")
     for field_name, val in (("id", pid), ("name", name), ("appearance", appearance)):
         if not isinstance(val, str) or not val.strip():
             raise PaletteError(f"{path}: [meta].{field_name} must be a non-empty string")
@@ -292,12 +292,12 @@ def parse_palette_file(path: Path, *, source: str) -> Palette:
 def _resolve_raw_docs(
     raw_docs: Mapping[str, _RawPaletteDoc],
     *,
-    strict_ids: FrozenSet[str],
-) -> Tuple[Dict[str, Palette], List[str]]:
-    resolved: Dict[str, Palette] = {}
-    warnings: List[str] = []
+    strict_ids: frozenset[str],
+) -> tuple[dict[str, Palette], list[str]]:
+    resolved: dict[str, Palette] = {}
+    warnings: list[str] = []
 
-    def _resolve_one(pid: str, stack: List[str]) -> Palette:
+    def _resolve_one(pid: str, stack: list[str]) -> Palette:
         if pid in resolved:
             return resolved[pid]
         if pid in stack:
@@ -368,11 +368,11 @@ def load_catalog(repo_root: Path, xdg_config_home: Path) -> PaletteCatalog:
     if not repo_dir.is_dir():
         raise PaletteError(f"repository palettes directory missing: {repo_dir}")
 
-    raw_docs: Dict[str, _RawPaletteDoc] = {}
+    raw_docs: dict[str, _RawPaletteDoc] = {}
     repo_ids: set[str] = set()
     private_ids: set[str] = set()
     shadowed_ids: set[str] = set()
-    warnings: List[str] = []
+    warnings: list[str] = []
 
     for path in sorted(repo_dir.glob("*.toml")):
         doc = _parse_raw_palette_file(path, source="repo")
@@ -386,7 +386,7 @@ def load_catalog(repo_root: Path, xdg_config_home: Path) -> PaletteCatalog:
     repo_resolved, _ = _resolve_raw_docs(raw_docs, strict_ids=frozenset(repo_ids))
 
     priv_dir = xdg_config_home / "dot" / "palettes"
-    priv_raw: Dict[str, _RawPaletteDoc] = dict(raw_docs)
+    priv_raw: dict[str, _RawPaletteDoc] = dict(raw_docs)
     if priv_dir.is_dir():
         for path in sorted(priv_dir.glob("*.toml")):
             try:
@@ -420,7 +420,7 @@ def load_catalog(repo_root: Path, xdg_config_home: Path) -> PaletteCatalog:
     )
 
 
-def hex_to_rgb(hex_color: str) -> Tuple[int, int, int]:
+def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
     h = hex_color.lstrip("#")
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
@@ -456,11 +456,11 @@ class LintIssue:
 def lint_palette(
     palette: Palette,
     *,
-    bg_override: Optional[str] = None,
+    bg_override: str | None = None,
     use_terminal: bool = True,
-) -> List[LintIssue]:
+) -> list[LintIssue]:
     """Audit a palette's terminal ANSI contract (WCAG contrast, hue sanity, bright distinctness)."""
-    issues: List[LintIssue] = []
+    issues: list[LintIssue] = []
     bg = bg_override or palette.ui["bg"]
     ansi = palette.terminal_ansi if use_terminal else palette.ansi
 
@@ -530,8 +530,8 @@ def lint_palette(
 def lint_catalog(
     catalog: PaletteCatalog,
     *,
-    palette_ids: Optional[Sequence[str]] = None,
+    palette_ids: Sequence[str] | None = None,
     use_terminal: bool = True,
-) -> Dict[str, List[LintIssue]]:
+) -> dict[str, list[LintIssue]]:
     ids = list(palette_ids) if palette_ids is not None else list(catalog.ordered_ids())
     return {pid: lint_palette(catalog.palettes[pid], use_terminal=use_terminal) for pid in ids}

@@ -9,11 +9,16 @@ writers to apply a chosen preset cleanly back into tracked dotfiles.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any
 
-from theme.config import DEFAULT_PROMPT_ROLES, parse_prompt_style, resolve_prompt_token_hex
+from theme.config import (
+    DEFAULT_PROMPT_ROLES,
+    parse_prompt_style,
+    resolve_prompt_token_hex,
+)
 from theme.palettes import Palette, hex_to_rgb, load_toml_file
 
 
@@ -21,13 +26,13 @@ from theme.palettes import Palette, hex_to_rgb, load_toml_file
 class SlotStyle:
     """One terminal styling rule referencing an ANSI 0..15 slot (or default fg when None)."""
 
-    slot: Optional[int]  # 0..15 or None (terminal default foreground)
+    slot: int | None  # 0..15 or None (terminal default foreground)
     bold: bool = False
     dim: bool = False
     underline: bool = False
-    bg_slot: Optional[int] = None
+    bg_slot: int | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "slot": self.slot,
             "bold": self.bold,
@@ -38,7 +43,7 @@ class SlotStyle:
 
     def to_sgr(self) -> str:
         """Render as a GNU dircolors / LS_COLORS SGR string (e.g. '00;36', '01;31;4')."""
-        parts: List[str] = []
+        parts: list[str] = []
         if self.bold:
             parts.append("01")
         elif self.dim:
@@ -79,7 +84,7 @@ class SlotStyle:
             "bright-cyan",
             "bright-white",
         )
-        tokens: List[str] = []
+        tokens: list[str] = []
         if self.bold:
             tokens.append("bold")
         if self.dim:
@@ -110,7 +115,7 @@ class SlotStyle:
             "brightcyan",
             "brightwhite",
         )
-        tokens: List[str] = []
+        tokens: list[str] = []
         if self.slot is not None and 0 <= self.slot < 16:
             tokens.append(names[self.slot])
         else:
@@ -128,7 +133,7 @@ class SlotStyle:
         ansi = palette.terminal_ansi
         fg_hex = palette.ui["fg"] if self.slot is None else ansi[f"c{self.slot}"]
         r, g, b = hex_to_rgb(fg_hex)
-        mods: List[str] = []
+        mods: list[str] = []
         if self.bold:
             mods.append("1")
         if self.dim:
@@ -175,7 +180,7 @@ class ShellScheme:
     git_untracked: SlotStyle
     git_deleted: SlotStyle
 
-    def roles_dict(self) -> Dict[str, Dict[str, Any]]:
+    def roles_dict(self) -> dict[str, dict[str, Any]]:
         return {
             "prompt_dir": self.prompt_dir.to_dict(),
             "prompt_branch": self.prompt_branch.to_dict(),
@@ -203,7 +208,7 @@ class ShellScheme:
             "git_deleted": self.git_deleted.to_dict(),
         }
 
-    def to_payload(self) -> Dict[str, Any]:
+    def to_payload(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "label": self.label,
@@ -282,7 +287,7 @@ PRESET_SCHEMES: Mapping[str, ShellScheme] = {
 
 # ─── Parsers for Real Tracked Shell / Starship / Git Configs ─────────────────
 
-_COLOR_NAME_TO_SLOT: Dict[str, int] = {
+_COLOR_NAME_TO_SLOT: dict[str, int] = {
     "black": 0,
     "red": 1,
     "green": 2,
@@ -317,8 +322,8 @@ def parse_sgr_style(sgr: str) -> SlotStyle:
     bold = False
     dim = False
     underline = False
-    slot: Optional[int] = None
-    bg_slot: Optional[int] = None
+    slot: int | None = None
+    bg_slot: int | None = None
     tokens = [t.strip() for t in sgr.split(";") if t.strip()]
     i = 0
     while i < len(tokens):
@@ -361,7 +366,7 @@ def parse_named_style(spec: str) -> SlotStyle:
     bold = False
     dim = False
     underline = False
-    slot: Optional[int] = None
+    slot: int | None = None
     for raw in spec.replace("_", "-").lower().split():
         if raw == "bold":
             bold = True
@@ -374,8 +379,8 @@ def parse_named_style(spec: str) -> SlotStyle:
     return SlotStyle(slot=slot, bold=bold, dim=dim, underline=underline)
 
 
-def _parse_dircolors_file(path: Path) -> Dict[str, SlotStyle]:
-    out: Dict[str, SlotStyle] = {}
+def _parse_dircolors_file(path: Path) -> dict[str, SlotStyle]:
+    out: dict[str, SlotStyle] = {}
     if not path.is_file():
         return out
     for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -392,8 +397,8 @@ def _parse_dircolors_file(path: Path) -> Dict[str, SlotStyle]:
     return out
 
 
-def _parse_git_status_colors(path: Path) -> Dict[str, SlotStyle]:
-    out: Dict[str, SlotStyle] = {}
+def _parse_git_status_colors(path: Path) -> dict[str, SlotStyle]:
+    out: dict[str, SlotStyle] = {}
     if not path.is_file():
         return out
     in_status = False
@@ -418,12 +423,12 @@ def load_live_shell_scheme(repo_root: Path) -> ShellScheme:
     dc = _parse_dircolors_file(repo_root / "shell" / ".dircolors")
     git_st = _parse_git_status_colors(repo_root / "git" / "config")
 
-    starship: Dict[str, Any] = {}
+    starship: dict[str, Any] = {}
     sp = repo_root / "starship" / "starship.toml"
     if sp.is_file():
         try:
             starship = load_toml_file(sp)
-        except Exception:
+        except (OSError, ValueError):
             starship = {}
 
     def _ss_style(section: str, key: str, default: SlotStyle) -> SlotStyle:
@@ -474,7 +479,7 @@ def load_live_shell_scheme(repo_root: Path) -> ShellScheme:
 def _prompt_role_escape(palette: Palette, style_spec: str) -> str:
     token, bold, dimmed = parse_prompt_style(style_spec)
     r, g, b = hex_to_rgb(resolve_prompt_token_hex(palette, token))
-    mods: List[str] = []
+    mods: list[str] = []
     if bold:
         mods.append("1")
     if dimmed:
@@ -488,8 +493,8 @@ def render_picker_shell_lines(
     scheme: ShellScheme,
     bg_esc: str,
     fg_esc: str,
-    prompt_roles: Optional[Mapping[str, str]] = None,
-) -> List[str]:
+    prompt_roles: Mapping[str, str] | None = None,
+) -> list[str]:
     """Render compact, accurate shell preview lines for `picker_view.py` using one shared ShellScheme."""
     rst = f"\x1b[0m{bg_esc}{fg_esc}"
     roles = dict(DEFAULT_PROMPT_ROLES)
@@ -505,17 +510,25 @@ def render_picker_shell_lines(
         return f"{_prompt_role_escape(palette, roles[seg])}{text}{rst}"
 
     return [
-        f"{_p('username', 'dev')}@{_p('hostname', 'box')} "
-        f"{_p('directory', '~/project')} "
-        f"on {_p('git_branch', 'main')} {_p('git_status', '[!+]')} "
-        f"via {_p('python', 'py 3.13')}",
+        (
+            f"{_p('username', 'dev')}@{_p('hostname', 'box')} "
+            f"{_p('directory', '~/project')} "
+            f"on {_p('git_branch', 'main')} {_p('git_status', '[!+]')} "
+            f"via {_p('python', 'py 3.13')}"
+        ),
         f"{_p('character_ok', '$')} eza -la",
         f"{_s(scheme.meta, 'drwxr-xr-x  -  27 Dec')} {_s(scheme.dir, 'src/')}",
         f"{_s(scheme.meta, '-rwxr-xr-x 2k  27 Dec')} {_s(scheme.executable, 'dot')}",
-        f"{_s(scheme.meta, '-rw-r--r-- 4k  27 Dec')} {_s(scheme.code, 'main.py')}  "
-        f"{_s(scheme.data, 'manifest.toml')}  {_s(scheme.doc, 'paper.pdf')}",
-        f"{_s(scheme.meta, 'lrwxr-xr-x 18  27 Dec')} {_s(scheme.link, '.bashrc')}  "
-        f"{_s(scheme.orphan, 'stale.link')}  {_s(scheme.archive, 'backup.tar.gz')}",
-        f"{_s(scheme.git_added, 'A  theme.py')}  {_s(scheme.git_changed, 'M  config')}  "
-        f"{_s(scheme.git_deleted, 'D  old.sh')}  {_s(scheme.git_untracked, '?? notes.log')}",
+        (
+            f"{_s(scheme.meta, '-rw-r--r-- 4k  27 Dec')} {_s(scheme.code, 'main.py')}  "
+            f"{_s(scheme.data, 'manifest.toml')}  {_s(scheme.doc, 'paper.pdf')}"
+        ),
+        (
+            f"{_s(scheme.meta, 'lrwxr-xr-x 18  27 Dec')} {_s(scheme.link, '.bashrc')}  "
+            f"{_s(scheme.orphan, 'stale.link')}  {_s(scheme.archive, 'backup.tar.gz')}"
+        ),
+        (
+            f"{_s(scheme.git_added, 'A  theme.py')}  {_s(scheme.git_changed, 'M  config')}  "
+            f"{_s(scheme.git_deleted, 'D  old.sh')}  {_s(scheme.git_untracked, '?? notes.log')}"
+        ),
     ]

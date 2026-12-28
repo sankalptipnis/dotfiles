@@ -8,8 +8,12 @@ import os
 import re
 import stat
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Self
 
 _JSONC_COMMENT_RE = re.compile(r'("(?:[^"\\]|\\.)*")|//[^\r\n]*|/\*[\s\S]*?\*/')
 _JSONC_COMMA_RE = re.compile(r'("(?:[^"\\]|\\.)*")|,(?=\s*[}\]])')
@@ -60,7 +64,7 @@ def ensure_not_under_repo(path: Path, repo_root: Path) -> None:
         raise ThemeIOError(f"refusing path whose parent resolves inside repo root: {path}")
 
 
-def assert_not_symlink_or_nonregular(path: Path) -> Optional[os.stat_result]:
+def assert_not_symlink_or_nonregular(path: Path) -> os.stat_result | None:
     """Return lstat result if path exists as a regular file, None if absent, else raise."""
     try:
         st = os.lstat(str(path))
@@ -78,9 +82,9 @@ def safe_atomic_write(
     data: bytes,
     *,
     repo_root: Path,
-    allow_repo_path: Optional[Path] = None,
+    allow_repo_path: Path | None = None,
     mode: int = 0o644,
-    validator: Optional[Callable[[Path], None]] = None,
+    validator: Callable[[Path], None] | None = None,
 ) -> bool:
     """Atomically write `data` to `path` with symlink, repo-write, and byte-equality guards.
 
@@ -157,7 +161,7 @@ class FileLock:
     def __init__(self, lock_path: Path, *, repo_root: Path) -> None:
         self.lock_path = lock_path
         self.repo_root = repo_root
-        self._fd: Optional[int] = None
+        self._fd: int | None = None
 
     def acquire(self) -> None:
         ensure_not_under_repo(self.lock_path, self.repo_root)
@@ -197,7 +201,7 @@ class FileLock:
             finally:
                 os.close(fd)
 
-    def __enter__(self) -> "FileLock":
+    def __enter__(self) -> Self:
         self.acquire()
         return self
 

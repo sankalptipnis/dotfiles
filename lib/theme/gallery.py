@@ -11,8 +11,9 @@ from __future__ import annotations
 import html
 import json
 import re
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any
 
 from theme.config import (
     DEFAULT_DIRCOLOR_ROLES,
@@ -31,9 +32,29 @@ from theme.config import (
 )
 from theme.io_safety import ThemeIOError, safe_atomic_write
 from theme.looks import load_looks
-from theme.output import BOLD, CYAN, DIM, GREEN, YELLOW, print_warnings, short_path, style
-from theme.palettes import PaletteCatalog, PaletteError, contrast_ratio, lint_palette, relative_luminance
-from theme.shell_specimen import BALANCED_SCHEME, CALM_SCHEME, ShellScheme, load_live_shell_scheme
+from theme.output import (
+    BOLD,
+    CYAN,
+    DIM,
+    GREEN,
+    YELLOW,
+    print_warnings,
+    short_path,
+    style,
+)
+from theme.palettes import (
+    PaletteCatalog,
+    PaletteError,
+    contrast_ratio,
+    lint_palette,
+    relative_luminance,
+)
+from theme.shell_specimen import (
+    BALANCED_SCHEME,
+    CALM_SCHEME,
+    ShellScheme,
+    load_live_shell_scheme,
+)
 from theme.targets import TargetContext
 
 TOKENS_FILENAME = "gallery-tokens.json"
@@ -49,7 +70,7 @@ def gallery_tokens_path(repo_root: Path) -> Path:
     return repo_root / "themes" / TOKENS_FILENAME
 
 
-def load_gallery_tokens(repo_root: Path) -> Dict[str, Any]:
+def load_gallery_tokens(repo_root: Path) -> dict[str, Any]:
     """Load pre-tokenized sentinel role spans bundled with the repo."""
     path = gallery_tokens_path(repo_root)
     if not path.is_file():
@@ -74,11 +95,11 @@ def _safe_accent_fg(accent: str, preferred_fg: str, bg: str) -> str:
 def _build_palette_entries(
     catalog: PaletteCatalog,
     effective: EffectiveSelection,
-    roles: List[str],
+    roles: list[str],
     *,
     public_only: bool = False,
-) -> List[Dict[str, Any]]:
-    entries: List[Dict[str, Any]] = []
+) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
     for pid in catalog.ordered_ids():
         pal = catalog.palettes[pid]
         if public_only and pal.source != "repo":
@@ -138,7 +159,7 @@ def _build_palette_entries(
     return entries
 
 
-def _load_web_assets() -> Tuple[str, str, str]:
+def _load_web_assets() -> tuple[str, str, str]:
     try:
         tpl = (_WEB_DIR / "index.html").read_text(encoding="utf-8")
         css = (_WEB_DIR / "studio.css").read_text(encoding="utf-8")
@@ -151,17 +172,17 @@ def _load_web_assets() -> Tuple[str, str, str]:
 def render_gallery_html(
     catalog: PaletteCatalog,
     effective: EffectiveSelection,
-    tokens_doc: Dict[str, Any],
+    tokens_doc: dict[str, Any],
     *,
-    initial_theme: Optional[str] = None,
+    initial_theme: str | None = None,
     public_only: bool = False,
-    shell_schemes: Optional[Sequence[ShellScheme]] = None,
-    studio_config: Optional[Dict[str, Any]] = None,
-    looks_payload: Optional[Sequence[Dict[str, Any]]] = None,
+    shell_schemes: Sequence[ShellScheme] | None = None,
+    studio_config: dict[str, Any] | None = None,
+    looks_payload: Sequence[dict[str, Any]] | None = None,
 ) -> str:
     """Render a self-contained HTML comparison gallery (or live Studio workbench) for all palettes."""
-    roles: List[str] = list(tokens_doc["roles"])
-    langs: List[Dict[str, str]] = list(tokens_doc["langs"]) + [{"id": "shell", "label": "Shell"}]
+    roles: list[str] = list(tokens_doc["roles"])
+    langs: list[dict[str, str]] = list(tokens_doc["langs"]) + [{"id": "shell", "label": "Shell"}]
     palettes_data = _build_palette_entries(catalog, effective, roles, public_only=public_only)
     visible_ids = {p["id"] for p in palettes_data}
 
@@ -251,7 +272,7 @@ def render_gallery_html(
     }
     found: set = set()
 
-    def _sub(match: "re.Match[str]") -> str:
+    def _sub(match: re.Match[str]) -> str:
         key = match.group(1)
         found.add(key)
         return replacements[key]
@@ -263,7 +284,7 @@ def render_gallery_html(
     return out
 
 
-def _open_in_browser(ctx: TargetContext, target: Union[Path, str]) -> Optional[str]:
+def _open_in_browser(ctx: TargetContext, target: Path | str) -> str | None:
     """Open a local file or URL in the default OS browser; return a warning string if unavailable."""
     loc = str(target)
     if ctx.os_name == "macos":
@@ -293,8 +314,8 @@ def _is_within(path: Path, parent: Path) -> bool:
 def run_index(
     ctx: TargetContext,
     *,
-    out_path: Optional[Path] = None,
-    theme_id: Optional[str] = None,
+    out_path: Path | None = None,
+    theme_id: str | None = None,
     open_browser: bool = True,
     public_only: bool = False,
     include_private: bool = False,

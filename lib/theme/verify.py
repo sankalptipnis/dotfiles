@@ -6,11 +6,22 @@ import json
 import shlex
 import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
 
 from theme.config import VALID_APPS, ConfigError
+from theme.discovery import (
+    _find_bat,
+    _find_delta,
+    _find_ghostty,
+    _find_sublime,
+    _find_t3,
+    _find_vscode,
+    _find_zed,
+    _has_macos_app,
+    _read_jsonc_dict,
+)
 from theme.io_safety import ensure_not_under_repo
 from theme.output import (
     BOLD,
@@ -23,17 +34,6 @@ from theme.output import (
     short_path,
     style,
     use_color,
-)
-from theme.discovery import (
-    _find_bat,
-    _find_delta,
-    _find_ghostty,
-    _find_sublime,
-    _find_t3,
-    _find_vscode,
-    _find_zed,
-    _has_macos_app,
-    _read_jsonc_dict,
 )
 from theme.targets import (
     TargetContext,
@@ -58,7 +58,7 @@ index 4c1b2a0..9f8e7d1 100644
      ratio = 0xFF / 24.0
 """
 
-_EXT_LANG_MAP: Dict[str, str] = {
+_EXT_LANG_MAP: dict[str, str] = {
     ".py": "python",
     ".ts": "typescript",
     ".tsx": "tsx",
@@ -87,7 +87,7 @@ class VerifyStep:
     status: str  # "opened" | "started" | "reused" | "inline" | "skipped" | "error"
     detail: str
     link: str = ""
-    warnings: Tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
 
 
 def default_showcase_path(repo_root: Path) -> Path:
@@ -219,14 +219,14 @@ def _build_t3_verify_prompt(target_file: Path) -> str:
     )
 
 
-def _extract_thread_link(stdout: str) -> Tuple[str, str]:
+def _extract_thread_link(stdout: str) -> tuple[str, str]:
     """Return `(thread_id, link)` from `t3 thread start --json` output (defensive)."""
     text = (stdout or "").strip()
     if not text:
         return "", ""
     try:
         parsed = json.loads(text)
-    except Exception:
+    except ValueError:
         return text.splitlines()[0].strip(), ""
     if isinstance(parsed, dict):
         tid = str(parsed.get("threadId") or parsed.get("id") or "")
@@ -235,7 +235,7 @@ def _extract_thread_link(stdout: str) -> Tuple[str, str]:
     return "", ""
 
 
-def _resolve_t3_provider_model(ctx: TargetContext) -> Optional[Tuple[str, str]]:
+def _resolve_t3_provider_model(ctx: TargetContext) -> tuple[str, str] | None:
     """Pick `(provider_instance_id, model)` from T3 `settings.json` favorites or project defaults."""
     parsed, _warns = _read_jsonc_dict(ctx.t3_settings_path, "T3 Code")
     if parsed is None:
@@ -293,7 +293,7 @@ def _verify_t3(
         )
 
     base_args = ["--base-dir", str(ctx.t3code_home)]
-    warnings: List[str] = []
+    warnings: list[str] = []
 
     show_res = ctx.run_cmd([t3_bin, "theme", "show", *base_args])
     if show_res.returncode == 0:
@@ -328,7 +328,7 @@ def _verify_t3(
     if list_res.returncode == 0:
         try:
             threads = json.loads(list_res.stdout or "[]")
-        except Exception:
+        except ValueError:
             threads = []
         if isinstance(threads, list):
             for th in threads:
@@ -418,7 +418,7 @@ def _print_inline_terminal_preview(ctx: TargetContext, target_file: Path, *, sho
     if show_bat:
         bat_bin = _find_bat(ctx)
         if bat_bin:
-            print("")
+            print()
             print(style(f"bat ({short_path(target_file, ctx.home)})", BOLD))
             color_flag = "--color=always" if use_color() else "--color=never"
             res = ctx.run_cmd([bat_bin, color_flag, "--paging=never", "--style=numbers,header", str(target_file)])
@@ -429,14 +429,13 @@ def _print_inline_terminal_preview(ctx: TargetContext, target_file: Path, *, sho
 
         delta_bin = _find_delta(ctx)
         if delta_bin:
-            print("")
+            print()
             print(style("delta (sample diff)", BOLD))
             if ctx.run_cmd is _default_run_cmd:
                 dres = subprocess.run(
                     [delta_bin, "--paging=never"],
                     input=SAMPLE_DIFF,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
+                    capture_output=True,
                     text=True,
                     check=False,
                 )
@@ -448,7 +447,7 @@ def _print_inline_terminal_preview(ctx: TargetContext, target_file: Path, *, sho
                     sys.stdout.write("\n")
 
     if show_ansi and use_color():
-        print("")
+        print()
         print(style("ANSI 0..15 (current terminal)", BOLD))
         print(format_ansi_strip())
 
@@ -456,8 +455,8 @@ def _print_inline_terminal_preview(ctx: TargetContext, target_file: Path, *, sho
 def run_verify(
     ctx: TargetContext,
     *,
-    file_path: Optional[Path] = None,
-    apps: Optional[Iterable[str]] = None,
+    file_path: Path | None = None,
+    apps: Iterable[str] | None = None,
     with_t3: bool = False,
     t3_new: bool = False,
     clean_t3: bool = False,
@@ -482,7 +481,7 @@ def run_verify(
 
     print(f"{style('Verifying theme', BOLD)}  {style(short_path(target_file, ctx.home), DIM)}")
 
-    steps: List[VerifyStep] = []
+    steps: list[VerifyStep] = []
     ghostty_opened = False
 
     for app in selected:
@@ -541,10 +540,10 @@ def run_verify(
         _print_inline_terminal_preview(ctx, target_file, show_bat=show_bat_inline, show_ansi=show_ansi_inline)
 
     if any(st.app == "t3" and st.status in ("started", "reused") for st in steps):
-        print("")
+        print()
         print(style(f"  tip: run 'theme verify --clean-t3' anytime to remove the T3 '{T3_SANDBOX_TITLE}' project", DIM))
     elif app_set is None and not (with_t3 or t3_new) and installed.get("t3"):
-        print("")
+        print()
         print(style("  tip: pass --with-t3 (or --app t3) to include agent-backed T3 Code sandbox verification", DIM))
 
     return 1 if had_error else 0

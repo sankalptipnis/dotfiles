@@ -11,10 +11,11 @@ one named, switchable, comparable profile:
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Tuple
+from typing import Any
 
 from theme.config import (
     DEFAULT_DIRCOLOR_ROLES,
@@ -69,34 +70,34 @@ class TerminalLook:
     description: str
     palette: str
     bg_shift: int
-    prompt: Tuple[Tuple[str, str], ...]
-    dircolors: Tuple[Tuple[str, str], ...]
+    prompt: tuple[tuple[str, str], ...]
+    dircolors: tuple[tuple[str, str], ...]
     source: str  # "repo" or "private"
     path: Path
-    surface: Tuple[Tuple[str, str], ...] = ()
+    surface: tuple[tuple[str, str], ...] = ()
 
-    def resolved_surface(self) -> Dict[str, str]:
+    def resolved_surface(self) -> dict[str, str]:
         out = dict(DEFAULT_SURFACE_ROLES)
         for k, v in self.surface:
             if k in SURFACE_SEGMENT_SET:
                 out[k] = v
         return out
 
-    def resolved_prompt(self) -> Dict[str, str]:
+    def resolved_prompt(self) -> dict[str, str]:
         out = dict(DEFAULT_PROMPT_ROLES)
         for k, v in self.prompt:
             if k in PROMPT_SEGMENT_SET:
                 out[k] = v
         return out
 
-    def resolved_dircolors(self) -> Dict[str, str]:
+    def resolved_dircolors(self) -> dict[str, str]:
         out = dict(DEFAULT_DIRCOLOR_ROLES)
         for k, v in self.dircolors:
             if k in DIRCOLOR_SEGMENT_SET:
                 out[k] = v
         return out
 
-    def to_payload(self, pal: Palette) -> Dict[str, Any]:
+    def to_payload(self, pal: Palette) -> dict[str, Any]:
         sf = self.resolved_surface()
         pr = self.resolved_prompt()
         dc = self.resolved_dircolors()
@@ -129,17 +130,17 @@ class TerminalLook:
 @dataclass(frozen=True)
 class LookCatalog:
     looks: Mapping[str, TerminalLook]
-    repo_ids: FrozenSet[str]
-    private_ids: FrozenSet[str]
-    shadowed_ids: FrozenSet[str]
-    warnings: Tuple[str, ...] = ()
+    repo_ids: frozenset[str]
+    private_ids: frozenset[str]
+    shadowed_ids: frozenset[str]
+    warnings: tuple[str, ...] = ()
 
-    def ordered_ids(self) -> Tuple[str, ...]:
+    def ordered_ids(self) -> tuple[str, ...]:
         priv = sorted(i for i in self.looks if self.looks[i].source == "private")
         repo = sorted(i for i in self.looks if self.looks[i].source == "repo")
         return tuple(priv + repo)
 
-    def get(self, look_id: str) -> Optional[TerminalLook]:
+    def get(self, look_id: str) -> TerminalLook | None:
         return self.looks.get(look_id)
 
 
@@ -181,7 +182,7 @@ def _parse_look_file(
         raise ConfigError(f"{path}: built-in look cannot reference private palette {palette_id!r}")
     bg_shift = validate_terminal_bg_shift(bg_shift_raw, label=f"{path}: [meta].bg_shift")
 
-    surface_items: List[Tuple[str, str]] = []
+    surface_items: list[tuple[str, str]] = []
     if "surface" in raw:
         sf_raw = raw["surface"]
         if not isinstance(sf_raw, dict):
@@ -195,7 +196,7 @@ def _parse_look_file(
         if unknown_s:
             raise ConfigError(f"{path}: unknown [surface] key(s): {', '.join(unknown_s)}")
 
-    prompt_items: List[Tuple[str, str]] = []
+    prompt_items: list[tuple[str, str]] = []
     if "prompt" in raw:
         pr_raw = raw["prompt"]
         if not isinstance(pr_raw, dict):
@@ -209,7 +210,7 @@ def _parse_look_file(
         if unknown_p:
             raise ConfigError(f"{path}: unknown [prompt] segment(s): {', '.join(unknown_p)}")
 
-    dc_items: List[Tuple[str, str]] = []
+    dc_items: list[tuple[str, str]] = []
     if "dircolors" in raw:
         dc_raw = raw["dircolors"]
         if not isinstance(dc_raw, dict):
@@ -243,11 +244,11 @@ def load_looks(
     palette_catalog: PaletteCatalog,
 ) -> LookCatalog:
     """Load built-in (`themes/looks/*.toml`) and private (`~/.config/dot/looks/*.toml`) Terminal Looks."""
-    looks: Dict[str, TerminalLook] = {}
+    looks: dict[str, TerminalLook] = {}
     repo_ids: set = set()
     private_ids: set = set()
     shadowed_ids: set = set()
-    warnings: List[str] = []
+    warnings: list[str] = []
 
     for directory, src in (
         (repo_looks_dir(repo_root), "repo"),
@@ -261,7 +262,7 @@ def load_looks(
                 continue
             try:
                 look = _parse_look_file(cand, source=src, palette_catalog=palette_catalog)
-            except Exception as exc:
+            except (OSError, ValueError, ConfigError) as exc:
                 warnings.append(f"ignoring invalid look {cand}: {exc}")
                 continue
             if src == "repo":
@@ -296,7 +297,7 @@ def serialize_look_toml(
     bg_shift: int,
     prompt_overrides: Mapping[str, str],
     dircolor_overrides: Mapping[str, str],
-    surface_overrides: Optional[Mapping[str, str]] = None,
+    surface_overrides: Mapping[str, str] | None = None,
 ) -> str:
     validate_slug(look_id, "look id")
     shift = validate_terminal_bg_shift(bg_shift, label="bg_shift")
@@ -305,7 +306,7 @@ def serialize_look_toml(
     if not isinstance(description, str) or _has_control_chars(description):
         raise ConfigError("look description must be a string without control characters")
 
-    lines: List[str] = [
+    lines: list[str] = [
         "[meta]",
         f"id = {_toml_str(look_id)}",
         f"name = {_toml_str(name.strip())}",
@@ -316,7 +317,7 @@ def serialize_look_toml(
     if shift != 0:
         lines.append(f"bg_shift = {shift}")
 
-    sf_rows: List[Tuple[str, str]] = []
+    sf_rows: list[tuple[str, str]] = []
     if surface_overrides:
         for seg in SURFACE_SEGMENT_IDS:
             if seg in surface_overrides:
@@ -329,7 +330,7 @@ def serialize_look_toml(
         for k, v in sf_rows:
             lines.append(f"{k} = {_toml_str(v)}")
 
-    pr_rows: List[Tuple[str, str]] = []
+    pr_rows: list[tuple[str, str]] = []
     for seg in PROMPT_SEGMENT_IDS:
         if seg in prompt_overrides:
             norm = normalize_prompt_style(prompt_overrides[seg], label=f"prompt.{seg}")
@@ -341,7 +342,7 @@ def serialize_look_toml(
         for k, v in pr_rows:
             lines.append(f"{k} = {_toml_str(v)}")
 
-    dc_rows: List[Tuple[str, str]] = []
+    dc_rows: list[tuple[str, str]] = []
     for seg in DIRCOLOR_SEGMENT_IDS:
         if seg in dircolor_overrides:
             norm = normalize_prompt_style(dircolor_overrides[seg], label=f"dircolors.{seg}")
@@ -365,9 +366,9 @@ def save_private_look(
     name: str,
     palette_id: str,
     bg_shift: int = 0,
-    surface_roles: Optional[Mapping[str, str]] = None,
-    prompt_roles: Optional[Mapping[str, str]] = None,
-    dircolor_roles: Optional[Mapping[str, str]] = None,
+    surface_roles: Mapping[str, str] | None = None,
+    prompt_roles: Mapping[str, str] | None = None,
+    dircolor_roles: Mapping[str, str] | None = None,
     description: str = "",
 ) -> TerminalLook:
     validate_slug(look_id, "look id")
@@ -375,7 +376,7 @@ def save_private_look(
         raise ConfigError(f"unknown palette {palette_id!r} for look {look_id!r}")
     shift = validate_terminal_bg_shift(bg_shift, label="bg_shift")
 
-    sf_ovr: Dict[str, str] = {}
+    sf_ovr: dict[str, str] = {}
     if surface_roles:
         for seg, raw in surface_roles.items():
             if seg not in SURFACE_SEGMENT_SET:
@@ -384,7 +385,7 @@ def save_private_look(
             if norm != DEFAULT_SURFACE_ROLES[seg]:
                 sf_ovr[seg] = norm
 
-    pr_ovr: Dict[str, str] = {}
+    pr_ovr: dict[str, str] = {}
     if prompt_roles:
         for seg, raw in prompt_roles.items():
             if seg not in PROMPT_SEGMENT_SET:
@@ -393,7 +394,7 @@ def save_private_look(
             if norm != DEFAULT_PROMPT_ROLES[seg]:
                 pr_ovr[seg] = norm
 
-    dc_ovr: Dict[str, str] = {}
+    dc_ovr: dict[str, str] = {}
     if dircolor_roles:
         for seg, raw in dircolor_roles.items():
             if seg not in DIRCOLOR_SEGMENT_SET:

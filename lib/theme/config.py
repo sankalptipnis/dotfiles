@@ -5,15 +5,23 @@ from __future__ import annotations
 import difflib
 import json
 import time
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
+from typing import Any
 
 from theme.io_safety import safe_atomic_write, safe_unlink
-from theme.palettes import SLUG_RE, T3_ID_RE, Palette, PaletteCatalog, load_catalog, load_toml_file
+from theme.palettes import (
+    SLUG_RE,
+    T3_ID_RE,
+    Palette,
+    PaletteCatalog,
+    load_catalog,
+    load_toml_file,
+)
 
-VALID_APPS: Tuple[str, ...] = (
+VALID_APPS: tuple[str, ...] = (
     "ghostty",
     "shell",
     "bat",
@@ -23,7 +31,7 @@ VALID_APPS: Tuple[str, ...] = (
     "t3",
 )
 VALID_APP_SET = frozenset(VALID_APPS)
-APP_GROUPS: Mapping[str, Tuple[str, ...]] = {
+APP_GROUPS: Mapping[str, tuple[str, ...]] = {
     "terminal": ("ghostty", "shell"),
 }
 UNMANAGED_VALUE = "default"
@@ -71,7 +79,7 @@ def adjust_terminal_bg(hex_color: str, shift: int) -> str:
     return f"#{nr:02X}{ng:02X}{nb:02X}"
 
 # Canonical Starship prompt segments and semantic palette tokens
-PROMPT_SEGMENTS: Tuple[Tuple[str, str], ...] = (
+PROMPT_SEGMENTS: tuple[tuple[str, str], ...] = (
     ("directory", "Directory"),
     ("git_branch", "Git branch"),
     ("git_status", "Git status"),
@@ -83,10 +91,10 @@ PROMPT_SEGMENTS: Tuple[Tuple[str, str], ...] = (
     ("jobs", "Jobs"),
     ("cmd_duration", "Duration"),
 )
-PROMPT_SEGMENT_IDS: Tuple[str, ...] = tuple(k for k, _ in PROMPT_SEGMENTS)
+PROMPT_SEGMENT_IDS: tuple[str, ...] = tuple(k for k, _ in PROMPT_SEGMENTS)
 PROMPT_SEGMENT_SET = frozenset(PROMPT_SEGMENT_IDS)
 
-PROMPT_TOKENS: Tuple[Tuple[str, str, str], ...] = (
+PROMPT_TOKENS: tuple[tuple[str, str, str], ...] = (
     ("red", "Red", "ansi:c1"),
     ("green", "Green", "ansi:c2"),
     ("yellow", "Yellow", "ansi:c3"),
@@ -133,11 +141,11 @@ DEFAULT_PROMPT_ROLES: Mapping[str, str] = MappingProxyType(
     }
 )
 
-PROMPT_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = ()
+PROMPT_PRESETS: tuple[tuple[str, str, str, Mapping[str, str]], ...] = ()
 PROMPT_PRESET_MAP: Mapping[str, Mapping[str, str]] = {}
 
 # Canonical LS_COLORS / eza file categories (mapped onto shell/.dircolors sections)
-DIRCOLOR_SEGMENTS: Tuple[Tuple[str, str], ...] = (
+DIRCOLOR_SEGMENTS: tuple[tuple[str, str], ...] = (
     ("dir", "Directories"),
     ("executable", "Executables"),
     ("link", "Symlinks"),
@@ -149,7 +157,7 @@ DIRCOLOR_SEGMENTS: Tuple[Tuple[str, str], ...] = (
     ("media", "Images & Media"),
     ("log", "Logs & Temp"),
 )
-DIRCOLOR_SEGMENT_IDS: Tuple[str, ...] = tuple(k for k, _ in DIRCOLOR_SEGMENTS)
+DIRCOLOR_SEGMENT_IDS: tuple[str, ...] = tuple(k for k, _ in DIRCOLOR_SEGMENTS)
 DIRCOLOR_SEGMENT_SET = frozenset(DIRCOLOR_SEGMENT_IDS)
 
 DEFAULT_DIRCOLOR_ROLES: Mapping[str, str] = MappingProxyType(
@@ -167,17 +175,17 @@ DEFAULT_DIRCOLOR_ROLES: Mapping[str, str] = MappingProxyType(
     }
 )
 
-DIRCOLOR_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = ()
+DIRCOLOR_PRESETS: tuple[tuple[str, str, str, Mapping[str, str]], ...] = ()
 DIRCOLOR_PRESET_MAP: Mapping[str, Mapping[str, str]] = {}
 
 
-def parse_prompt_style(spec: str, label: str = "prompt style") -> Tuple[str, bool, bool]:
+def parse_prompt_style(spec: str, label: str = "prompt style") -> tuple[str, bool, bool]:
     """Parse a prompt style string like 'bold blue' or 'bright_red' into (token, bold, dimmed)."""
     if not isinstance(spec, str) or not spec.strip():
         raise ConfigError(f"{label} must be a non-empty string (e.g. 'bold blue')")
     bold = False
     dimmed = False
-    token: Optional[str] = None
+    token: str | None = None
     for raw_part in spec.strip().lower().split():
         raw = raw_part.replace("-", "_")
         if raw == "bold":
@@ -202,7 +210,7 @@ def parse_prompt_style(spec: str, label: str = "prompt style") -> Tuple[str, boo
 def normalize_prompt_style(spec: str, label: str = "prompt style") -> str:
     """Validate and canonicalize a prompt style string."""
     token, bold, dimmed = parse_prompt_style(spec, label=label)
-    parts: List[str] = []
+    parts: list[str] = []
     if bold:
         parts.append("bold")
     if dimmed:
@@ -227,13 +235,13 @@ def resolve_prompt_token_hex(palette: Palette, token: str) -> str:
 
 # ─── Terminal Surface Overrides (`[surface]` in theme.toml / looks/*.toml) ──
 
-SURFACE_SEGMENTS: Tuple[Tuple[str, str, str], ...] = (
+SURFACE_SEGMENTS: tuple[tuple[str, str, str], ...] = (
     ("fg", "Foreground (text)", "Plain terminal text in Ghostty, Zed, VS Code, T3"),
     ("cursor", "Cursor", "Block/bar cursor color in Ghostty, VS Code, T3"),
     ("selection", "Selection", "Text selection highlight in Ghostty, VS Code, T3"),
 )
-SURFACE_SEGMENT_IDS: Tuple[str, ...] = tuple(s[0] for s in SURFACE_SEGMENTS)
-SURFACE_SEGMENT_SET: FrozenSet[str] = frozenset(SURFACE_SEGMENT_IDS)
+SURFACE_SEGMENT_IDS: tuple[str, ...] = tuple(s[0] for s in SURFACE_SEGMENTS)
+SURFACE_SEGMENT_SET: frozenset[str] = frozenset(SURFACE_SEGMENT_IDS)
 DEFAULT_SURFACE_ROLES: Mapping[str, str] = MappingProxyType(
     {
         "fg": "default",
@@ -241,7 +249,7 @@ DEFAULT_SURFACE_ROLES: Mapping[str, str] = MappingProxyType(
         "selection": "default",
     }
 )
-SURFACE_PRESETS: Tuple[Tuple[str, str, str, int, Mapping[str, str]], ...] = ()
+SURFACE_PRESETS: tuple[tuple[str, str, str, int, Mapping[str, str]], ...] = ()
 
 
 def normalize_surface_token(spec: str, label: str = "surface color") -> str:
@@ -262,8 +270,8 @@ def resolve_surface_colors(
     palette: Palette,
     *,
     bg_shift: int = 0,
-    surface_roles: Optional[Mapping[str, str]] = None,
-) -> Dict[str, str]:
+    surface_roles: Mapping[str, str] | None = None,
+) -> dict[str, str]:
     """Resolve effective terminal bg, fg, cursor, and selection #RRGGBB hexes."""
     roles = surface_roles or DEFAULT_SURFACE_ROLES
     bg = adjust_terminal_bg(palette.ui["bg"], bg_shift)
@@ -288,26 +296,26 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True)
 class SelectionDoc:
-    default: Optional[str] = None
-    t3_base: Optional[str] = None
-    terminal_look: Optional[str] = None
+    default: str | None = None
+    t3_base: str | None = None
+    terminal_look: str | None = None
     terminal_bg_shift: int = 0
-    apps: Tuple[Tuple[str, str], ...] = ()
-    surface: Tuple[Tuple[str, str], ...] = ()
-    prompt: Tuple[Tuple[str, str], ...] = ()
-    dircolors: Tuple[Tuple[str, str], ...] = ()
+    apps: tuple[tuple[str, str], ...] = ()
+    surface: tuple[tuple[str, str], ...] = ()
+    prompt: tuple[tuple[str, str], ...] = ()
+    dircolors: tuple[tuple[str, str], ...] = ()
     malformed: bool = False
 
-    def apps_dict(self) -> Dict[str, str]:
+    def apps_dict(self) -> dict[str, str]:
         return dict(self.apps)
 
-    def surface_dict(self) -> Dict[str, str]:
+    def surface_dict(self) -> dict[str, str]:
         return dict(self.surface)
 
-    def prompt_dict(self) -> Dict[str, str]:
+    def prompt_dict(self) -> dict[str, str]:
         return dict(self.prompt)
 
-    def dircolors_dict(self) -> Dict[str, str]:
+    def dircolors_dict(self) -> dict[str, str]:
         return dict(self.dircolors)
 
     def is_empty(self) -> bool:
@@ -336,7 +344,7 @@ class EffectiveSelection:
     local: SelectionDoc
     local_exists: bool
     local_malformed: bool
-    warnings: Tuple[str, ...]
+    warnings: tuple[str, ...]
     surface_roles: Mapping[str, str] = DEFAULT_SURFACE_ROLES
     surface_overrides: Mapping[str, str] = MappingProxyType({})
     prompt_roles: Mapping[str, str] = DEFAULT_PROMPT_ROLES
@@ -344,13 +352,13 @@ class EffectiveSelection:
     dircolor_roles: Mapping[str, str] = DEFAULT_DIRCOLOR_ROLES
     dircolor_overrides: Mapping[str, str] = MappingProxyType({})
     terminal_bg_shift: int = 0
-    terminal_look: Optional[str] = None
+    terminal_look: str | None = None
 
-    def following_apps(self) -> Tuple[str, ...]:
+    def following_apps(self) -> tuple[str, ...]:
         """Apps that follow the main theme (not listed in local [apps] exceptions)."""
         return tuple(a for a in VALID_APPS if a not in self.exceptions)
 
-    def unmanaged_apps(self) -> FrozenSet[str]:
+    def unmanaged_apps(self) -> frozenset[str]:
         """Apps explicitly pinned to `default` (unmanaged by bin/theme)."""
         return frozenset(a for a, v in self.per_app.items() if v == UNMANAGED_VALUE)
 
@@ -383,7 +391,7 @@ def load_shared_config(path: Path) -> SelectionDoc:
         raise ConfigError(f"repo seed config missing: {path}")
     try:
         raw = load_toml_file(path)
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         raise ConfigError(f"failed to parse {path}: {exc}") from exc
 
     extra = sorted(set(raw.keys()) - SEED_TOP_KEYS)
@@ -410,9 +418,9 @@ def load_shared_config(path: Path) -> SelectionDoc:
     return SelectionDoc(default=default_val, t3_base=t3_base_val, terminal_look=term_look_val)
 
 
-def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
+def load_local_config(path: Path) -> tuple[SelectionDoc, list[str]]:
     """Load machine-local `~/.config/dot/theme.toml` (malformed files warn cleanly)."""
-    warnings: List[str] = []
+    warnings: list[str] = []
     if not path.exists() and not path.is_symlink():
         return SelectionDoc(), warnings
 
@@ -424,7 +432,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
 
     try:
         raw = load_toml_file(path)
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         warnings.append(
             f"ignoring malformed local config {path}: {exc} (fix it or run 'theme reset' to clear)"
         )
@@ -434,7 +442,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
     if extra_top:
         warnings.append(f"{path}: ignoring unknown top-level keys: {', '.join(extra_top)}")
 
-    default_val: Optional[str] = None
+    default_val: str | None = None
     if "default" in raw:
         v = raw["default"]
         if isinstance(v, str) and SLUG_RE.fullmatch(v):
@@ -442,7 +450,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
         else:
             warnings.append(f"{path}: ignoring invalid 'default' value {v!r}")
 
-    t3_base_val: Optional[str] = None
+    t3_base_val: str | None = None
     if "t3_base" in raw:
         v = raw["t3_base"]
         if isinstance(v, str) and T3_ID_RE.fullmatch(v) and v not in RESERVED_T3_BASE_IDS:
@@ -450,7 +458,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
         else:
             warnings.append(f"{path}: ignoring invalid 't3_base' value {v!r}")
 
-    term_look_val: Optional[str] = None
+    term_look_val: str | None = None
     if "terminal_look" in raw:
         v = raw["terminal_look"]
         if isinstance(v, str) and SLUG_RE.fullmatch(v):
@@ -466,7 +474,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
         except ConfigError:
             warnings.append(f"{path}: ignoring invalid 'terminal_bg_shift' value {v!r}")
 
-    apps: List[Tuple[str, str]] = []
+    apps: list[tuple[str, str]] = []
     if "apps" in raw:
         apps_raw = raw["apps"]
         if not isinstance(apps_raw, dict):
@@ -482,7 +490,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
                 else:
                     warnings.append(f"{path}: ignoring unknown [apps] key {k!r}")
 
-    surface_entries: List[Tuple[str, str]] = []
+    surface_entries: list[tuple[str, str]] = []
     if "surface" in raw:
         sf_raw = raw["surface"]
         if not isinstance(sf_raw, dict):
@@ -502,7 +510,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
             for k in sorted(set(sf_raw.keys()) - SURFACE_SEGMENT_SET):
                 warnings.append(f"{path}: ignoring unknown [surface] key {k!r}")
 
-    prompt_entries: List[Tuple[str, str]] = []
+    prompt_entries: list[tuple[str, str]] = []
     if "prompt" in raw:
         prompt_raw = raw["prompt"]
         if not isinstance(prompt_raw, dict):
@@ -522,7 +530,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
             for k in sorted(set(prompt_raw.keys()) - PROMPT_SEGMENT_SET):
                 warnings.append(f"{path}: ignoring unknown [prompt] segment {k!r}")
 
-    dircolor_entries: List[Tuple[str, str]] = []
+    dircolor_entries: list[tuple[str, str]] = []
     if "dircolors" in raw:
         dc_raw = raw["dircolors"]
         if not isinstance(dc_raw, dict):
@@ -560,7 +568,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
 def load_state(
     repo_root: Path,
     xdg_config_home: Path,
-) -> Tuple[PaletteCatalog, SelectionDoc, SelectionDoc, EffectiveSelection]:
+) -> tuple[PaletteCatalog, SelectionDoc, SelectionDoc, EffectiveSelection]:
     """Load palette catalog, repo seed, local config, and resolved effective selection."""
     catalog = load_catalog(repo_root, xdg_config_home)
     seed = load_shared_config(shared_config_path(repo_root))
@@ -603,14 +611,14 @@ def resolve_effective(
     catalog: PaletteCatalog,
     *,
     local_exists: bool = False,
-    extra_warnings: Tuple[str, ...] = (),
+    extra_warnings: tuple[str, ...] = (),
     seed_look: Any = None,
 ) -> EffectiveSelection:
     """Resolve effective palettes using 2 simple rules:
     1. Main theme = local.default (if set) else seed.default.
     2. Every app uses main theme, unless explicitly listed in local [apps] (or seed.terminal_look on a fresh machine).
     """
-    warnings: List[str] = list(catalog.warnings) + list(extra_warnings)
+    warnings: list[str] = list(catalog.warnings) + list(extra_warnings)
     fallback_id = _fallback_palette_id(catalog)
 
     if local.default is not None:
@@ -637,9 +645,9 @@ def resolve_effective(
             if term_app not in local_apps:
                 local_apps[term_app] = seed_look.palette
 
-    per_app: Dict[str, str] = {}
-    per_app_source: Dict[str, str] = {}
-    resolved_exceptions: Dict[str, str] = {}
+    per_app: dict[str, str] = {}
+    per_app_source: dict[str, str] = {}
+    resolved_exceptions: dict[str, str] = {}
 
     for app in VALID_APPS:
         if app in local_apps:
@@ -741,7 +749,7 @@ def materialize_local(
     seed: SelectionDoc,
     local: SelectionDoc,
     *,
-    effective: Optional[EffectiveSelection] = None,
+    effective: EffectiveSelection | None = None,
 ) -> SelectionDoc:
     """Ensure local config carries complete defaults (incl. seed terminal_look if active) when first saved."""
     if local.default is not None:
@@ -772,7 +780,7 @@ def materialize_local(
 
 
 def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
-    lines: List[str] = []
+    lines: list[str] = []
     if is_seed:
         lines.extend(
             [
@@ -804,7 +812,7 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
         lines.append(f"terminal_bg_shift = {shift}")
 
     if not is_seed:
-        all_apps: List[Tuple[str, str]] = []
+        all_apps: list[tuple[str, str]] = []
         known = doc.apps_dict()
         for app in VALID_APPS:
             if app in known:
@@ -818,7 +826,7 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
                 lines.append(f'{k} = "{v}"')
 
         surface_known = doc.surface_dict()
-        surface_rows: List[Tuple[str, str]] = []
+        surface_rows: list[tuple[str, str]] = []
         for seg in SURFACE_SEGMENT_IDS:
             if seg in surface_known:
                 norm = normalize_surface_token(surface_known[seg], label=f"surface.{seg}")
@@ -831,7 +839,7 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
                 lines.append(f'{k} = "{v}"')
 
         prompt_known = doc.prompt_dict()
-        prompt_rows: List[Tuple[str, str]] = []
+        prompt_rows: list[tuple[str, str]] = []
         for seg in PROMPT_SEGMENT_IDS:
             if seg in prompt_known:
                 norm = normalize_prompt_style(prompt_known[seg], label=f"prompt.{seg}")
@@ -844,7 +852,7 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
                 lines.append(f'{k} = "{v}"')
 
         dc_known = doc.dircolors_dict()
-        dc_rows: List[Tuple[str, str]] = []
+        dc_rows: list[tuple[str, str]] = []
         for seg in DIRCOLOR_SEGMENT_IDS:
             if seg in dc_known:
                 norm = normalize_prompt_style(dc_known[seg], label=f"dircolors.{seg}")
@@ -898,19 +906,19 @@ _UNSET_LOOK = object()
 def with_updated_selection(
     doc: SelectionDoc,
     *,
-    palette_id: Optional[str] = None,
-    app: Optional[str] = None,
-    apps: Optional[Iterable[str]] = None,
+    palette_id: str | None = None,
+    app: str | None = None,
+    apps: Iterable[str] | None = None,
     unset: bool = False,
     clear_apps: bool = False,
-    t3_base: Optional[str] = None,
+    t3_base: str | None = None,
     terminal_look: Any = _UNSET_LOOK,
-    terminal_bg_shift: Optional[int] = None,
-    surface_updates: Optional[Mapping[str, str]] = None,
+    terminal_bg_shift: int | None = None,
+    surface_updates: Mapping[str, str] | None = None,
     reset_surface: bool = False,
-    prompt_updates: Optional[Mapping[str, str]] = None,
+    prompt_updates: Mapping[str, str] | None = None,
     reset_prompt: bool = False,
-    dircolor_updates: Optional[Mapping[str, str]] = None,
+    dircolor_updates: Mapping[str, str] | None = None,
     reset_dircolors: bool = False,
 ) -> SelectionDoc:
     apps_map = {} if clear_apps else doc.apps_dict()
@@ -930,7 +938,7 @@ def with_updated_selection(
     if terminal_bg_shift is not None:
         new_shift = validate_terminal_bg_shift(terminal_bg_shift)
 
-    target_list: List[str] = []
+    target_list: list[str] = []
     if apps is not None:
         target_list.extend(apps)
     if app is not None and app not in target_list:
@@ -1056,7 +1064,7 @@ def history_path(xdg_state_home: Path) -> Path:
     return xdg_state_home / "dot" / "theme-history.json"
 
 
-def _doc_to_snapshot(doc: SelectionDoc, *, local_existed: bool, label: str = "") -> Dict[str, Any]:
+def _doc_to_snapshot(doc: SelectionDoc, *, local_existed: bool, label: str = "") -> dict[str, Any]:
     return {
         "ts": int(time.time()),
         "label": label,
@@ -1072,9 +1080,9 @@ def _doc_to_snapshot(doc: SelectionDoc, *, local_existed: bool, label: str = "")
     }
 
 
-def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
+def snapshot_to_doc(entry: Mapping[str, Any]) -> tuple[SelectionDoc, bool]:
     apps_raw = entry.get("apps") or []
-    apps: List[Tuple[str, str]] = []
+    apps: list[tuple[str, str]] = []
     if isinstance(apps_raw, list):
         for pair in apps_raw:
             if (
@@ -1087,7 +1095,7 @@ def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
             ):
                 apps.append((pair[0], pair[1]))
     surface_raw = entry.get("surface") or []
-    surface_items: List[Tuple[str, str]] = []
+    surface_items: list[tuple[str, str]] = []
     if isinstance(surface_raw, list):
         for pair in surface_raw:
             if (
@@ -1104,7 +1112,7 @@ def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
                 if norm != DEFAULT_SURFACE_ROLES[pair[0]]:
                     surface_items.append((pair[0], norm))
     prompt_raw = entry.get("prompt") or []
-    prompt_items: List[Tuple[str, str]] = []
+    prompt_items: list[tuple[str, str]] = []
     if isinstance(prompt_raw, list):
         for pair in prompt_raw:
             if (
@@ -1121,7 +1129,7 @@ def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
                 if norm != DEFAULT_PROMPT_ROLES[pair[0]]:
                     prompt_items.append((pair[0], norm))
     dc_raw = entry.get("dircolors") or []
-    dc_items: List[Tuple[str, str]] = []
+    dc_items: list[tuple[str, str]] = []
     if isinstance(dc_raw, list):
         for pair in dc_raw:
             if (
@@ -1159,7 +1167,7 @@ def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
     return doc, bool(entry.get("local_existed", not doc.is_empty()))
 
 
-def peek_history(xdg_state_home: Path) -> List[Dict[str, Any]]:
+def peek_history(xdg_state_home: Path) -> list[dict[str, Any]]:
     path = history_path(xdg_state_home)
     if not path.is_file() or path.is_symlink():
         return []
@@ -1167,8 +1175,8 @@ def peek_history(xdg_state_home: Path) -> List[Dict[str, Any]]:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(raw, list):
             return [e for e in raw if isinstance(e, dict)]
-    except Exception:
-        pass
+    except (OSError, ValueError):
+        return []
     return []
 
 
@@ -1208,7 +1216,7 @@ def push_history(
     )
 
 
-def pop_history(xdg_state_home: Path, repo_root: Path) -> Optional[Dict[str, Any]]:
+def pop_history(xdg_state_home: Path, repo_root: Path) -> dict[str, Any] | None:
     entries = peek_history(xdg_state_home)
     if not entries:
         return None

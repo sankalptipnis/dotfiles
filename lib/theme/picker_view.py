@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import shutil
-from typing import List, Mapping, Optional, Sequence, Tuple
+from collections.abc import Mapping, Sequence
 
 from theme.config import VALID_APPS
 from theme.palettes import Palette, PaletteCatalog, hex_to_rgb
@@ -14,7 +14,7 @@ from theme.targets import LIVE_PREVIEW_APPS
 FOLLOW_MAIN_ROW = "__follow_main__"
 
 # Tab 0 = Main theme; Tabs 1..7 = individual apps in canonical order
-TABS: Tuple[Optional[str], ...] = (None,) + VALID_APPS
+TABS: tuple[str | None, ...] = (None,) + VALID_APPS
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _RESET = "\x1b[0m"
@@ -40,9 +40,9 @@ def _mix_hex(hex_a: str, hex_b: str, weight_b: float) -> str:
     ra, ga, ba = hex_to_rgb(hex_a)
     rb, gb, bb = hex_to_rgb(hex_b)
     w = max(0.0, min(1.0, weight_b))
-    r = int(round(ra * (1.0 - w) + rb * w))
-    g = int(round(ga * (1.0 - w) + gb * w))
-    b = int(round(ba * (1.0 - w) + bb * w))
+    r = round(ra * (1.0 - w) + rb * w)
+    g = round(ga * (1.0 - w) + gb * w)
+    b = round(ba * (1.0 - w) + bb * w)
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
@@ -55,7 +55,7 @@ def _clip_ansi(text: str, max_width: int) -> str:
         return ""
     if _vis_len(text) <= max_width:
         return text
-    out: List[str] = []
+    out: list[str] = []
     vis = 0
     limit = max_width - 1 if max_width >= 2 else max_width
     pos = 0
@@ -102,11 +102,11 @@ def _box_card(
     width: int,
     palette: Palette,
     bg_outer: str,
-) -> List[str]:
+) -> list[str]:
     u = palette.ui
     inner_w = max(4, width - 2)
     bdr = _fg(u["border"])
-    rows: List[str] = []
+    rows: list[str] = []
 
     title_bg = u["bg_surface"]
     gap = max(1, inner_w - _vis_len(title_left) - _vis_len(title_right) - 2)
@@ -125,7 +125,7 @@ def _box_card(
     return rows
 
 
-def _build_python_preview(pal: Palette, inner_w: int) -> List[str]:
+def _build_python_preview(pal: Palette, inner_w: int) -> list[str]:
     u = pal.ui
     s = pal.syntax
     bg_hi = u["bg_surface"]
@@ -173,7 +173,7 @@ def _build_python_preview(pal: Palette, inner_w: int) -> List[str]:
     ]
 
 
-def _build_diff_preview(pal: Palette, inner_w: int) -> List[str]:
+def _build_diff_preview(pal: Palette, inner_w: int) -> list[str]:
     u = pal.ui
     s = pal.syntax
     del_bg = _mix_hex(u["bg"], s["deleted"], 0.16)
@@ -214,9 +214,9 @@ def _build_diff_preview(pal: Palette, inner_w: int) -> List[str]:
 
 def _build_terminal_preview(
     pal: Palette,
-    shell_scheme: Optional[ShellScheme] = None,
-    prompt_roles: Optional[Mapping[str, str]] = None,
-) -> List[str]:
+    shell_scheme: ShellScheme | None = None,
+    prompt_roles: Mapping[str, str] | None = None,
+) -> list[str]:
     scheme = shell_scheme or CALM_SCHEME
     lines = render_picker_shell_lines(
         pal,
@@ -234,9 +234,9 @@ def _render_tab_bar(
     exceptions: Mapping[str, str],
     pal: Palette,
     cols: int,
-    staged_tabs: Optional[Mapping[Optional[str], str]] = None,
-    inactive_apps: Optional[Mapping[str, str]] = None,
-    installed_apps: Optional[Mapping[str, bool]] = None,
+    staged_tabs: Mapping[str | None, str] | None = None,
+    inactive_apps: Mapping[str, str] | None = None,
+    installed_apps: Mapping[str, bool] | None = None,
 ) -> str:
     u = pal.ui
     s = pal.syntax
@@ -245,8 +245,8 @@ def _render_tab_bar(
     inactive = inactive_apps or {}
     installed = installed_apps
 
-    def _build_chunks(compact: bool) -> List[str]:
-        chunks: List[str] = []
+    def _build_chunks(compact: bool) -> list[str]:
+        chunks: list[str] = []
         for idx, tab_app in enumerate(TABS):
             is_cur = idx == tab_idx
             is_staged = tab_app in staged
@@ -327,18 +327,18 @@ def _build_left_sidebar(
     catalog: PaletteCatalog,
     cursor: int,
     saved_item: str,
-    staged_item: Optional[str],
+    staged_item: str | None,
     main_palette_id: str,
-    tab_app: Optional[str],
+    tab_app: str | None,
     width: int,
     height: int,
     pal: Palette,
-) -> List[str]:
+) -> list[str]:
     u = pal.ui
     s = pal.syntax
     a = pal.terminal_ansi
     bg = u["bg_chrome"]
-    rows: List[str] = []
+    rows: list[str] = []
 
     staged_tag = f" {_fg(s['added'])}{_BOLD}· staged{_RESET}" if staged_item is not None else ""
     if tab_app is None:
@@ -466,15 +466,15 @@ def _build_right_preview(
     pal: Palette,
     width: int,
     height: int,
-    shell_scheme: Optional[ShellScheme] = None,
-    prompt_roles: Optional[Mapping[str, str]] = None,
-) -> List[str]:
+    shell_scheme: ShellScheme | None = None,
+    prompt_roles: Mapping[str, str] | None = None,
+) -> list[str]:
     u = pal.ui
     s = pal.syntax
     bg = u["bg_chrome"]
     card_w = max(20, width - 2)
     inner_w = max(16, card_w - 2)
-    rows: List[str] = []
+    rows: list[str] = []
 
     py_lines = _build_python_preview(pal, inner_w)
     diff_lines = _build_diff_preview(pal, inner_w)
@@ -534,7 +534,7 @@ def _build_right_preview(
     return rows[:height]
 
 
-def _render_help_body(pal: Palette, cols: int, body_h: int) -> List[str]:
+def _render_help_body(pal: Palette, cols: int, body_h: int) -> list[str]:
     u = pal.ui
     bg = u["bg_chrome"]
     card_w = min(cols - 2, 76)
@@ -570,7 +570,7 @@ def _render_help_body(pal: Palette, cols: int, body_h: int) -> List[str]:
     )
     pad_left = max(0, (cols - card_w) // 2)
     pad_top = max(0, (body_h - len(card)) // 2)
-    rows: List[str] = []
+    rows: list[str] = []
     for _ in range(pad_top):
         rows.append(_fill("", cols, bg))
     for ln in card:
@@ -580,7 +580,7 @@ def _render_help_body(pal: Palette, cols: int, body_h: int) -> List[str]:
     return rows[:body_h]
 
 
-def _items_for_tab(ordered_ids: Sequence[str], tab_app: Optional[str]) -> Tuple[str, ...]:
+def _items_for_tab(ordered_ids: Sequence[str], tab_app: str | None) -> tuple[str, ...]:
     if tab_app is None:
         return tuple(ordered_ids)
     return (FOLLOW_MAIN_ROW,) + tuple(ordered_ids)
@@ -591,7 +591,7 @@ def _preview_palette_for_item(item: str, main_palette_id: str, catalog: PaletteC
     return catalog.palettes[pid]
 
 
-def _format_staged_entry(tab_app: Optional[str], value: str) -> str:
+def _format_staged_entry(tab_app: str | None, value: str) -> str:
     label = "Main" if tab_app is None else tab_app
     if value == FOLLOW_MAIN_ROW:
         return f"{label}→main"
@@ -600,14 +600,14 @@ def _format_staged_entry(tab_app: Optional[str], value: str) -> str:
 
 def _build_impact_line(
     *,
-    tab_app: Optional[str],
+    tab_app: str | None,
     selected_item: str,
     main_palette_id: str,
     exceptions: Mapping[str, str],
     pal: Palette,
-    staged_tabs: Optional[Mapping[Optional[str], str]] = None,
-    inactive_apps: Optional[Mapping[str, str]] = None,
-    installed_apps: Optional[Mapping[str, bool]] = None,
+    staged_tabs: Mapping[str | None, str] | None = None,
+    inactive_apps: Mapping[str, str] | None = None,
+    installed_apps: Mapping[str, bool] | None = None,
     no_live: bool = False,
 ) -> str:
     u = pal.ui
@@ -711,18 +711,18 @@ def render_picker_frame(
     cursor: int,
     main_palette_id: str,
     exceptions: Mapping[str, str],
-    saved_main_id: Optional[str] = None,
-    saved_exceptions: Optional[Mapping[str, str]] = None,
-    staged_tabs: Optional[Mapping[Optional[str], str]] = None,
-    inactive_apps: Optional[Mapping[str, str]] = None,
-    installed_apps: Optional[Mapping[str, bool]] = None,
+    saved_main_id: str | None = None,
+    saved_exceptions: Mapping[str, str] | None = None,
+    staged_tabs: Mapping[str | None, str] | None = None,
+    inactive_apps: Mapping[str, str] | None = None,
+    installed_apps: Mapping[str, bool] | None = None,
     no_live: bool = False,
-    notice_msg: Optional[str] = None,
+    notice_msg: str | None = None,
     show_help: bool = False,
-    error_msg: Optional[str] = None,
-    size: Optional[Tuple[int, int]] = None,
-    shell_scheme: Optional[ShellScheme] = None,
-    prompt_roles: Optional[Mapping[str, str]] = None,
+    error_msg: str | None = None,
+    size: tuple[int, int] | None = None,
+    shell_scheme: ShellScheme | None = None,
+    prompt_roles: Mapping[str, str] | None = None,
 ) -> str:
     tab_app = TABS[tab_idx]
     staged = staged_tabs or {}
@@ -772,7 +772,7 @@ def render_picker_frame(
     )
 
     body_h = max(4, rows_total - 4)
-    body_rows: List[str] = []
+    body_rows: list[str] = []
 
     if show_help:
         body_rows = _render_help_body(pal, cols, body_h)

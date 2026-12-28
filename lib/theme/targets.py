@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import platform
-import re
 import shutil
 import stat
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+)
 
 from theme.config import (
-    DEFAULT_PROMPT_ROLES,
     DEFAULT_T3_BASE,
     RESERVED_T3_BASE_IDS,
     UNMANAGED_VALUE,
@@ -67,12 +70,13 @@ BAT_MANAGED_HEADER = "# Managed by bin/theme"
 T3_MAX_ENV_THEMES = 32
 LIVE_PREVIEW_APPS = frozenset({"zed", "sublime", "t3"})
 
-WhichFn = Callable[[str, Tuple[Path, ...]], Optional[str]]
-RunCmdFn = Callable[[Sequence[str]], subprocess.CompletedProcess]
-SpawnCmdFn = Callable[[Sequence[str]], None]
+if TYPE_CHECKING:
+    WhichFn = Callable[[str, tuple[Path, ...]], str | None]
+    RunCmdFn = Callable[[Sequence[str]], subprocess.CompletedProcess]
+    SpawnCmdFn = Callable[[Sequence[str]], None]
 
 
-def _default_which(name: str, extra_dirs: Tuple[Path, ...] = ()) -> Optional[str]:
+def _default_which(name: str, extra_dirs: tuple[Path, ...] = ()) -> str | None:
     found = shutil.which(name)
     if found:
         return found
@@ -86,8 +90,7 @@ def _default_which(name: str, extra_dirs: Tuple[Path, ...] = ()) -> Optional[str
 def _default_run_cmd(argv: Sequence[str]) -> subprocess.CompletedProcess:
     return subprocess.run(
         list(argv),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         text=True,
         check=False,
     )
@@ -114,10 +117,10 @@ class TargetContext:
     which: WhichFn = _default_which
     run_cmd: RunCmdFn = _default_run_cmd
     spawn_cmd: SpawnCmdFn = _default_spawn_cmd
-    app_dirs: Tuple[Path, ...] = ()
+    app_dirs: tuple[Path, ...] = ()
 
     @classmethod
-    def from_env(cls, repo_root: Path) -> "TargetContext":
+    def from_env(cls, repo_root: Path) -> TargetContext:
         home = Path.home()
         xdg_cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config"))
         xdg_state = Path(os.environ.get("XDG_STATE_HOME") or (home / ".local" / "state"))
@@ -223,8 +226,8 @@ class TargetResult:
     palette_id: str
     status: str  # "applied" | "unchanged" | "skipped" | "error"
     detail: str = ""
-    warnings: Tuple[str, ...] = ()
-    hints: Tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+    hints: tuple[str, ...] = ()
     inactive_reason: str = ""
 
 
@@ -246,7 +249,7 @@ def is_repo_t3_base(ctx: TargetContext, base_id: str) -> bool:
     return cand.is_file() and not cand.is_symlink() and _is_within_dir(cand, ctx.repo_root / "t3" / "themes")
 
 
-def _load_t3_base_file(path: Path, allowed_dir: Path) -> Dict[str, Any]:
+def _load_t3_base_file(path: Path, allowed_dir: Path) -> dict[str, Any]:
     try:
         st = os.lstat(str(path))
     except FileNotFoundError as exc:
@@ -257,7 +260,7 @@ def _load_t3_base_file(path: Path, allowed_dir: Path) -> Dict[str, Any]:
         raise ThemeIOError(f"T3 base path escapes themes directory: {path}")
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
-        raise ValueError(f"T3 base {path} must be a JSON object")
+        raise TypeError(f"T3 base {path} must be a JSON object")
     if raw.get("appearance", "dark") != "dark":
         raise ValueError(f"T3 base {path} has non-dark appearance {raw.get('appearance')!r}")
     return raw
@@ -267,15 +270,15 @@ def resolve_t3_base(
     ctx: TargetContext,
     base_id: str,
     palette: Palette,
-) -> Tuple[str, Dict[str, Any], str, List[str]]:
+) -> tuple[str, dict[str, Any], str, list[str]]:
     """Resolve `base_id` to `(resolved_id, base_dict, origin, warnings)`.
 
     Search order: repo `t3/themes/<id>.json` -> `${T3CODE_HOME:-~/.t3}/userdata/themes/<id>.json`.
     Falls back softly: requested -> `t3-clawd-custom` -> synthetic `"default"`.
     """
-    warnings: List[str] = []
+    warnings: list[str] = []
 
-    def _try_id(bid: str) -> Optional[Tuple[Dict[str, Any], str]]:
+    def _try_id(bid: str) -> tuple[dict[str, Any], str] | None:
         if bid == "default":
             return synthetic_t3_default_base(palette), "synthetic"
         if not T3_ID_RE.fullmatch(bid) or bid in RESERVED_T3_BASE_IDS:
@@ -298,7 +301,7 @@ def resolve_t3_base(
         if found is not None:
             return base_id, found[0], found[1], warnings
         warnings.append(f"t3_base '{base_id}' not found; falling back")
-    except Exception as exc:
+    except (OSError, ThemeIOError, ValueError, TypeError) as exc:
         warnings.append(f"invalid t3_base '{base_id}' ({exc}); falling back")
 
     if base_id != DEFAULT_T3_BASE:
@@ -306,7 +309,7 @@ def resolve_t3_base(
             fb = _try_id(DEFAULT_T3_BASE)
             if fb is not None:
                 return DEFAULT_T3_BASE, fb[0], fb[1], warnings
-        except Exception as exc:
+        except (OSError, ThemeIOError, ValueError, TypeError) as exc:
             warnings.append(f"fallback t3_base '{DEFAULT_T3_BASE}' failed ({exc}); using synthetic default")
 
     return "default", synthetic_t3_default_base(palette), "synthetic", warnings
@@ -315,7 +318,7 @@ def resolve_t3_base(
 # ─── Binary & App Discovery (re-exported from theme.discovery) ───────────────
 
 
-def detect_installed_apps(ctx: TargetContext) -> Dict[str, bool]:
+def detect_installed_apps(ctx: TargetContext) -> dict[str, bool]:
     """Return `{app: is_installed}` for all registered targets (lightweight, zero subprocesses)."""
     return {app: TARGET_REGISTRY[app].is_installed(ctx) for app in VALID_APPS}
 
@@ -323,7 +326,7 @@ def detect_installed_apps(ctx: TargetContext) -> Dict[str, bool]:
 # ─── Active-Theme Drift Detection (Single Source of Truth) ───────────────────
 
 
-def _detect_app_inactive(ctx: TargetContext, app: str) -> Tuple[str, List[str]]:
+def _detect_app_inactive(ctx: TargetContext, app: str) -> tuple[str, list[str]]:
     """Return `(short_inactive_reason, parse_warnings)` for `app`."""
     if app == "bat":
         if not _find_delta(ctx) or not ctx.delta_gitconfig_path.is_file():
@@ -399,13 +402,13 @@ def _detect_app_inactive(ctx: TargetContext, app: str) -> Tuple[str, List[str]]:
 def detect_inactive_apps(
     ctx: TargetContext,
     *,
-    installed: Optional[Dict[str, bool]] = None,
-    unmanaged: Optional[Iterable[str]] = None,
-) -> Dict[str, str]:
+    installed: dict[str, bool] | None = None,
+    unmanaged: Iterable[str] | None = None,
+) -> dict[str, str]:
     """Return `{app: short_reason}` for installed managed apps not configured for 'Global Theme'."""
     inst = installed if installed is not None else detect_installed_apps(ctx)
     unmanaged_set = set(unmanaged or ())
-    inactive: Dict[str, str] = {}
+    inactive: dict[str, str] = {}
     for app in VALID_APPS:
         if app in unmanaged_set or not inst.get(app):
             continue
@@ -425,8 +428,8 @@ def render_preview_artifacts(
     t3_base: str = DEFAULT_T3_BASE,
     *,
     terminal_bg_shift: int = 0,
-    surface_roles: Optional[Mapping[str, str]] = None,
-) -> Tuple[List[Tuple[Path, bytes]], str, List[str]]:
+    surface_roles: Mapping[str, str] | None = None,
+) -> tuple[list[tuple[Path, bytes]], str, list[str]]:
     """Return `(file_writes, detail_str, warnings)` for live-preview targets (`zed`, `sublime`, `t3`)."""
     if app == "zed":
         data = render_zed(
@@ -464,7 +467,7 @@ def _apply_ghostty(
     *,
     reload_app: bool = True,
     terminal_bg_shift: int = 0,
-    surface_roles: Optional[Mapping[str, str]] = None,
+    surface_roles: Mapping[str, str] | None = None,
 ) -> TargetResult:
     if not _is_ghostty_installed(ctx):
         return TargetResult(app="ghostty", palette_id=palette.id, status="skipped", detail="not installed")
@@ -472,7 +475,7 @@ def _apply_ghostty(
         palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
     ).encode("utf-8")
     changed = safe_atomic_write(ctx.ghostty_theme_path, content, repo_root=ctx.repo_root)
-    hints: List[str] = []
+    hints: list[str] = []
     if reload_app and changed:
         reloaded = False
         if _ghostty_supports_sigusr2(ctx):
@@ -495,8 +498,8 @@ def _apply_ghostty(
 def _render_starship_bytes(
     ctx: TargetContext,
     palette: Palette,
-    prompt_roles: Optional[Mapping[str, str]] = None,
-) -> Optional[bytes]:
+    prompt_roles: Mapping[str, str] | None = None,
+) -> bytes | None:
     if not ctx.starship_base_path.is_file():
         return None
     base_text = ctx.starship_base_path.read_text(encoding="utf-8")
@@ -506,8 +509,8 @@ def _render_starship_bytes(
 def _render_dircolors_bytes(
     ctx: TargetContext,
     palette: Palette,
-    dircolor_roles: Optional[Mapping[str, str]] = None,
-) -> Optional[bytes]:
+    dircolor_roles: Mapping[str, str] | None = None,
+) -> bytes | None:
     if not ctx.dircolors_base_path.is_file():
         return None
     base_text = ctx.dircolors_base_path.read_text(encoding="utf-8")
@@ -518,8 +521,8 @@ def _apply_shell(
     ctx: TargetContext,
     palette: Palette,
     *,
-    prompt_roles: Optional[Mapping[str, str]] = None,
-    dircolor_roles: Optional[Mapping[str, str]] = None,
+    prompt_roles: Mapping[str, str] | None = None,
+    dircolor_roles: Mapping[str, str] | None = None,
 ) -> TargetResult:
     content = render_shell(palette).encode("utf-8")
 
@@ -584,7 +587,7 @@ def _apply_artifact_target(
     *,
     t3_base: str = DEFAULT_T3_BASE,
     terminal_bg_shift: int = 0,
-    surface_roles: Optional[Mapping[str, str]] = None,
+    surface_roles: Mapping[str, str] | None = None,
     include_hints: bool = True,
 ) -> TargetResult:
     installed_map = {
@@ -630,7 +633,7 @@ def _vscode_manifest_matches(ext_dir: Path, expected_pkg_json: str) -> bool:
     try:
         actual = json.loads(pkg_file.read_text(encoding="utf-8"))
         expected = json.loads(expected_pkg_json)
-    except Exception:
+    except (OSError, ValueError):
         return False
     if not isinstance(actual, dict):
         return False
@@ -641,12 +644,12 @@ def _locate_vscode_ext_dir(
     ctx: TargetContext,
     code_bin: str,
     *,
-    expected_pkg: Optional[str] = None,
-) -> Optional[Path]:
+    expected_pkg: str | None = None,
+) -> Path | None:
     # Fast path: read ~/.vscode/extensions/extensions.json first (~1ms vs ~1s Electron CLI spawn)
     ext_json = ctx.home / ".vscode" / "extensions" / "extensions.json"
     if ext_json.is_file():
-        try:
+        with contextlib.suppress(OSError, ValueError):
             entries = json.loads(ext_json.read_text(encoding="utf-8"))
             if isinstance(entries, list):
                 for entry in entries:
@@ -660,8 +663,6 @@ def _locate_vscode_ext_dir(
                                 expected_pkg is None or _vscode_manifest_matches(p, expected_pkg)
                             ):
                                 return p
-        except Exception:
-            pass
 
     # Fallback: query VS Code CLI (handles custom --extensions-dir or stale extensions.json)
     res = ctx.run_cmd([code_bin, "--locate-extension", VSCODE_EXTENSION_ID])
@@ -680,7 +681,7 @@ def _apply_vscode(
     palette: Palette,
     *,
     terminal_bg_shift: int = 0,
-    surface_roles: Optional[Mapping[str, str]] = None,
+    surface_roles: Mapping[str, str] | None = None,
     include_hints: bool = True,
 ) -> TargetResult:
     code_bin = _find_vscode(ctx)
@@ -753,14 +754,14 @@ def _apply_vscode(
     )
 
 
-def _bat_list_themes(ctx: TargetContext, bat_bin: str) -> Optional[set]:
+def _bat_list_themes(ctx: TargetContext, bat_bin: str) -> set | None:
     res = ctx.run_cmd([bat_bin, "--list-themes"])
     if res.returncode != 0:
         return None
     return {line.strip() for line in (res.stdout or "").splitlines() if line.strip()}
 
 
-def _delta_list_themes(ctx: TargetContext, delta_bin: str) -> Optional[set]:
+def _delta_list_themes(ctx: TargetContext, delta_bin: str) -> set | None:
     res = ctx.run_cmd([delta_bin, "--list-syntax-themes"])
     if res.returncode != 0:
         return None
@@ -779,7 +780,7 @@ def _write_managed_file(
     *,
     repo_root: Path,
     unmanaged_hint: str,
-    warnings: List[str],
+    warnings: list[str],
 ) -> bool:
     if path.exists() or path.is_symlink():
         assert_not_symlink_or_nonregular(path)
@@ -804,7 +805,7 @@ def _apply_bat(ctx: TargetContext, palette: Palette, *, include_hints: bool = Tr
     tmtheme_path = bat_paths.tmtheme_path
     tm_changed = safe_atomic_write(tmtheme_path, render_tmtheme(palette), repo_root=ctx.repo_root)
 
-    warnings: List[str] = []
+    warnings: list[str] = []
     themes_bin = (bat_cache_dir / "themes.bin") if bat_cache_dir else None
     cache_stale = False
     if themes_bin is not None:
@@ -818,7 +819,7 @@ def _apply_bat(ctx: TargetContext, palette: Palette, *, include_hints: bool = Tr
                 cache_stale = True
 
     # Short-circuit pre-check when we already know a rebuild is required
-    bat_themes: Optional[set] = None
+    bat_themes: set | None = None
     needs_rebuild = tm_changed or cache_stale
     if not needs_rebuild:
         bat_themes = _bat_list_themes(ctx, bat_bin)
@@ -877,10 +878,11 @@ def _apply_bat(ctx: TargetContext, palette: Palette, *, include_hints: bool = Tr
             )
             if ctx.delta_gitconfig_path.is_file() and not ctx.delta_gitconfig_path.is_symlink():
                 existing_delta = ctx.delta_gitconfig_path.read_text(encoding="utf-8", errors="replace")
-                if existing_delta.startswith(BAT_MANAGED_HEADER):
-                    if safe_unlink(ctx.delta_gitconfig_path, repo_root=ctx.repo_root):
-                        delta_changed = True
-                        warnings.append(f"removed stale {ctx.delta_gitconfig_path} so git diff stays healthy")
+                if existing_delta.startswith(BAT_MANAGED_HEADER) and safe_unlink(
+                    ctx.delta_gitconfig_path, repo_root=ctx.repo_root
+                ):
+                    delta_changed = True
+                    warnings.append(f"removed stale {ctx.delta_gitconfig_path} so git diff stays healthy")
 
     any_change = tm_changed or rebuilt or cfg_changed or delta_changed
     inactive_reason = ""
@@ -906,12 +908,12 @@ class TargetAdapter:
     name: str
     supports_live_preview: bool
     is_installed: Callable[[TargetContext], bool]
-    preview_paths: Callable[[TargetContext], List[Path]]
+    preview_paths: Callable[[TargetContext], list[Path]]
     apply_fn: Callable[[TargetContext, Palette, str, bool, bool], TargetResult]
-    probe_state: Callable[[TargetContext, Palette, str, List[str]], str]
-    detect_inactive: Callable[[TargetContext], Tuple[str, List[str]]]
+    probe_state: Callable[[TargetContext, Palette, str, list[str]], str]
+    detect_inactive: Callable[[TargetContext], tuple[str, list[str]]]
     unmanage: Callable[[TargetContext], TargetResult]
-    managed_paths: Callable[[TargetContext], List[Path]]
+    managed_paths: Callable[[TargetContext], list[Path]]
 
 
 def _unlink_if_regular(path: Path, *, repo_root: Path) -> bool:
@@ -979,20 +981,26 @@ def _unmanage_bat(ctx: TargetContext) -> TargetResult:
         if bat_paths is not None:
             tm_removed = _unlink_if_regular(bat_paths.tmtheme_path, repo_root=ctx.repo_root)
             removed_any = removed_any or tm_removed
-            if bat_paths.config_file.is_file() and not bat_paths.config_file.is_symlink():
-                if bat_paths.config_file.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER):
-                    removed_any = safe_unlink(bat_paths.config_file, repo_root=ctx.repo_root) or removed_any
+            if (
+                bat_paths.config_file.is_file()
+                and not bat_paths.config_file.is_symlink()
+                and bat_paths.config_file.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER)
+            ):
+                removed_any = safe_unlink(bat_paths.config_file, repo_root=ctx.repo_root) or removed_any
             if tm_removed:
                 ctx.run_cmd([bat_bin, "cache", "--build"])
-    if ctx.delta_gitconfig_path.is_file() and not ctx.delta_gitconfig_path.is_symlink():
-        if ctx.delta_gitconfig_path.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER):
-            removed_any = safe_unlink(ctx.delta_gitconfig_path, repo_root=ctx.repo_root) or removed_any
+    if (
+        ctx.delta_gitconfig_path.is_file()
+        and not ctx.delta_gitconfig_path.is_symlink()
+        and ctx.delta_gitconfig_path.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER)
+    ):
+        removed_any = safe_unlink(ctx.delta_gitconfig_path, repo_root=ctx.repo_root) or removed_any
     detail = "removed managed bat/delta theme files" if removed_any else "app default (unmanaged)"
     return TargetResult(app="bat", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
 
 
-def _bat_managed_paths(ctx: TargetContext) -> List[Path]:
-    paths: List[Path] = []
+def _bat_managed_paths(ctx: TargetContext) -> list[Path]:
+    paths: list[Path] = []
     bat_bin = _find_bat(ctx)
     if bat_bin:
         bat_paths, _err = resolve_bat_paths(ctx, bat_bin)
@@ -1007,9 +1015,9 @@ def _probe_ghostty(
     ctx: TargetContext,
     palette: Palette,
     _t3b: str,
-    _warns: List[str],
+    _warns: list[str],
     terminal_bg_shift: int = 0,
-    surface_roles: Optional[Mapping[str, str]] = None,
+    surface_roles: Mapping[str, str] | None = None,
 ) -> str:
     if not _is_ghostty_installed(ctx):
         return "skipped (not installed)"
@@ -1025,9 +1033,9 @@ def _probe_shell(
     ctx: TargetContext,
     palette: Palette,
     _t3b: str,
-    _warns: List[str],
-    prompt_roles: Optional[Mapping[str, str]] = None,
-    dircolor_roles: Optional[Mapping[str, str]] = None,
+    _warns: list[str],
+    prompt_roles: Mapping[str, str] | None = None,
+    dircolor_roles: Mapping[str, str] | None = None,
 ) -> str:
     st = _bytes_state(ctx.shell_palette_path, render_shell(palette).encode("utf-8"))
     if st != "synced":
@@ -1043,7 +1051,7 @@ def _probe_shell(
     return "synced"
 
 
-def _shell_managed_paths(ctx: TargetContext) -> List[Path]:
+def _shell_managed_paths(ctx: TargetContext) -> list[Path]:
     paths = [ctx.shell_palette_path]
     if ctx.starship_base_path.is_file():
         paths.append(ctx.starship_config_path)
@@ -1058,9 +1066,9 @@ def _probe_artifact_target(
     installed_fn: Callable[[TargetContext], bool],
     palette: Palette,
     t3_base: str,
-    warnings: List[str],
+    warnings: list[str],
     terminal_bg_shift: int = 0,
-    surface_roles: Optional[Mapping[str, str]] = None,
+    surface_roles: Mapping[str, str] | None = None,
 ) -> str:
     if not installed_fn(ctx):
         return "skipped (not installed)"
@@ -1087,9 +1095,9 @@ def _probe_vscode(
     ctx: TargetContext,
     palette: Palette,
     _t3b: str,
-    _warns: List[str],
+    _warns: list[str],
     terminal_bg_shift: int = 0,
-    surface_roles: Optional[Mapping[str, str]] = None,
+    surface_roles: Mapping[str, str] | None = None,
 ) -> str:
     code_bin = _find_vscode(ctx)
     if not code_bin:
@@ -1109,7 +1117,7 @@ def _probe_vscode(
     )
 
 
-def _probe_bat(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List[str]) -> str:
+def _probe_bat(ctx: TargetContext, palette: Palette, _t3b: str, _warns: list[str]) -> str:
     bat_bin = _find_bat(ctx)
     if not bat_bin:
         return "skipped (not installed)"
@@ -1127,7 +1135,7 @@ def _probe_bat(ctx: TargetContext, palette: Palette, _t3b: str, _warns: List[str
     return "synced"
 
 
-def _vscode_managed_paths(ctx: TargetContext) -> List[Path]:
+def _vscode_managed_paths(ctx: TargetContext) -> list[Path]:
     code_bin = _find_vscode(ctx)
     if not code_bin:
         return []
@@ -1137,7 +1145,7 @@ def _vscode_managed_paths(ctx: TargetContext) -> List[Path]:
     return [ext_dir / "themes" / "global-theme.json"]
 
 
-TARGET_REGISTRY: Dict[str, TargetAdapter] = {
+TARGET_REGISTRY: dict[str, TargetAdapter] = {
     "ghostty": TargetAdapter(
         name="ghostty",
         supports_live_preview=False,
@@ -1224,10 +1232,10 @@ def apply_single_target(
     palette: Palette,
     *,
     t3_base: str = DEFAULT_T3_BASE,
-    prompt_roles: Optional[Mapping[str, str]] = None,
-    dircolor_roles: Optional[Mapping[str, str]] = None,
+    prompt_roles: Mapping[str, str] | None = None,
+    dircolor_roles: Mapping[str, str] | None = None,
     terminal_bg_shift: int = 0,
-    surface_roles: Optional[Mapping[str, str]] = None,
+    surface_roles: Mapping[str, str] | None = None,
     reload_apps: bool = True,
     include_hints: bool = True,
 ) -> TargetResult:
@@ -1269,7 +1277,7 @@ def apply_single_target(
                 include_hints=include_hints,
             )
         return adapter.apply_fn(ctx, palette, t3_base, reload_apps, include_hints)
-    except Exception as exc:
+    except (OSError, ThemeIOError, RenderError, ValueError, TypeError) as exc:
         return TargetResult(app=app, palette_id=palette.id, status="error", detail=str(exc))
 
 
@@ -1281,7 +1289,7 @@ def bump_theme_generation(ctx: TargetContext) -> None:
     """Write a monotonic generation stamp so open shells auto-refresh palettes on next prompt."""
     gen_file = theme_gen_path(ctx)
     try:
-        safe_atomic_write(gen_file, f"{time.time_ns()}\n".encode("utf-8"), repo_root=ctx.repo_root)
+        safe_atomic_write(gen_file, f"{time.time_ns()}\n".encode(), repo_root=ctx.repo_root)
     except (ThemeIOError, OSError):
         pass
 
@@ -1291,19 +1299,19 @@ def apply_effective(
     effective: EffectiveSelection,
     catalog: PaletteCatalog,
     *,
-    apps: Optional[Iterable[str]] = None,
+    apps: Iterable[str] | None = None,
     reload_apps: bool = True,
     include_hints: bool = True,
-) -> List[TargetResult]:
+) -> list[TargetResult]:
     app_set = set(apps) if apps is not None else None
     selected = list(VALID_APPS) if app_set is None else [a for a in VALID_APPS if a in app_set]
-    results: List[TargetResult] = []
+    results: list[TargetResult] = []
     for app in selected:
         pid = effective.per_app[app]
         if pid == UNMANAGED_VALUE:
             try:
                 results.append(TARGET_REGISTRY[app].unmanage(ctx))
-            except Exception as exc:
+            except (OSError, ThemeIOError, ValueError) as exc:
                 results.append(TargetResult(app=app, palette_id=UNMANAGED_VALUE, status="error", detail=str(exc)))
             continue
         pal = catalog.palettes[pid]
@@ -1346,10 +1354,10 @@ def apply_effective(
     return results
 
 
-def live_preview_paths_for_apps(ctx: TargetContext, apps: Iterable[str]) -> List[Path]:
+def live_preview_paths_for_apps(ctx: TargetContext, apps: Iterable[str]) -> list[Path]:
     """Return all file paths mutated during `theme pick` live preview for `apps`."""
     app_set = set(apps)
-    paths: List[Path] = []
+    paths: list[Path] = []
     for app in VALID_APPS:
         if app in app_set:
             paths.extend(TARGET_REGISTRY[app].preview_paths(ctx))
@@ -1364,7 +1372,7 @@ class DiffItem:
     app: str
     palette_id: str
     action: str  # "create" | "update" | "remove" | "unchanged" | "skipped" | "error"
-    path: Optional[Path] = None
+    path: Path | None = None
     detail: str = ""
 
 
@@ -1373,12 +1381,12 @@ def plan_target_diffs(
     effective: EffectiveSelection,
     catalog: PaletteCatalog,
     *,
-    apps: Optional[Iterable[str]] = None,
-) -> List[DiffItem]:
+    apps: Iterable[str] | None = None,
+) -> list[DiffItem]:
     """Compute a read-only dry-run plan of file creates/updates/removals for `theme diff`."""
     app_set = set(apps) if apps is not None else None
     selected = list(VALID_APPS) if app_set is None else [a for a in VALID_APPS if a in app_set]
-    items: List[DiffItem] = []
+    items: list[DiffItem] = []
 
     for app in selected:
         adapter = TARGET_REGISTRY[app]
@@ -1389,9 +1397,12 @@ def plan_target_diffs(
                 items.append(DiffItem(app=app, palette_id=pid, action="unchanged", detail="already unmanaged"))
             else:
                 for p in existing:
-                    if app == "bat" and p.name in ("config", "delta.gitconfig"):
-                        if not p.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER):
-                            continue
+                    if (
+                        app == "bat"
+                        and p.name in ("config", "delta.gitconfig")
+                        and not p.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER)
+                    ):
+                        continue
                     items.append(DiffItem(app=app, palette_id=pid, action="remove", path=p, detail="unmanage"))
             continue
 
@@ -1400,7 +1411,7 @@ def plan_target_diffs(
             continue
 
         pal = catalog.palettes[pid]
-        warns: List[str] = []
+        warns: list[str] = []
         if app == "ghostty":
             pairs = [
                 (
@@ -1430,7 +1441,7 @@ def plan_target_diffs(
                     terminal_bg_shift=effective.terminal_bg_shift,
                     surface_roles=effective.surface_roles,
                 )
-            except Exception as exc:
+            except (OSError, ThemeIOError, RenderError, ValueError, TypeError) as exc:
                 items.append(DiffItem(app=app, palette_id=pid, action="error", detail=str(exc)))
                 continue
         else:
@@ -1481,7 +1492,7 @@ class TargetExplanation:
     installed: bool
     state: str
     uses_terminal_overrides: bool
-    paths: Tuple[Path, ...]
+    paths: tuple[Path, ...]
     inactive_reason: str = ""
     embedded_shell_pair: str = ""
 
@@ -1491,8 +1502,8 @@ def explain_targets(
     effective: EffectiveSelection,
     catalog: PaletteCatalog,
     *,
-    apps: Optional[Iterable[str]] = None,
-) -> List[TargetExplanation]:
+    apps: Iterable[str] | None = None,
+) -> list[TargetExplanation]:
     """Return full provenance, paths, `[terminal]` status, and pair diagnostics per target."""
     app_set = set(apps) if apps is not None else None
     selected = list(VALID_APPS) if app_set is None else [a for a in VALID_APPS if a in app_set]
@@ -1500,7 +1511,7 @@ def explain_targets(
     state_by_app = {r[0]: r[3] for r in rows}
     shell_pid = effective.per_app["shell"]
 
-    out: List[TargetExplanation] = []
+    out: list[TargetExplanation] = []
     for app in selected:
         adapter = TARGET_REGISTRY[app]
         pid = effective.per_app[app]
@@ -1542,11 +1553,11 @@ def collect_status_diagnostics(
     ctx: TargetContext,
     effective: EffectiveSelection,
     catalog: PaletteCatalog,
-) -> Tuple[List[Tuple[str, str, str, str]], List[str]]:
+) -> tuple[list[tuple[str, str, str, str]], list[str]]:
     """Return `(rows, warnings)` where each row is `(app, palette_id, source, state)`."""
     installed = detect_installed_apps(ctx)
-    rows: List[Tuple[str, str, str, str]] = []
-    warnings: List[str] = list(effective.warnings)
+    rows: list[tuple[str, str, str, str]] = []
+    warnings: list[str] = list(effective.warnings)
 
     # Active-theme drift checks (installed apps only, single source of truth)
     drift_labels = {
@@ -1556,8 +1567,8 @@ def collect_status_diagnostics(
         "vscode": ("VS Code", ctx.vscode_settings_path),
         "t3": ("T3 Code", ctx.t3_settings_path),
     }
-    inactive_reasons: Dict[str, str] = {}
-    drift_warnings: List[str] = []
+    inactive_reasons: dict[str, str] = {}
+    drift_warnings: list[str] = []
     unmanaged_set = effective.unmanaged_apps()
     for app, (label, path) in drift_labels.items():
         if app in unmanaged_set or not installed.get(app):
@@ -1650,7 +1661,7 @@ def collect_status_diagnostics(
 
     # T3-specific folder hygiene checks (32-theme cap, legacy symlink / active drift)
     if installed["t3"] and ctx.t3_themes_dir.is_dir():
-        server_default_theme: Optional[str] = None
+        server_default_theme: str | None = None
         parsed_t3, _ = _read_jsonc_dict(ctx.t3_settings_path, "T3 Code")
         if parsed_t3 and isinstance(parsed_t3.get("defaultTheme"), str):
             server_default_theme = parsed_t3["defaultTheme"]

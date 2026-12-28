@@ -10,13 +10,15 @@ import sys
 import termios
 import time
 import tty
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple
+from typing import TYPE_CHECKING
 
 from theme.config import (
     UNMANAGED_VALUE,
     VALID_APPS,
+    ConfigError,
     EffectiveSelection,
     SelectionDoc,
     load_state,
@@ -53,12 +55,16 @@ from theme.shell_specimen import load_live_shell_scheme
 from theme.targets import (
     LIVE_PREVIEW_APPS,
     TargetContext,
+    TargetResult,
     apply_effective,
     detect_inactive_apps,
     detect_installed_apps,
     live_preview_paths_for_apps,
     render_preview_artifacts,
 )
+
+if TYPE_CHECKING:
+    from typing import Self
 
 __all__ = [
     "DEBOUNCE_SECONDS",
@@ -111,7 +117,7 @@ def build_osc_palette_seq(palette: Palette, mode: str) -> str:
     return "".join(parts)
 
 
-def build_osc_reset_seq(mode: str, restore_shell_palette: Optional[Palette] = None) -> str:
+def build_osc_reset_seq(mode: str, restore_shell_palette: Palette | None = None) -> str:
     if mode == "ghostty":
         return "\x1b]104\x07\x1b]110\x07\x1b]111\x07\x1b]112\x07"
     if mode == "shell" and restore_shell_palette is not None:
@@ -125,35 +131,35 @@ def build_osc_reset_seq(mode: str, restore_shell_palette: Optional[Palette] = No
 @dataclass
 class FileSnapshot:
     existed: bool
-    data: Optional[bytes]
+    data: bytes | None
     mode: int
 
 
 @dataclass
 class PreviewTransaction:
     ctx: TargetContext
-    live_apps: Tuple[str, ...]
-    snapshots: Dict[Path, FileSnapshot] = field(default_factory=dict)
-    last_written: Dict[Path, bytes] = field(default_factory=dict)
-    quarantined: Set[Path] = field(default_factory=set)
+    live_apps: tuple[str, ...]
+    snapshots: dict[Path, FileSnapshot] = field(default_factory=dict)
+    last_written: dict[Path, bytes] = field(default_factory=dict)
+    quarantined: set[Path] = field(default_factory=set)
     mutated: bool = False
     _committed: bool = False
 
-    def __enter__(self) -> "PreviewTransaction":
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         if not self._committed:
             self.rollback()
 
     def mark_committed(self) -> None:
         self._committed = True
 
-    def quarantined_apps(self) -> Set[str]:
+    def quarantined_apps(self) -> set[str]:
         """Return live-preview app names that had an externally modified file quarantined."""
         if not self.quarantined:
             return set()
-        out: Set[str] = set()
+        out: set[str] = set()
         for app in self.live_apps:
             for path in live_preview_paths_for_apps(self.ctx, (app,)):
                 if path in self.quarantined:
@@ -175,8 +181,8 @@ class PreviewTransaction:
             else:
                 self.snapshots[path] = FileSnapshot(existed=False, data=None, mode=0o644)
 
-    def _rollback_paths(self, paths: Iterable[Path]) -> List[str]:
-        warnings: List[str] = []
+    def _rollback_paths(self, paths: Iterable[Path]) -> list[str]:
+        warnings: list[str] = []
         for path in paths:
             if path in self.quarantined:
                 self.last_written.pop(path, None)
@@ -209,7 +215,7 @@ class PreviewTransaction:
                 else:
                     safe_unlink(path, repo_root=self.ctx.repo_root)
                 self.last_written.pop(path, None)
-            except Exception as exc:
+            except (ThemeIOError, OSError) as exc:
                 warnings.append(f"rollback failed for {path}: {exc}")
         return warnings
 
@@ -219,7 +225,7 @@ class PreviewTransaction:
         *,
         catalog: PaletteCatalog,
         target_apps: Iterable[str],
-    ) -> List[str]:
+    ) -> list[str]:
         """Apply live-preview targets for `effective` limited to `target_apps`.
 
         Records exact intended bytes only for successful writes, permanently quarantines
@@ -234,7 +240,7 @@ class PreviewTransaction:
             self.capture_initial()
 
         installed = detect_installed_apps(self.ctx)
-        errors: List[str] = []
+        errors: list[str] = []
         for app in active_live:
             if not installed.get(app):
                 continue
@@ -256,12 +262,16 @@ class PreviewTransaction:
                         errors.append(f"{app} preview paused: external edit on {path.name}")
                         continue
                     # Respect external modifications made since our last preview write
-                    if path in self.last_written and path.is_file() and not path.is_symlink():
-                        if path.read_bytes() != self.last_written[path]:
-                            errors.append(f"{app} preview paused: external edit on {path.name}")
-                            self.quarantined.add(path)
-                            self.last_written.pop(path, None)
-                            continue
+                    if (
+                        path in self.last_written
+                        and path.is_file()
+                        and not path.is_symlink()
+                        and path.read_bytes() != self.last_written[path]
+                    ):
+                        errors.append(f"{app} preview paused: external edit on {path.name}")
+                        self.quarantined.add(path)
+                        self.last_written.pop(path, None)
+                        continue
                     safe_atomic_write(path, data, repo_root=self.ctx.repo_root)
                     if path in self.snapshots:
                         self.last_written[path] = data
@@ -287,7 +297,7 @@ class PreviewTransaction:
                 continue
         return False
 
-    def rollback_apps(self, apps: Iterable[str]) -> List[str]:
+    def rollback_apps(self, apps: Iterable[str]) -> list[str]:
         """Restore live-preview files for specific `apps` only; leave other previewed apps intact."""
         target_set = set(apps)
         target_live = [a for a in self.live_apps if a in target_set]
@@ -297,7 +307,7 @@ class PreviewTransaction:
         self.mutated = bool(self.last_written)
         return warnings
 
-    def rollback(self) -> List[str]:
+    def rollback(self) -> list[str]:
         """Restore all live-preview files to their pre-pick bytes/absence; skip external edits."""
         if not self.mutated:
             return []
@@ -352,10 +362,10 @@ def parse_key_bytes(raw: bytes) -> str:
 
 def read_key(
     fd: int,
-    timeout: Optional[float],
+    timeout: float | None,
     *,
-    wakeup_fd: Optional[int] = None,
-) -> Optional[str]:
+    wakeup_fd: int | None = None,
+) -> str | None:
     """Read one keypress from `fd` with optional timeout & instant signal wakeup pipe."""
     watch = [fd, wakeup_fd] if wakeup_fd is not None else [fd]
     try:
@@ -415,12 +425,12 @@ def _safe_write_tty(stream, text: str) -> None:
 def run_picker(
     ctx: TargetContext,
     *,
-    app: Optional[str] = None,
+    app: str | None = None,
     no_live: bool = False,
     stdin=None,
     stdout=None,
-    env: Optional[Mapping[str, str]] = None,
-    read_key_fn: Optional[Callable[[int, Optional[float]], Optional[str]]] = None,
+    env: Mapping[str, str] | None = None,
+    read_key_fn: Callable[[int, float | None], str | None] | None = None,
 ) -> int:
     in_stream = stdin if stdin is not None else sys.stdin
     out_stream = stdout if stdout is not None else sys.stdout
@@ -446,8 +456,8 @@ def run_picker(
         draft_local = materialize_local(seed, local, effective=initial_eff)
         draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
 
-        def _compute_staged_tabs(cur_eff: EffectiveSelection) -> Dict[Optional[str], str]:
-            staged: Dict[Optional[str], str] = {}
+        def _compute_staged_tabs(cur_eff: EffectiveSelection) -> dict[str | None, str]:
+            staged: dict[str | None, str] = {}
             if cur_eff.main_palette != initial_eff.main_palette:
                 staged[None] = cur_eff.main_palette
             for a in VALID_APPS:
@@ -469,9 +479,9 @@ def run_picker(
 
         cursor = _default_cursor_for_tab(tab_idx)
 
-        all_live_apps: Tuple[str, ...] = () if no_live else tuple(a for a in VALID_APPS if a in LIVE_PREVIEW_APPS)
+        all_live_apps: tuple[str, ...] = () if no_live else tuple(a for a in VALID_APPS if a in LIVE_PREVIEW_APPS)
         sh_init = initial_eff.per_app["shell"]
-        pre_pick_shell_palette = catalog.palettes[sh_init] if sh_init in catalog.palettes else None
+        pre_pick_shell_palette = catalog.palettes.get(sh_init)
         tx = PreviewTransaction(ctx=ctx, live_apps=all_live_apps)
         if all_live_apps:
             tx.capture_initial()
@@ -485,25 +495,25 @@ def run_picker(
         def _on_winch(_signum, _frame) -> None:
             resized_by_signal["flag"] = True
 
-        prev_handlers: Dict[int, object] = {}
+        prev_handlers: dict[int, object] = {}
         is_real_tty = read_key_fn is None and in_stream.isatty()
         fd = in_stream.fileno() if is_real_tty else -1
         old_termios = None
-        wakeup_r: Optional[int] = None
-        wakeup_w: Optional[int] = None
-        prev_wakeup_fd: Optional[int] = None
+        wakeup_r: int | None = None
+        wakeup_w: int | None = None
+        prev_wakeup_fd: int | None = None
 
         show_help = False
-        malformed_msg: Optional[str] = (
+        malformed_msg: str | None = (
             f"Malformed {short_path(local_config_path(ctx.xdg_config_home), ctx.home)} — fix it or run 'theme reset' before saving"
             if local.malformed
             else None
         )
-        error_msg: Optional[str] = None
-        notice_msg: Optional[str] = None
+        error_msg: str | None = None
+        notice_msg: str | None = None
         live_shell_scheme = load_live_shell_scheme(ctx.repo_root)
         cur_tab_unmanaged = False
-        pending_preview_at: Optional[float] = None
+        pending_preview_at: float | None = None
         osc_touched = False
         last_osc_mode = "none"
         action = "cancel"
@@ -513,7 +523,7 @@ def run_picker(
             base_eff: EffectiveSelection,
             t_idx: int,
             cur_pos: int,
-        ) -> Tuple[SelectionDoc, Tuple[str, ...]]:
+        ) -> tuple[SelectionDoc, tuple[str, ...]]:
             t_app = TABS[t_idx]
             chosen = _items_for_tab(ordered_ids, t_app)[cur_pos]
             if t_app is None:
@@ -533,8 +543,8 @@ def run_picker(
             pending_preview_at = None
             if no_live:
                 return
-            to_rollback: List[str] = []
-            to_preview: List[str] = []
+            to_rollback: list[str] = []
+            to_preview: list[str] = []
             for a in all_live_apps:
                 if draft_eff.per_app[a] == initial_eff.per_app[a]:
                     to_rollback.append(a)
@@ -593,7 +603,7 @@ def run_picker(
             cur_tab = TABS[tab_idx]
             cur_tab_unmanaged = bool(cur_tab is not None and draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE)
 
-        def _rollback_all() -> List[str]:
+        def _rollback_all() -> list[str]:
             nonlocal osc_touched, last_osc_mode
             if osc_touched and last_osc_mode != "none":
                 _safe_write_tty(
@@ -666,7 +676,7 @@ def run_picker(
                 )
                 _safe_write_tty(out_stream, frame)
 
-                timeout: Optional[float] = None
+                timeout: float | None = None
                 if pending_preview_at is not None:
                     timeout = max(0.0, pending_preview_at - time.monotonic())
 
@@ -815,7 +825,7 @@ def run_picker(
         chosen_item = _items_for_tab(ordered_ids, tab_app)[cursor]
         if cur_tab_unmanaged and tab_app is not None:
             final_local = draft_local
-            cur_target_apps: Tuple[str, ...] = (tab_app,)
+            cur_target_apps: tuple[str, ...] = (tab_app,)
         else:
             final_local, cur_target_apps = _candidate_local_and_apps(draft_local, draft_eff, tab_idx, cursor)
         preview_eff = resolve_effective(seed, final_local, catalog, local_exists=True)
@@ -841,7 +851,7 @@ def run_picker(
                 )
             else:
                 final_eff = initial_eff
-        except Exception as exc:
+        except (ConfigError, ThemeIOError, OSError, ValueError) as exc:
             rb_warns = _rollback_all()
             for w in rb_warns:
                 sys.stderr.write(f"warning: {w}\n")
@@ -849,7 +859,7 @@ def run_picker(
             return 1
 
         if None in final_changes or tab_app is None:
-            apply_apps: Tuple[str, ...] = VALID_APPS
+            apply_apps: tuple[str, ...] = VALID_APPS
         else:
             touched = set(cur_target_apps)
             for k in final_changes:
