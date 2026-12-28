@@ -1,8 +1,8 @@
 [meta]
-id = "nosferatu-ember-deep"
-name = "Nosferatu — Ember Deep"
-description = "Smoky slate-charcoal (#141517) Nosferatu — Ember terminal with copper docs, antique gold archives, and crimson error signals"
-palette = "nosferatu-ember"
+id = "ember-dread"
+name = "Ember Dread"
+description = "Smoky slate-charcoal (#141517) Ember Dread terminal with copper docs, antique gold archives, and crimson error signals"
+palette = "ember-dread"
 bg_shift = -15
 
 [prompt]

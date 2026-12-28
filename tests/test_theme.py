@@ -216,7 +216,7 @@ class PaletteCatalogTests(unittest.TestCase):
                     "catppuccin-mocha-transparent",
                     "blume",
                     "dracula",
-                    "nosferatu-ember",
+                    "ember-dread",
                     "panda-syntax",
                 },
             )
@@ -2931,7 +2931,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         real_looks = load_looks(REPO_ROOT, Path("/nonexistent-xdg"), real_cat)
         self.assertIn("velvet-dream", real_looks.looks)
         self.assertIn("monokai-pro-spectrum-deep", real_looks.looks)
-        self.assertIn("nosferatu-ember-deep", real_looks.looks)
+        self.assertIn("ember-dread", real_looks.looks)
         self.assertEqual(real_looks.warnings, ())
 
         with tempfile.TemporaryDirectory() as td:
