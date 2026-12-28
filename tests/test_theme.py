@@ -208,14 +208,11 @@ class PaletteCatalogTests(unittest.TestCase):
                     "velvet-dream",
                     "dark-modern",
                     "dark-plus-syntax",
-                    "monokai-dark-soda",
-                    "monokai-night",
+                    "monokai-pop",
                     "monokai-pro",
                     "monokai-pro-spectrum",
-                    "monokai-sublime",
                     "catppuccin-mocha-transparent",
                     "blume",
-                    "dracula",
                     "ember-dread",
                     "panda-syntax",
                 },
@@ -251,13 +248,13 @@ class PaletteCatalogTests(unittest.TestCase):
 
             priv_dir = ctx.xdg_config_home / "dot" / "palettes"
             _write_fake_palette(priv_dir, "nosferatu", bg="#17191B")
-            _write_fake_palette(priv_dir, "dracula", bg="#282A36")
+            _write_fake_palette(priv_dir, "panda-syntax", bg="#282A36")
 
             cat2 = load_catalog(repo, ctx.xdg_config_home)
             self.assertIn("nosferatu", cat2.private_ids)
             self.assertFalse(cat2.is_repo_shared_eligible("nosferatu"))
-            self.assertTrue(cat2.is_repo_shared_eligible("dracula"))
-            self.assertIn("dracula", cat2.shadowed_ids)
+            self.assertTrue(cat2.is_repo_shared_eligible("panda-syntax"))
+            self.assertIn("panda-syntax", cat2.shadowed_ids)
             self.assertTrue(any("shadows repo" in w for w in cat2.warnings))
 
     def test_invalid_palettes_rejected(self) -> None:
@@ -284,7 +281,7 @@ class TwoRuleSelectionTests(unittest.TestCase):
             repo, ctx = _make_isolated_env(td)
             priv_dir = ctx.xdg_config_home / "dot" / "palettes"
             _write_fake_palette(priv_dir, "nosferatu")
-            _write_fake_palette(priv_dir, "dracula")  # shadows repo dracula
+            _write_fake_palette(priv_dir, "panda-syntax")  # shadows repo dracula
             cat = load_catalog(repo, ctx.xdg_config_home)
 
             seed = load_shared_config(shared_config_path(repo))
@@ -296,11 +293,11 @@ class TwoRuleSelectionTests(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 validate_palette_for_save("nosferatu", cat, shared=True)
             with self.assertRaises(ConfigError):
-                validate_palette_for_save("dracula", cat, shared=True)
+                validate_palette_for_save("panda-syntax", cat, shared=True)
             validate_palette_for_save("blume", cat, shared=True)
             # Local allows both
             validate_palette_for_save("nosferatu", cat, shared=False)
-            validate_palette_for_save("dracula", cat, shared=False)
+            validate_palette_for_save("panda-syntax", cat, shared=False)
 
             # Rule 1 & Rule 2: main = local.default, apps follow main except local [apps]
             local = SelectionDoc(default="nosferatu", apps=(("shell", "velvet-dream"),))
@@ -328,9 +325,9 @@ class TwoRuleSelectionTests(unittest.TestCase):
             self.assertTrue(reset_local_config(ctx.xdg_config_home, repo))
             self.assertFalse(lpath.exists())
 
-            save_local_config(ctx.xdg_config_home, repo, SelectionDoc(default="dracula"))
+            save_local_config(ctx.xdg_config_home, repo, SelectionDoc(default="panda-syntax"))
             self.assertTrue(lpath.is_file())
-            cleared = with_updated_selection(SelectionDoc(default="dracula"), unset=True)
+            cleared = with_updated_selection(SelectionDoc(default="panda-syntax"), unset=True)
             save_local_config(ctx.xdg_config_home, repo, cleared)
             self.assertFalse(lpath.exists())
 
@@ -419,7 +416,7 @@ class T3TwoLayerCompositionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             cat = load_catalog(repo, ctx.xdg_config_home)
-            pal = cat.palettes["dracula"]
+            pal = cat.palettes["panda-syntax"]
 
             bid, bdata, origin, warns = resolve_t3_base(ctx, "default", pal)
             self.assertEqual(bid, "default")
@@ -586,12 +583,12 @@ class TargetsAndCLITests(unittest.TestCase):
             self.assertEqual(r1.status, "applied")
             self.assertEqual(install_calls["count"], 1)
 
-            eff2 = resolve_effective(SelectionDoc(default="dracula"), SelectionDoc(), cat)
+            eff2 = resolve_effective(SelectionDoc(default="panda-syntax"), SelectionDoc(), cat)
             r2 = apply_effective(ctx, eff2, cat, apps=["vscode"])[0]
             self.assertEqual(r2.status, "applied")
             self.assertEqual(install_calls["count"], 1)
             theme_data = json.loads((ext_dir / "themes" / "global-theme.json").read_text(encoding="utf-8"))
-            self.assertEqual(theme_data["colors"]["editor.background"], cat.palettes["dracula"].ui["bg"])
+            self.assertEqual(theme_data["colors"]["editor.background"], cat.palettes["panda-syntax"].ui["bg"])
 
     def test_ghostty_sigusr2_linux_only_and_gated_on_version_1_2(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -623,7 +620,7 @@ class TargetsAndCLITests(unittest.TestCase):
             # Linux Ghostty < 1.2 shows Ctrl+Shift+, hint without SIGUSR2
             ctx.os_name = "linux"
             ctx.run_cmd = make_runner("1.1.3")
-            eff1 = resolve_effective(SelectionDoc(default="dracula"), SelectionDoc(), cat)
+            eff1 = resolve_effective(SelectionDoc(default="panda-syntax"), SelectionDoc(), cat)
             r1 = apply_effective(ctx, eff1, cat, apps=["ghostty"])[0]
             self.assertEqual(r1.status, "applied")
             self.assertEqual(pkill_calls, [])
@@ -682,7 +679,7 @@ class TargetsAndCLITests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             cat = load_catalog(repo, ctx.xdg_config_home)
-            eff = resolve_effective(SelectionDoc(default="dracula"), SelectionDoc(), cat)
+            eff = resolve_effective(SelectionDoc(default="panda-syntax"), SelectionDoc(), cat)
 
             # Pretend Zed, Sublime, VS Code, and T3 are installed
             ext_dir = ctx.home / ".vscode" / "extensions" / "dot.dot-theme-1.0.0"
@@ -734,7 +731,7 @@ class TargetsAndCLITests(unittest.TestCase):
                 catalog=cat,
                 tab_idx=0,
                 cursor=0,
-                main_palette_id="dracula",
+                main_palette_id="panda-syntax",
                 exceptions={},
                 inactive_apps=inact_map,
                 size=(120, 32),
@@ -746,7 +743,7 @@ class TargetsAndCLITests(unittest.TestCase):
                 catalog=cat,
                 tab_idx=5,  # sublime
                 cursor=0,
-                main_palette_id="dracula",
+                main_palette_id="panda-syntax",
                 exceptions={},
                 inactive_apps=inact_map,
                 size=(120, 32),
@@ -840,8 +837,8 @@ class TargetsAndCLITests(unittest.TestCase):
                 # Typo suggestion
                 err = io.StringIO()
                 with mock.patch("sys.stderr", err):
-                    self.assertEqual(theme_main(["set", "dracual"], ctx=ctx), 1)
-                self.assertIn("did you mean: dracula", err.getvalue())
+                    self.assertEqual(theme_main(["set", "bluem"], ctx=ctx), 1)
+                self.assertIn("did you mean: blume", err.getvalue())
 
                 # Set main + comma-separated app exception (100% hermetic — zero host binaries invoked)
                 with mock.patch("sys.stdout", io.StringIO()):
@@ -871,15 +868,15 @@ class TargetsAndCLITests(unittest.TestCase):
                 self.assertIn("private-only", err_seed.getvalue())
 
                 with mock.patch("sys.stdout", io.StringIO()):
-                    self.assertEqual(theme_main(["seed", "dracula"], ctx=ctx), 0)
-                self.assertEqual(load_shared_config(shared_config_path(repo)).default, "dracula")
+                    self.assertEqual(theme_main(["seed", "panda-syntax"], ctx=ctx), 0)
+                self.assertEqual(load_shared_config(shared_config_path(repo)).default, "panda-syntax")
 
-                # `theme reset` removes theme.toml and follows seed (dracula)
+                # `theme reset` removes theme.toml and follows seed (panda-syntax)
                 with mock.patch("sys.stdout", io.StringIO()):
                     self.assertEqual(theme_main(["reset"], ctx=ctx), 0)
                 self.assertFalse(local_config_path(ctx.xdg_config_home).exists())
                 zed_doc = json.loads(ctx.zed_theme_path.read_text(encoding="utf-8"))
-                self.assertEqual(zed_doc["themes"][0]["style"]["editor.background"], "#282A36")
+                self.assertEqual(zed_doc["themes"][0]["style"]["editor.background"], "#292A2B")
 
                 # Invalid local t3-base is rejected BEFORE writing theme.toml
                 bad_t3 = ctx.t3_themes_dir / "broken-base.json"
@@ -900,7 +897,7 @@ class TargetsAndCLITests(unittest.TestCase):
                 lpath.write_text("default = [broken\n", encoding="utf-8")
                 err_mal = io.StringIO()
                 with mock.patch("sys.stderr", err_mal):
-                    self.assertEqual(theme_main(["set", "dracula"], ctx=ctx), 1)
+                    self.assertEqual(theme_main(["set", "panda-syntax"], ctx=ctx), 1)
                 self.assertIn("malformed", err_mal.getvalue())
                 self.assertEqual(lpath.read_text(encoding="utf-8"), "default = [broken\n")
                 with mock.patch("sys.stdout", io.StringIO()):
@@ -951,7 +948,7 @@ class TargetsAndCLITests(unittest.TestCase):
 
             ctx.run_cmd = linux_run
             cat = load_catalog(repo, ctx.xdg_config_home)
-            eff = resolve_effective(SelectionDoc(default="dracula"), SelectionDoc(), cat)
+            eff = resolve_effective(SelectionDoc(default="panda-syntax"), SelectionDoc(), cat)
             res = {r.app: r for r in apply_effective(ctx, eff, cat, apps=iter(["ghostty", "shell", "t3"]))}
             self.assertEqual(set(res.keys()), {"ghostty", "shell", "t3"})
             # Failed pkill falls back to Linux reload shortcut hint
@@ -1009,7 +1006,7 @@ class TargetsAndCLITests(unittest.TestCase):
             bad_t3 = ctx.t3_themes_dir / "evil-css.json"
             bad_t3.parent.mkdir(parents=True, exist_ok=True)
             bad_t3.write_text('{"name":"Evil","appearance":"dark","css":"@import url(https://x.test/a.css);"}\n', encoding="utf-8")
-            eff_bad = resolve_effective(SelectionDoc(default="dracula"), SelectionDoc(t3_base="evil-css"), cat, local_exists=True)
+            eff_bad = resolve_effective(SelectionDoc(default="panda-syntax"), SelectionDoc(t3_base="evil-css"), cat, local_exists=True)
             rows, _warns = collect_status_diagnostics(ctx, eff_bad, cat)
             t3_row = next(r for r in rows if r[0] == "t3")
             self.assertTrue(t3_row[3].startswith("error ("))
@@ -1061,7 +1058,7 @@ class TabbedPickerTests(unittest.TestCase):
             ctx.t3_userdata_dir.mkdir(parents=True)
             cat = load_catalog(repo, ctx.xdg_config_home)
             seed = load_shared_config(shared_config_path(repo))
-            eff = resolve_effective(seed, SelectionDoc(default="dracula"), cat, local_exists=True)
+            eff = resolve_effective(seed, SelectionDoc(default="panda-syntax"), cat, local_exists=True)
 
             ctx.zed_theme_path.parent.mkdir(parents=True)
             ctx.zed_theme_path.write_bytes(b"original-zed\n")
@@ -1304,7 +1301,7 @@ class TabbedPickerTests(unittest.TestCase):
             repo, ctx = _make_isolated_env(td, installed_apps=False)
             cat = load_catalog(repo, ctx.xdg_config_home)
             seed = load_shared_config(shared_config_path(repo))
-            local = SelectionDoc(default="dracula", apps=(("shell", "velvet-dream"),))
+            local = SelectionDoc(default="panda-syntax", apps=(("shell", "velvet-dream"),))
             eff = resolve_effective(seed, local, cat, local_exists=True)
 
             # First apply: shell is applied, every other app is not installed
@@ -1354,7 +1351,7 @@ class TabbedPickerTests(unittest.TestCase):
             cat = load_catalog(repo, ctx.xdg_config_home)
             ordered = cat.ordered_ids()
             exceptions = {"shell": "velvet-dream", "zed": "blume"}
-            staged = {None: "dracula", "zed": "blume"}
+            staged = {None: "panda-syntax", "zed": "blume"}
 
             for cols, rows in ((140, 40), (100, 30), (70, 20)):
                 for tab_idx, show_help in ((0, False), (2, False), (4, False), (0, True)):
@@ -1363,7 +1360,7 @@ class TabbedPickerTests(unittest.TestCase):
                         catalog=cat,
                         tab_idx=tab_idx,
                         cursor=0,
-                        main_palette_id="dracula",
+                        main_palette_id="panda-syntax",
                         exceptions=exceptions,
                         staged_tabs=staged,
                         notice_msg="Selected zed → blume · keep browsing or press Enter to apply" if tab_idx == 4 else None,
@@ -1380,7 +1377,7 @@ class TabbedPickerTests(unittest.TestCase):
                             f"width mismatch row {idx} at {cols}x{rows} tab={tab_idx} help={show_help}",
                         )
                     if tab_idx == 2 and not show_help:
-                        self.assertIn("Follow main (dracula)", frame)
+                        self.assertIn("Follow main (panda-syntax)", frame)
                     if show_help:
                         self.assertIn("Quick Guide", frame)
                         self.assertIn("Space", frame)
@@ -1392,7 +1389,7 @@ class TabbedPickerTests(unittest.TestCase):
                 catalog=cat,
                 tab_idx=0,
                 cursor=0,
-                main_palette_id="dracula",
+                main_palette_id="panda-syntax",
                 exceptions={},
                 size=(40, 10),
             )
@@ -1414,7 +1411,7 @@ class TabbedPickerTests(unittest.TestCase):
                 catalog=cat,
                 tab_idx=7,  # t3
                 cursor=0,
-                main_palette_id="dracula",
+                main_palette_id="panda-syntax",
                 exceptions=many_exc,
                 size=(96, 26),
             )
@@ -1735,9 +1732,9 @@ class GalleryIndexTests(unittest.TestCase):
             # Add a private palette to confirm live catalog discovery
             priv_dir = ctx.xdg_config_home / "dot" / "palettes"
             priv_dir.mkdir(parents=True, exist_ok=True)
-            sample = (repo / "themes" / "palettes" / "dracula.toml").read_text(encoding="utf-8")
+            sample = (repo / "themes" / "palettes" / "panda-syntax.toml").read_text(encoding="utf-8")
             (priv_dir / "custom-priv.toml").write_text(
-                sample.replace('id = "dracula"', 'id = "custom-priv"').replace('name = "Dracula"', 'name = "Custom Priv"'),
+                sample.replace('id = "panda-syntax"', 'id = "custom-priv"').replace('name = "Panda Syntax"', 'name = "Custom Priv"'),
                 encoding="utf-8",
             )
 
@@ -1818,9 +1815,9 @@ class GalleryIndexTests(unittest.TestCase):
             repo, ctx = _make_isolated_env(td)
             priv_dir = ctx.xdg_config_home / "dot" / "palettes"
             priv_dir.mkdir(parents=True)
-            src_pal = (repo / "themes" / "palettes" / "dracula.toml").read_text(encoding="utf-8")
+            src_pal = (repo / "themes" / "palettes" / "panda-syntax.toml").read_text(encoding="utf-8")
             (priv_dir / "secret-licensed.toml").write_text(
-                src_pal.replace('id = "dracula"', 'id = "secret-licensed"').replace('name = "Dracula"', 'name = "Secret Licensed"'),
+                src_pal.replace('id = "panda-syntax"', 'id = "secret-licensed"').replace('name = "Panda Syntax"', 'name = "Secret Licensed"'),
                 encoding="utf-8",
             )
 
@@ -1861,7 +1858,7 @@ class PhaseASafetyAndSyncTests(unittest.TestCase):
 
             catalog = load_catalog(ctx.repo_root, ctx.xdg_config_home)
             seed = load_shared_config(shared_config_path(ctx.repo_root))
-            eff1 = resolve_effective(seed, SelectionDoc(default="dracula"), catalog, local_exists=True)
+            eff1 = resolve_effective(seed, SelectionDoc(default="panda-syntax"), catalog, local_exists=True)
             eff2 = resolve_effective(seed, SelectionDoc(default="velvet-dream"), catalog, local_exists=True)
             eff3 = resolve_effective(seed, SelectionDoc(default="dark-modern"), catalog, local_exists=True)
 
@@ -1892,7 +1889,7 @@ class PhaseASafetyAndSyncTests(unittest.TestCase):
             self.assertFalse(gen_path.exists())
             buf = io.StringIO()
             with mock.patch("sys.stdout", buf):
-                rc = theme_main(["set", "dracula", "--app", "shell"], ctx=ctx)
+                rc = theme_main(["set", "panda-syntax", "--app", "shell"], ctx=ctx)
             self.assertEqual(rc, 0)
             self.assertTrue(gen_path.is_file())
             g1 = gen_path.read_text(encoding="utf-8").strip()
@@ -1913,7 +1910,7 @@ class PhaseASafetyAndSyncTests(unittest.TestCase):
             tty_buf = _FakeTTY()
             with mock.patch.dict(os.environ, {"TERM": "xterm-256color"}, clear=True):
                 with mock.patch("sys.stdout", tty_buf):
-                    rc = theme_main(["set", "dracula", "--app", "shell"], ctx=ctx)
+                    rc = theme_main(["set", "panda-syntax", "--app", "shell"], ctx=ctx)
             self.assertEqual(rc, 0)
             # OSC 4 palette sequence emitted directly to TTY
             self.assertIn("\x1b]4;0;", tty_buf.getvalue())
@@ -1970,12 +1967,12 @@ class PhaseBShellAndLintTests(unittest.TestCase):
             priv_dir.mkdir(parents=True, exist_ok=True)
 
             # Valid partial child extending dracula with custom accent + terminal override
-            (priv_dir / "dracula-soft.toml").write_text(
+            (priv_dir / "panda-soft.toml").write_text(
                 '[meta]\n'
-                'id = "dracula-soft"\n'
-                'name = "Dracula Soft"\n'
-                'extends = "dracula"\n'
-                'description = "Dracula with softer accent"\n'
+                'id = "panda-soft"\n'
+                'name = "Panda Soft"\n'
+                'extends = "panda-syntax"\n'
+                'description = "Panda with softer accent"\n'
                 '[ui]\n'
                 'accent = "#8BE9FD"\n'
                 '[terminal]\n'
@@ -1983,11 +1980,11 @@ class PhaseBShellAndLintTests(unittest.TestCase):
                 encoding="utf-8",
             )
             cat = load_catalog(ctx.repo_root, ctx.xdg_config_home)
-            self.assertIn("dracula-soft", cat.palettes)
-            ds = cat.palettes["dracula-soft"]
-            self.assertEqual(ds.extends, "dracula")
+            self.assertIn("panda-soft", cat.palettes)
+            ds = cat.palettes["panda-soft"]
+            self.assertEqual(ds.extends, "panda-syntax")
             self.assertEqual(ds.ui["accent"], "#8BE9FD")
-            self.assertEqual(ds.ui["bg"], cat.palettes["dracula"].ui["bg"])
+            self.assertEqual(ds.ui["bg"], cat.palettes["panda-syntax"].ui["bg"])
             self.assertEqual(ds.terminal_ansi["c8"], "#8A94B8")
 
             # Circular private extends is safely skipped with warning (does not break catalog)
@@ -2053,10 +2050,10 @@ class PhaseBShellAndLintTests(unittest.TestCase):
     def test_cli_lint_and_audit_alias(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             _repo, ctx = _make_isolated_env(td)
-            # Clean palettes (e.g. classic, dracula) pass lint with exit 0
+            # Clean palettes (e.g. velvet-dream, ember-dread) pass lint with exit 0
             buf = io.StringIO()
             with mock.patch("sys.stdout", buf):
-                rc = theme_main(["lint", "--palette", "velvet-dream", "--palette", "dracula"], ctx=ctx)
+                rc = theme_main(["lint", "--palette", "velvet-dream", "--palette", "ember-dread"], ctx=ctx)
             self.assertEqual(rc, 0)
             self.assertIn("passed ANSI contrast", buf.getvalue())
 
@@ -2106,7 +2103,7 @@ class PhaseC1ArchitectureAndWorkflowTests(unittest.TestCase):
 
             # First apply dracula to zed -> writes zed theme file
             with mock.patch("sys.stdout", io.StringIO()):
-                self.assertEqual(theme_main(["set", "dracula", "--app", "zed"], ctx=ctx), 0)
+                self.assertEqual(theme_main(["set", "panda-syntax", "--app", "zed"], ctx=ctx), 0)
             self.assertTrue(ctx.zed_theme_path.is_file())
 
             # Now set zed to 'default' (unmanaged) -> removes generated theme file & silences inactive!
@@ -2150,7 +2147,7 @@ class PhaseC1ArchitectureAndWorkflowTests(unittest.TestCase):
 
             # Set main to dracula, then classic, then undo -> back to dracula -> undo -> back to repo seed
             with mock.patch("sys.stdout", io.StringIO()):
-                self.assertEqual(theme_main(["set", "dracula"], ctx=ctx), 0)
+                self.assertEqual(theme_main(["set", "panda-syntax"], ctx=ctx), 0)
                 self.assertEqual(theme_main(["set", "velvet-dream", "--app", "terminal"], ctx=ctx), 0)
 
             # Explain shows provenance, [terminal] / files / embedded pair
@@ -2159,14 +2156,14 @@ class PhaseC1ArchitectureAndWorkflowTests(unittest.TestCase):
                 self.assertEqual(theme_main(["explain"], ctx=ctx), 0)
             e_out = e_buf.getvalue()
             self.assertIn("own theme", e_out)
-            self.assertIn("host bg (dracula) + shell ANSI (velvet-dream)", e_out)
+            self.assertIn("host bg (panda-syntax) + shell ANSI (velvet-dream)", e_out)
 
             # Undo 1: reverts terminal exception back to dracula + seed ember-dread terminal Look
             u1 = io.StringIO()
             with mock.patch("sys.stdout", u1):
                 self.assertEqual(theme_main(["undo"], ctx=ctx), 0)
             loc1, _ = load_local_config(local_config_path(ctx.xdg_config_home))
-            self.assertEqual(loc1.default, "dracula")
+            self.assertEqual(loc1.default, "panda-syntax")
             self.assertEqual(loc1.apps_dict(), {"ghostty": "ember-dread", "shell": "ember-dread"})
 
             # Undo 2: reverts initial set dracula -> removes local theme.toml (back to repo seed)
@@ -2336,9 +2333,9 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertTrue(j_ping["ok"])
 
                 # 3) Missing or wrong CSRF token -> 403 Forbidden (does not touch theme.toml)
-                st_no, _ = _post("/api/apply", {"palette": "dracula", "scope": "main"}, None)
+                st_no, _ = _post("/api/apply", {"palette": "panda-syntax", "scope": "main"}, None)
                 self.assertEqual(st_no, 403)
-                st_bad, _ = _post("/api/apply", {"palette": "dracula", "scope": "main"}, "wrong-token")
+                st_bad, _ = _post("/api/apply", {"palette": "panda-syntax", "scope": "main"}, "wrong-token")
                 self.assertEqual(st_bad, 403)
                 self.assertFalse(local_config_path(ctx.xdg_config_home).exists())
 
@@ -2350,10 +2347,10 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(peek_history(ctx.xdg_state_home), [])
 
                 # 5) Valid token applies Main -> dracula
-                st1, j1 = _post("/api/apply", {"palette": "dracula", "scope": "main"}, token)
+                st1, j1 = _post("/api/apply", {"palette": "panda-syntax", "scope": "main"}, token)
                 self.assertEqual(st1, 200)
                 self.assertTrue(j1["ok"])
-                self.assertEqual(j1["state"]["main"], "dracula")
+                self.assertEqual(j1["state"]["main"], "panda-syntax")
                 self.assertEqual(j1["state"]["historyCount"], 1)
 
                 # 6) Valid token pins terminal group -> classic
@@ -2418,9 +2415,9 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             repo, ctx = _make_isolated_env(td)
             priv_dir = ctx.xdg_config_home / "dot" / "palettes"
             priv_dir.mkdir(parents=True)
-            src_pal = (repo / "themes" / "palettes" / "dracula.toml").read_text(encoding="utf-8")
+            src_pal = (repo / "themes" / "palettes" / "panda-syntax.toml").read_text(encoding="utf-8")
             (priv_dir / "secret-priv.toml").write_text(
-                src_pal.replace('id = "dracula"', 'id = "secret-priv"').replace('name = "Dracula"', 'name = "Secret Priv"'),
+                src_pal.replace('id = "panda-syntax"', 'id = "secret-priv"').replace('name = "Panda Syntax"', 'name = "Secret Priv"'),
                 encoding="utf-8",
             )
             outcome = set_theme_action(ctx, "secret-priv")
@@ -2437,7 +2434,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertEqual(len(peek_history(ctx.xdg_state_home)), before_n)
 
             # Public-mode undo MUST redact private palette IDs from outcome.message as well as state!
-            set_theme_action(ctx, "dracula")
+            set_theme_action(ctx, "panda-syntax")
             undo_pub = undo_theme_action(ctx, public_only=True)
             self.assertNotIn("secret-priv", undo_pub.message)
             pub_state2 = build_state_payload(ctx, undo_pub.effective, undo_pub.catalog, public_only=True)
@@ -2463,7 +2460,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
 
             ctx.run_cmd = fake_run
             cat = load_catalog(ctx.repo_root, ctx.xdg_config_home)
-            pal = cat.palettes["dracula"]
+            pal = cat.palettes["panda-syntax"]
             tm = bat_cfg_dir / "themes" / "global-theme.tmTheme"
             tm.parent.mkdir(parents=True, exist_ok=True)
             tm.write_bytes(render_tmtheme(pal))
@@ -2495,10 +2492,10 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             repo, ctx = _make_isolated_env(td)
             priv_dir = ctx.xdg_config_home / "dot" / "palettes"
             priv_dir.mkdir(parents=True)
-            src_pal = (repo / "themes" / "palettes" / "dracula.toml").read_text(encoding="utf-8")
+            src_pal = (repo / "themes" / "palettes" / "panda-syntax.toml").read_text(encoding="utf-8")
             (priv_dir / "marker-test.toml").write_text(
-                src_pal.replace('id = "dracula"', 'id = "marker-test"')
-                .replace('name = "Dracula"', 'name = "Marker __JS__ __CSS__"')
+                src_pal.replace('id = "panda-syntax"', 'id = "marker-test"')
+                .replace('name = "Panda Syntax"', 'name = "Marker __JS__ __CSS__"')
                 .replace('description = "', 'description = "Contains __JS__ literal '),
                 encoding="utf-8",
             )
@@ -2949,28 +2946,28 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             # 1) Save a custom private look + apply atomically
             out_save = save_look_action(
                 ctx,
-                name="Dracula Deep",
-                palette_id="dracula",
+                name="Panda Deep",
+                palette_id="panda-syntax",
                 bg_shift=-50,
                 prompt_roles={"directory": "bold cyan", "git_branch": "yellow"},
                 dircolor_roles={"dir": "bold cyan", "code": "fg"},
                 apply_now=True,
             )
             self.assertTrue(out_save.ok)
-            self.assertEqual(out_save.effective.terminal_look, "dracula-deep")
-            self.assertEqual(out_save.effective.per_app["ghostty"], "dracula")
-            self.assertEqual(out_save.effective.per_app["shell"], "dracula")
+            self.assertEqual(out_save.effective.terminal_look, "panda-deep")
+            self.assertEqual(out_save.effective.per_app["ghostty"], "panda-syntax")
+            self.assertEqual(out_save.effective.per_app["shell"], "panda-syntax")
             self.assertEqual(out_save.effective.terminal_bg_shift, -50)
             self.assertEqual(out_save.effective.prompt_roles["directory"], "bold cyan")
             self.assertEqual(out_save.effective.dircolor_roles["dir"], "bold cyan")
-            self.assertTrue((private_looks_dir(ctx.xdg_config_home) / "dracula-deep.toml").is_file())
+            self.assertTrue((private_looks_dir(ctx.xdg_config_home) / "panda-deep.toml").is_file())
 
             # Public mode redacts private looks and active private terminalLook
             pub_state = build_state_payload(ctx, out_save.effective, out_save.catalog, public_only=True)
             self.assertEqual(pub_state["terminalLook"], "(private)")
-            self.assertNotIn("dracula-deep", [l["id"] for l in pub_state["looks"]])
+            self.assertNotIn("panda-deep", [l["id"] for l in pub_state["looks"]])
 
-            # 2) Switch to built-in look in 1 atomic call, then Undo restores dracula-deep completely
+            # 2) Switch to built-in look in 1 atomic call, then Undo restores panda-deep completely
             out_use = apply_terminal_action(ctx, look_id="velvet-dream")
             self.assertTrue(out_use.ok)
             self.assertEqual(out_use.effective.terminal_look, "velvet-dream")
@@ -2979,8 +2976,8 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
 
             undone = undo_theme_action(ctx)
             self.assertTrue(undone.ok)
-            self.assertEqual(undone.effective.terminal_look, "dracula-deep")
-            self.assertEqual(undone.effective.per_app["ghostty"], "dracula")
+            self.assertEqual(undone.effective.terminal_look, "panda-deep")
+            self.assertEqual(undone.effective.per_app["ghostty"], "panda-syntax")
             self.assertEqual(undone.effective.terminal_bg_shift, -50)
             self.assertEqual(undone.effective.prompt_roles["directory"], "bold cyan")
 
@@ -2988,7 +2985,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 self.assertEqual(theme_main(["look"], ctx=ctx), 0)
-            self.assertIn("dracula-deep", buf.getvalue())
+            self.assertIn("panda-deep", buf.getvalue())
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(theme_main(["look", "use", "velvet-dream"], ctx=ctx), 0)
             _, _, _, eff_cl = load_state(ctx.repo_root, ctx.xdg_config_home)
@@ -3060,7 +3057,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                     "/api/looks/save",
                     {
                         "name": "Draft Only",
-                        "palette": "dracula",
+                        "palette": "panda-syntax",
                         "bgShift": -25,
                         "apply": False,
                     },
@@ -3087,7 +3084,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 srv.server_close()
 
             # Deleting via direct action also works cleanly
-            del_out = delete_look_action(ctx, "dracula-deep")
+            del_out = delete_look_action(ctx, "panda-deep")
             self.assertTrue(del_out.ok)
 
     def test_look_tree_presets_and_web_contracts(self) -> None:
@@ -3130,7 +3127,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         from theme.renderers import render_ghostty, render_t3, render_vscode_theme, render_zed
 
         cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
-        pal = cat.palettes["dracula"]
+        pal = cat.palettes["panda-syntax"]
         surf = {"fg": "bright_white", "cursor": "red", "selection": "magenta"}
         sf = resolve_surface_colors(pal, bg_shift=-50, surface_roles=surf)
         self.assertEqual(sf["fg"], pal.terminal_ansi["c15"])
@@ -3178,8 +3175,8 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
 
             out = save_look_action(
                 ctx,
-                name="Dracula Crimson",
-                palette_id="dracula",
+                name="Panda Crimson",
+                palette_id="panda-syntax",
                 bg_shift=-50,
                 surface_roles=surf,
                 apply_now=True,

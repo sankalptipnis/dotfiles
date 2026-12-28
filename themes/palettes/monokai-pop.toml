@@ -1,8 +1,8 @@
 [meta]
-id = "monokai-night"
-name = "Monokai Night"
+id = "monokai-pop"
+name = "Monokai Pop"
 appearance = "dark"
-description = "Neutral dark charcoal (#1F1F1F) with classic vibrant Monokai syntax (#F92672, #A6E22E, #66D9EF, #E6DB74) and blue accent (#007ACC)"
+description = "Neutral dark charcoal (#1F1F1F) with classic vibrant Monokai syntax (#F92672, #A6E22E, #66D9EF, #E6DB74), mid-lavender constants (#B683FF), and blue accent (#007ACC)"
 
 [ui]
 bg = "#1F1F1F"
@@ -22,8 +22,8 @@ cursor = "#F2F2F2"
 [syntax]
 comment = "#75715E"
 string = "#E6DB74"
-number = "#AE81FF"
-constant = "#AE81FF"
+number = "#B683FF"
+constant = "#B683FF"
 keyword = "#F92672"
 function = "#A6E22E"
 type = "#66D9EF"
