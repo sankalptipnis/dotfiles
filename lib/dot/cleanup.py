@@ -7,13 +7,18 @@ import re
 import shutil
 import stat
 import sys
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from dot.config import Context, Manifest
 from dot.engine import UNTRACKED, run_cmd
-from dot.packages import BREW_ENV, VscodeExtHandler, find_vscode_bin, parse_brew_cleanup_preview
+from dot.packages import (
+    BREW_ENV,
+    VscodeExtHandler,
+    find_vscode_bin,
+    parse_brew_cleanup_preview,
+)
 
 _RUN_ENTRY_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?(?:\.log)?$")
 _BREW_CLEANUP_SCOPE = ("--formula", "--cask", "--tap")
@@ -22,7 +27,7 @@ _BREW_CLEANUP_SCOPE = ("--formula", "--cask", "--tap")
 @dataclass(frozen=True)
 class CleanupAction:
     kind: str
-    items: Tuple[str, ...]
+    items: tuple[str, ...]
     run: Callable[[], int]
     needs_sudo: bool = False
     note: str = ""
@@ -43,15 +48,15 @@ def _verify_real_dir(path: Path) -> None:
         raise RuntimeError(f"Refusing cleanup on symlinked or non-directory state path: {path}")
 
 
-def collect_cleanup_state_entries(state_dir: Path, keep: int = 5) -> List[_StateEntry]:
+def collect_cleanup_state_entries(state_dir: Path, keep: int = 5) -> list[_StateEntry]:
     """Return old generated backup/log entries with identity snapshots (rejecting symlinked state dirs)."""
-    old_entries: List[_StateEntry] = []
+    old_entries: list[_StateEntry] = []
     for sub in ("backups", "logs"):
         d = state_dir / sub
         if not d.exists() and not d.is_symlink():
             continue
         _verify_real_dir(d)
-        found: List[Tuple[float, _StateEntry]] = []
+        found: list[tuple[float, _StateEntry]] = []
         for entry in d.iterdir():
             if not _RUN_ENTRY_RE.match(entry.name):
                 continue
@@ -78,7 +83,7 @@ def collect_cleanup_state_entries(state_dir: Path, keep: int = 5) -> List[_State
     return old_entries
 
 
-def plan_brew_cleanup(ctx: Context, manifest: Manifest) -> Optional[CleanupAction]:
+def plan_brew_cleanup(ctx: Context, manifest: Manifest) -> CleanupAction | None:
     bf = ctx.repo_file(manifest.modules["brew"])
     brew_bin = ctx.which_brew_tool("brew")
     if not brew_bin:
@@ -111,7 +116,7 @@ def plan_brew_cleanup(ctx: Context, manifest: Manifest) -> Optional[CleanupActio
     )
 
 
-def plan_vscode_cleanup(ctx: Context, manifest: Manifest) -> Optional[CleanupAction]:
+def plan_vscode_cleanup(ctx: Context, manifest: Manifest) -> CleanupAction | None:
     code_bin = find_vscode_bin(ctx)
     if not code_bin:
         return None
@@ -122,9 +127,9 @@ def plan_vscode_cleanup(ctx: Context, manifest: Manifest) -> Optional[CleanupAct
 
     def _run() -> int:
         pending = list(extras)
-        last_errors: Dict[str, str] = {}
+        last_errors: dict[str, str] = {}
         while pending:
-            next_pending: List[str] = []
+            next_pending: list[str] = []
             progressed = False
             for ext in pending:
                 r = run_cmd([code_bin, "--uninstall-extension", ext], ctx)
@@ -149,7 +154,21 @@ def plan_vscode_cleanup(ctx: Context, manifest: Manifest) -> Optional[CleanupAct
     return CleanupAction(kind="vscode-ext", items=tuple(extras), run=_run)
 
 
-def plan_state_cleanup(ctx: Context, keep: int = 5) -> Optional[CleanupAction]:
+def _rmtree_safe(path: Path) -> None:
+    def _onexc(func: Callable, target: str, _exc: BaseException) -> None:
+        os.chmod(target, 0o700)
+        parent = os.path.dirname(target)
+        if parent:
+            os.chmod(parent, 0o700)
+        func(target)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(str(path), onexc=_onexc)
+    else:
+        shutil.rmtree(str(path), onerror=lambda f, p, _ei: _onexc(f, p, OSError()))
+
+
+def plan_state_cleanup(ctx: Context, keep: int = 5) -> CleanupAction | None:
     entries = collect_cleanup_state_entries(ctx.state_dir, keep=keep)
     if not entries:
         return None
@@ -165,7 +184,7 @@ def plan_state_cleanup(ctx: Context, keep: int = 5) -> Optional[CleanupAction]:
                 if pst.st_dev != entry.st_dev or pst.st_ino != entry.st_ino:
                     raise OSError(f"Refusing delete: {entry.path} changed since planning")
                 if entry.is_dir and stat.S_ISDIR(pst.st_mode):
-                    shutil.rmtree(str(entry.path))
+                    _rmtree_safe(entry.path)
                 elif not entry.is_dir and not stat.S_ISDIR(pst.st_mode):
                     entry.path.unlink()
             except (OSError, RuntimeError) as exc:
@@ -176,8 +195,8 @@ def plan_state_cleanup(ctx: Context, keep: int = 5) -> Optional[CleanupAction]:
     return CleanupAction(kind="state", items=tuple(str(e.path) for e in entries), run=_run)
 
 
-def plan_cleanup(ctx: Context, manifest: Manifest, chosen: Sequence[str]) -> List[CleanupAction]:
-    planners: Dict[str, Callable[[Context, Manifest], Optional[CleanupAction]]] = {
+def plan_cleanup(ctx: Context, manifest: Manifest, chosen: Sequence[str]) -> list[CleanupAction]:
+    planners: dict[str, Callable[[Context, Manifest], CleanupAction | None]] = {
         "brew": plan_brew_cleanup,
         "vscode-ext": plan_vscode_cleanup,
         "state": lambda c, _m: plan_state_cleanup(c),

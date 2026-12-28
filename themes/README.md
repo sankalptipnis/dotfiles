@@ -80,7 +80,7 @@ Every app's Git-tracked config points once at **`Global Theme`** / **`global-the
 | Target | Generated output(s) | Install detection (macOS / Linux) | Reload behavior |
 | :--- | :--- | :--- | :--- |
 | **`ghostty`** | `~/.config/ghostty/themes/global-theme` (included by `ghostty/config`) | `ghostty` binary or `Ghostty.app` | Auto-reloads via `SIGUSR2` on Linux (Ghostty 1.2+); prints `Cmd+Shift+,` reload hint on macOS |
-| **`shell`** | `~/.config/dot/palette.sh` + `~/.config/dot/starship.toml` (sourced/wired by `shell/.palette.sh`) | Always available | Live OSC 4 on CLI/picker + fork-free `PROMPT_COMMAND` auto-sync (`theme.gen` + `STARSHIP_CONFIG`) — Starship updates on next prompt |
+| **`shell`** | `~/.config/dot/palette.sh` + `~/.config/dot/starship.toml` + `~/.config/dot/dircolors.sh` (sourced/wired by `shell/.palette.sh`) | Always available | Live OSC 4 on CLI/picker + fork-free `PROMPT_COMMAND` auto-sync (`theme.gen` + `STARSHIP_CONFIG` + `LS_COLORS`) — Starship & `LS_COLORS` update on next prompt |
 | **`bat`** | `~/.config/bat/themes/global-theme.tmTheme`, `~/.cache/bat/themes.bin`, `~/.config/bat/config`, `~/.config/dot/delta.gitconfig` | `bat` / `batcat` binary (`delta` wired independently if present) | Rebuilds `bat cache --build` automatically; takes effect immediately |
 | **`zed`** | `~/.config/zed/themes/global-theme.json` | `zed` / `zeditor` binary, `Zed.app`, or `~/.local/zed.app` | Live-reloads immediately |
 | **`sublime`** | `Packages/Dot/global-theme.sublime-color-scheme` + `Packages/Dot/Preferences.sublime-settings` | `subl` / `sublime_text`, `Sublime Text.app`, or `/opt/sublime_text` | Live-reloads immediately *(unless `Packages/User/Preferences.sublime-settings` hardcodes `color_scheme`; flagged as `! Inactive`)* |

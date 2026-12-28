@@ -32,6 +32,7 @@ if command -v bat >/dev/null 2>&1; then
 else
 	export MANPAGER='less -X'
 	export LESS_TERMCAP_md="${BOLD}${BRIGHTYELLOW}"
+	export LESS_TERMCAP_me="${RESET}"
 fi
 
 # Silence macOS default-shell zsh warning
@@ -55,8 +56,8 @@ if command -v fd >/dev/null 2>&1; then
 	unset _fzf_fd_opts
 fi
 
-_FZF_DIR_PREVIEW='if command -v eza >/dev/null 2>&1; then eza --tree --level=2 --color=always --group-directories-first {} | head -200; elif command -v tree >/dev/null 2>&1; then tree -C -L 2 {} | head -200; else ls -la {}; fi'
-_FZF_FILE_PREVIEW='if [ -d {} ]; then if command -v eza >/dev/null 2>&1; then eza -la --color=always --group-directories-first {}; else ls -la {}; fi; elif command -v bat >/dev/null 2>&1; then bat --color=always --style=numbers --line-range :200 {}; else head -n 200 {}; fi'
+_FZF_DIR_PREVIEW='if command -v eza >/dev/null 2>&1; then eza --tree --level=2 --color=always --group-directories-first -- {} | head -200; elif command -v tree >/dev/null 2>&1; then tree -C -L 2 -- {} | head -200; else ls -la -- {}; fi'
+_FZF_FILE_PREVIEW='if [ -d {} ]; then if command -v eza >/dev/null 2>&1; then eza -la --color=always --group-directories-first -- {}; else ls -la -- {}; fi; elif command -v bat >/dev/null 2>&1; then bat --color=always --style=numbers --line-range :200 -- {}; else head -n 200 -- {}; fi'
 
 export FZF_CTRL_T_OPTS="--preview '${_FZF_FILE_PREVIEW}' --preview-window=right:50%"
 export FZF_ALT_C_OPTS="--preview '${_FZF_DIR_PREVIEW}' --preview-window=right:50%"

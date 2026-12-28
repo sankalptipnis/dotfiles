@@ -24,7 +24,11 @@ LIB_DIR = REPO_ROOT / "lib"
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
-from dot.cleanup import collect_cleanup_state_entries, plan_brew_cleanup, plan_vscode_cleanup
+from dot.cleanup import (
+    collect_cleanup_state_entries,
+    plan_brew_cleanup,
+    plan_vscode_cleanup,
+)
 from dot.cli import _cmd_apply, _cmd_cleanup, build_handlers
 from dot.config import (
     VALID_MODULE_KINDS,
@@ -54,10 +58,23 @@ from dot.engine import (
     resolve_targets,
     sudo_write_bytes,
 )
-from dot.files import LinksHandler, _restore_backup, backup_destination, execute_unlink, plan_unlink
-from dot.linux import LinuxAptHandler, LinuxDesktopHandler, dearmor_pgp_key, format_deb822_sources
+from dot.files import (
+    LinksHandler,
+    _restore_backup,
+    backup_destination,
+    execute_unlink,
+    plan_unlink,
+)
+from dot.linux import (
+    LinuxAptHandler,
+    LinuxDesktopHandler,
+    LinuxReposHandler,
+    dearmor_pgp_key,
+    format_deb822_sources,
+)
 from dot.macos import (
     DefaultsHandler,
+    DockHandler,
     DutiHandler,
     SystemHandler,
     _defaults_write_args,
@@ -368,10 +385,8 @@ class SymlinkAndBackupTests(_IsolatedEnvTestCase):
 
     def test_file_lock_blocks_second_holder(self) -> None:
         lock_path = self.root / "dot.lock"
-        with FileLock(lock_path):
-            with self.assertRaises(RuntimeError):
-                with FileLock(lock_path):
-                    pass
+        with FileLock(lock_path), self.assertRaises(RuntimeError), FileLock(lock_path):
+            pass
 
 
 # ─── Packages (Brew, MAS, VS Code) ───────────────────────────────────────────
@@ -424,9 +439,8 @@ class PackageParserAndLogicTests(_IsolatedEnvTestCase):
                     return subprocess.CompletedProcess(cmd, 0, stdout="extra-cli\n", stderr="")
                 raise AssertionError(f"Unexpected cmd: {cmd}")
 
-            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/brew"):
-                with mock.patch("dot.packages.run_cmd", side_effect=fake_run):
-                    changes = BrewHandler().probe(ctx, spec)
+            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/brew"), mock.patch("dot.packages.run_cmd", side_effect=fake_run):
+                changes = BrewHandler().probe(ctx, spec)
 
             by_item = {c.item: c.status for c in changes}
             self.assertEqual(by_item["brew:xz"], SYNCED)
@@ -446,15 +460,14 @@ class PackageParserAndLogicTests(_IsolatedEnvTestCase):
             ctx = Context(repo_root=repo, current_os="macos", arch="arm64", home=repo)
             spec = ModuleSpec(name="brew", os="macos", kind="brew", description="", file="Brewfile")
 
-            calls: List[Tuple[List[str], Optional[Dict[str, str]]]] = []
+            calls: list[tuple[list[str], dict[str, str] | None]] = []
 
             def fake_run(cmd, _ctx, **kwargs):
                 calls.append((list(cmd), kwargs.get("env")))
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/brew"):
-                with mock.patch("dot.packages.run_cmd", side_effect=fake_run):
-                    res = BrewHandler().apply(ctx, spec, [Change("brew", "brew:openai/tools/tart", MISSING)])
+            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/brew"), mock.patch("dot.packages.run_cmd", side_effect=fake_run):
+                res = BrewHandler().apply(ctx, spec, [Change("brew", "brew:openai/tools/tart", MISSING)])
 
             self.assertTrue(res.ok)
             self.assertEqual(res.warnings, [])
@@ -470,9 +483,8 @@ class PackageParserAndLogicTests(_IsolatedEnvTestCase):
                     return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Error: Unknown command: brew trust\n")
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/brew"):
-                with mock.patch("dot.packages.run_cmd", side_effect=fake_run_old):
-                    res_old = BrewHandler().apply(ctx, spec, [Change("brew", "brew:openai/tools/tart", MISSING)])
+            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/brew"), mock.patch("dot.packages.run_cmd", side_effect=fake_run_old):
+                res_old = BrewHandler().apply(ctx, spec, [Change("brew", "brew:openai/tools/tart", MISSING)])
             self.assertTrue(res_old.ok)
             self.assertEqual(res_old.warnings, [])
 
@@ -494,11 +506,10 @@ class PackageParserAndLogicTests(_IsolatedEnvTestCase):
                 raise AssertionError(f"Unexpected cmd: {cmd}")
 
             h = MasHandler()
-            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/mas"):
-                with mock.patch("dot.packages.run_cmd", side_effect=fake_run):
-                    plan = h.probe(ctx, spec)
-                    self.assertTrue(plan[0].requires_sudo)
-                    res = h.apply(ctx, spec, [c for c in plan if c.actionable])
+            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/mas"), mock.patch("dot.packages.run_cmd", side_effect=fake_run):
+                plan = h.probe(ctx, spec)
+                self.assertTrue(plan[0].requires_sudo)
+                res = h.apply(ctx, spec, [c for c in plan if c.actionable])
             self.assertTrue(res.ok)
             self.assertIn(["sudo", "-n", "/opt/homebrew/bin/mas", "install", "937984704"], seen)
 
@@ -508,13 +519,13 @@ class PackageParserAndLogicTests(_IsolatedEnvTestCase):
 
         ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=REPO_ROOT)
         m = load_manifest(REPO_ROOT, "macos")
-        with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/brew"):
-            with mock.patch(
-                "dot.cleanup.run_cmd",
-                return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="Syntax error in Brewfile"),
-            ):
-                with self.assertRaises(RuntimeError):
-                    plan_brew_cleanup(ctx, m)
+        p_brew = mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/brew")
+        p_run = mock.patch(
+            "dot.cleanup.run_cmd",
+            return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="Syntax error in Brewfile"),
+        )
+        with p_brew, p_run, self.assertRaises(RuntimeError):
+            plan_brew_cleanup(ctx, m)
 
     def test_test_mode_skips_absent_mas_and_code(self) -> None:
         ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=REPO_ROOT, test_mode=True)
@@ -579,21 +590,12 @@ class PackageParserAndLogicTests(_IsolatedEnvTestCase):
             spec = ModuleSpec(
                 name="vscode-ext",
                 os="both",
-                kind="vscode_ext",
+                kind="vscode-ext",
                 description="test",
                 file="Codefile",
             )
             ctx = Context(repo_root=home, current_os="macos", arch="arm64", home=home)
-            installed_out = "\n".join(
-                [
-                    "ms-python.python",
-                    "ms-python.debugpy",
-                    "pub.subdep",
-                    "old.stale-dep",
-                    "dot.dot-theme",
-                    "stray.extra",
-                ]
-            )
+            installed_out = "ms-python.python\nms-python.debugpy\npub.subdep\nold.stale-dep\ndot.dot-theme\nstray.extra"
             with mock.patch("dot.packages.find_vscode_bin", return_value="/usr/bin/code"), mock.patch(
                 "dot.packages.run_cmd",
                 return_value=subprocess.CompletedProcess([], 0, stdout=installed_out + "\n", stderr=""),
@@ -671,12 +673,12 @@ class MacOSHelpersTests(_IsolatedEnvTestCase):
 
     def test_export_domain_plist_propagates_errors_and_handles_empty(self) -> None:
         ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=REPO_ROOT)
-        with mock.patch(
+        p_err = mock.patch(
             "dot.macos.run_cmd",
             return_value=subprocess.CompletedProcess([], 1, stdout=b"", stderr=b"Permission denied"),
-        ):
-            with self.assertRaises(RuntimeError):
-                _export_domain_plist(ctx, "system", "com.apple.SoftwareUpdate")
+        )
+        with p_err, self.assertRaises(RuntimeError):
+            _export_domain_plist(ctx, "system", "com.apple.SoftwareUpdate")
 
         with mock.patch(
             "dot.macos.run_cmd",
@@ -700,9 +702,8 @@ class MacOSHelpersTests(_IsolatedEnvTestCase):
 
         ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=REPO_ROOT)
         spec = ModuleSpec(name="system", os="macos", kind="system", description="", file="macos/system.toml")
-        with mock.patch("dot.macos.run_cmd", side_effect=RuntimeError("Command failed (rc=1)")):
-            with self.assertRaises(RuntimeError):
-                SystemHandler().probe(ctx, spec)
+        with mock.patch("dot.macos.run_cmd", side_effect=RuntimeError("Command failed (rc=1)")), self.assertRaises(RuntimeError):
+            SystemHandler().probe(ctx, spec)
 
     def test_render_sudo_local_modes_and_idempotency(self) -> None:
         already = "# custom\nauth       sufficient     pam_tid.so\n"
@@ -750,11 +751,9 @@ class MacOSHelpersTests(_IsolatedEnvTestCase):
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
             h = DutiHandler()
-            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/duti"):
-                with mock.patch("dot.macos.scan_installed_bundle_ids", return_value={"com.sarensx.macpacker"}):
-                    with mock.patch("dot.macos.run_cmd", side_effect=fake_run):
-                        plan = h.probe(ctx, spec)
-                        res = h.apply(ctx, spec, [c for c in plan if c.actionable])
+            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/duti"), mock.patch("dot.macos.scan_installed_bundle_ids", return_value={"com.sarensx.macpacker"}), mock.patch("dot.macos.run_cmd", side_effect=fake_run):
+                plan = h.probe(ctx, spec)
+                res = h.apply(ctx, spec, [c for c in plan if c.actionable])
             self.assertTrue(res.ok)
             self.assertIn(["/opt/homebrew/bin/duti", "-s", "com.sarensx.MacPacker", ".7z", "all"], seen)
 
@@ -779,36 +778,40 @@ class LoginShellTests(_IsolatedEnvTestCase):
             ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=Path(td))
             spec = ModuleSpec(name="login-shell", os="both", kind="login-shell", description="")
 
-            seen_cmds = []
+            seen_writes: list[tuple[Path, bytes, str]] = []
+            seen_cmds: list[list[str]] = []
+
+            def fake_write(_ctx, dst, content, mode="0644"):
+                seen_writes.append((dst, content, mode))
 
             def fake_run_ok(cmd, _ctx, **kwargs):
-                seen_cmds.append((list(cmd), kwargs.get("input_data")))
+                seen_cmds.append(list(cmd))
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
             h = LoginShellHandler()
-            with mock.patch("dot.shell._is_bash5", return_value=True):
-                with mock.patch("dot.shell.current_username", return_value="alice"):
-                    with mock.patch("dot.shell.current_account_shell", return_value="/bin/zsh"):
-                        with mock.patch("dot.shell.Path", side_effect=lambda p: fake_shells if p == "/etc/shells" else Path(p)):
-                            plan = h.probe(ctx, spec)
-                            self.assertEqual([c.status for c in plan], [MISSING, DRIFTED])
-                            with mock.patch("dot.shell.run_cmd", side_effect=fake_run_ok):
-                                res = h.apply(ctx, spec, plan)
+            p_b5 = mock.patch("dot.shell._is_bash5", return_value=True)
+            p_u = mock.patch("dot.shell.current_username", return_value="alice")
+            p_sh = mock.patch("dot.shell.current_account_shell", return_value="/bin/zsh")
+            p_path = mock.patch("dot.shell.Path", side_effect=lambda p: fake_shells if p == "/etc/shells" else Path(p))
+            with p_b5, p_u, p_sh, p_path:
+                plan = h.probe(ctx, spec)
+                self.assertEqual([c.status for c in plan], [MISSING, DRIFTED])
+                with mock.patch("dot.shell.sudo_write_bytes", side_effect=fake_write), mock.patch("dot.shell.run_cmd", side_effect=fake_run_ok):
+                    res = h.apply(ctx, spec, plan)
 
             self.assertTrue(res.ok)
-            self.assertEqual(seen_cmds[0][1], b"\n/opt/homebrew/bin/bash\n")
-            self.assertEqual(seen_cmds[1][0], ["sudo", "-n", "chsh", "-s", "/opt/homebrew/bin/bash", "alice"])
+            self.assertEqual(seen_writes, [(fake_shells, b"/bin/bash\n/opt/homebrew/bin/bash\n", "0644")])
+            self.assertEqual(seen_cmds, [["sudo", "-n", "chsh", "-s", "/opt/homebrew/bin/bash", "alice"]])
 
-            # If /etc/shells append fails, chsh must NOT run
-            chsh_called = []
+            # If /etc/shells atomic write fails, chsh must NOT run
+            chsh_called: list[list[str]] = []
 
             def fake_run_fail(cmd, _ctx, **kwargs):
-                if "tee" in cmd:
-                    raise RuntimeError("tee failed")
-                chsh_called.append(cmd)
+                chsh_called.append(list(cmd))
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-            with mock.patch("dot.shell.run_cmd", side_effect=fake_run_fail):
+            p_wf = mock.patch("dot.shell.sudo_write_bytes", side_effect=RuntimeError("write failed"))
+            with p_path, p_wf, mock.patch("dot.shell.run_cmd", side_effect=fake_run_fail):
                 res_fail = h.apply(ctx, spec, plan)
             self.assertFalse(res_fail.ok)
             self.assertEqual(chsh_called, [])
@@ -860,9 +863,8 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
                     return False
                 return orig_is_file(path_self)
 
-            with mock.patch("dot.linux._installed_dpkg_set", return_value=set()):
-                with mock.patch.object(Path, "is_file", fake_is_file):
-                    changes = LinuxAptHandler().probe(ctx, m.modules["linux-apt"])
+            with mock.patch("dot.linux._installed_dpkg_set", return_value=set()), mock.patch.object(Path, "is_file", fake_is_file):
+                changes = LinuxAptHandler().probe(ctx, m.modules["linux-apt"])
             by_item = {c.item: c for c in changes}
             self.assertEqual(by_item["apt:ripgrep"].status, MISSING)
             self.assertEqual(by_item["apt:gh"].status, DEFERRED)
@@ -911,7 +913,7 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
                 return self
             def __exit__(self, *args):
                 return None
-            def read(self):
+            def read(self, _n: int = -1):
                 return b"{}"
 
         def fake_open(request, timeout=30):
@@ -963,9 +965,8 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
                         ti.size = len(data)
                         tf.addfile(ti, io.BytesIO(data))
                 buf.seek(0)
-                with tarfile.open(fileobj=buf, mode="r:gz") as tf:
-                    with self.assertRaises(RuntimeError):
-                        safe_extract_tar(tf, dest)
+                with tarfile.open(fileobj=buf, mode="r:gz") as tf, self.assertRaises(RuntimeError):
+                    safe_extract_tar(tf, dest)
 
     def test_in_memory_zip_and_tar_extract_rejects_symlinks_and_traversal(self) -> None:
         # Zip symlink
@@ -1013,9 +1014,8 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
                     raise OSError(errno.EIO, "simulated swap failure")
                 return real_rename(src, dst)
 
-            with mock.patch("dot.releases.os.rename", side_effect=flaky_rename):
-                with self.assertRaises(OSError):
-                    _swap_staged_directory(stage, target)
+            with mock.patch("dot.releases.os.rename", side_effect=flaky_rename), self.assertRaises(OSError):
+                _swap_staged_directory(stage, target)
 
             self.assertEqual((target / "old.ttf").read_text(encoding="utf-8"), "old-font")
 
@@ -1028,9 +1028,8 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
                     raise OSError(errno.EIO, "simulated failure")
                 return real_rename(src, dst)
 
-            with mock.patch("dot.releases.os.rename", side_effect=double_fail_rename):
-                with self.assertRaises(RuntimeError) as ctx_err:
-                    _swap_staged_directory(stage, target)
+            with mock.patch("dot.releases.os.rename", side_effect=double_fail_rename), self.assertRaises(RuntimeError) as ctx_err:
+                _swap_staged_directory(stage, target)
             self.assertIn("previous installation preserved at", str(ctx_err.exception))
 
     def test_install_nerd_font_sets_0755_and_probe_requires_version(self) -> None:
@@ -1044,7 +1043,7 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
                 tf.addfile(ti, io.BytesIO(data))
             payload = buf.getvalue()
             sha = hashlib.sha256(payload).hexdigest()
-            sha_txt = f"{sha}  Demo.tar.xz\n".encode("utf-8")
+            sha_txt = f"{sha}  Demo.tar.xz\n".encode()
 
             def fake_get(url, **kwargs):
                 if url.endswith("SHA-256.txt"):
@@ -1123,11 +1122,10 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
                 raise AssertionError(f"Unexpected cmd: {cmd}")
 
             h = LinuxDesktopHandler()
-            with mock.patch.object(ctx, "which", side_effect=fake_which):
-                with mock.patch("dot.linux.run_cmd", side_effect=fake_run):
-                    initial = h.probe(ctx, spec)
-                    res = h.apply(ctx, spec, [c for c in initial if c.actionable])
-                    post = [c for c in h.probe(ctx, spec) if c.actionable]
+            with mock.patch.object(ctx, "which", side_effect=fake_which), mock.patch("dot.linux.run_cmd", side_effect=fake_run):
+                initial = h.probe(ctx, spec)
+                res = h.apply(ctx, spec, [c for c in initial if c.actionable])
+                post = [c for c in h.probe(ctx, spec) if c.actionable]
 
             self.assertTrue(res.ok)
             self.assertEqual(post, [])
@@ -1180,9 +1178,8 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
                 }],
             }
             zentry = {"name": "yazi", "repo": "sxyazi/yazi", "asset_pattern": "yazi.zip", "format": "zip", "binaries": ["yazi", "ya"]}
-            with mock.patch("dot.releases._github_latest_release", return_value=zrel):
-                with mock.patch("dot.releases.http_get_bytes", return_value=zpayload):
-                    self.assertEqual(install_github_binary_entry(zentry, local_bin, ctx), "v26.9.1")
+            with mock.patch("dot.releases._github_latest_release", return_value=zrel), mock.patch("dot.releases.http_get_bytes", return_value=zpayload):
+                self.assertEqual(install_github_binary_entry(zentry, local_bin, ctx), "v26.9.1")
             self.assertTrue((local_bin / "yazi").is_file() and os.access(str(local_bin / "yazi"), os.X_OK))
             self.assertTrue((local_bin / "ya").is_file())
 
@@ -1203,9 +1200,8 @@ class LinuxPackagesAndArchiveSecurityTests(_IsolatedEnvTestCase):
                 }],
             }
             tentry = {"name": "topgrade", "repo": "topgrade-rs/topgrade", "asset_pattern": "topgrade.tar.gz", "format": "tar.gz", "binaries": ["topgrade"]}
-            with mock.patch("dot.releases._github_latest_release", return_value=trel):
-                with mock.patch("dot.releases.http_get_bytes", return_value=tpayload):
-                    self.assertEqual(install_github_binary_entry(tentry, local_bin, ctx), "v16.0.0")
+            with mock.patch("dot.releases._github_latest_release", return_value=trel), mock.patch("dot.releases.http_get_bytes", return_value=tpayload):
+                self.assertEqual(install_github_binary_entry(tentry, local_bin, ctx), "v16.0.0")
             self.assertTrue((local_bin / "topgrade").is_file())
 
 
@@ -1244,9 +1240,8 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
                     raise RuntimeError("disk full")
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-            with mock.patch("dot.engine.run_cmd", side_effect=fake_fail):
-                with self.assertRaises(RuntimeError):
-                    sudo_write_bytes(ctx, dst, b"partial", mode="0444")
+            with mock.patch("dot.engine.run_cmd", side_effect=fake_fail), self.assertRaises(RuntimeError):
+                sudo_write_bytes(ctx, dst, b"partial", mode="0444")
             self.assertEqual([c[2] for c in seen], ["mktemp", "tee", "rm"])
             self.assertEqual(dst.read_bytes(), b"original-content\n")
 
@@ -1475,13 +1470,14 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
                 collect_cleanup_state_entries(state)
 
             # VS Code cleanup reports uninstall failure to stderr
-            with mock.patch("dot.cleanup.find_vscode_bin", return_value="/usr/bin/code"):
-                with mock.patch.object(
-                    VscodeExtHandler,
-                    "probe",
-                    return_value=[Change("vscode-ext", "evil.ext", UNTRACKED)],
-                ):
-                    act = plan_vscode_cleanup(ctx_mac, m_mac)
+            p_bin = mock.patch("dot.cleanup.find_vscode_bin", return_value="/usr/bin/code")
+            p_probe = mock.patch.object(
+                VscodeExtHandler,
+                "probe",
+                return_value=[Change("vscode-ext", "evil.ext", UNTRACKED)],
+            )
+            with p_bin, p_probe:
+                act = plan_vscode_cleanup(ctx_mac, m_mac)
             self.assertIsNotNone(act)
             assert act is not None
             with mock.patch(
@@ -1536,12 +1532,13 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
             )
             ctx = Context(repo_root=repo, current_os="macos", arch="arm64", home=home)
             installed_out = "ms-python.python\nDot.Dot-Theme\nevil.ext\n"
-            with mock.patch("dot.packages.find_vscode_bin", return_value="/usr/bin/code"):
-                with mock.patch(
-                    "dot.packages.run_cmd",
-                    return_value=subprocess.CompletedProcess([], 0, stdout=installed_out, stderr=""),
-                ):
-                    changes = VscodeExtHandler().probe(ctx, spec)
+            p_bin = mock.patch("dot.packages.find_vscode_bin", return_value="/usr/bin/code")
+            p_run = mock.patch(
+                "dot.packages.run_cmd",
+                return_value=subprocess.CompletedProcess([], 0, stdout=installed_out, stderr=""),
+            )
+            with p_bin, p_run:
+                changes = VscodeExtHandler().probe(ctx, spec)
             by_item = {c.item: c.status for c in changes}
             self.assertEqual(by_item.get("ms-python.python"), SYNCED)
             self.assertNotIn("Dot.Dot-Theme", by_item)
@@ -1550,9 +1547,8 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
 
             # Verify cleanup inherits the exclusion while still flagging evil.ext
             m = load_manifest(REPO_ROOT, "macos")
-            with mock.patch("dot.cleanup.find_vscode_bin", return_value="/usr/bin/code"):
-                with mock.patch.object(VscodeExtHandler, "probe", return_value=changes):
-                    act = plan_vscode_cleanup(ctx, m)
+            with mock.patch("dot.cleanup.find_vscode_bin", return_value="/usr/bin/code"), mock.patch.object(VscodeExtHandler, "probe", return_value=changes):
+                act = plan_vscode_cleanup(ctx, m)
             self.assertIsNotNone(act)
             assert act is not None
             self.assertEqual(act.items, ("evil.ext",))
@@ -1567,8 +1563,8 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
             ctx = Context(repo_root=repo, current_os="macos", arch="arm64", home=repo)
             spec = ModuleSpec(name="duti", os="macos", kind="duti", description="duti", file="Dutifile", opt_in=True)
 
-            probe_cmds: List[List[str]] = []
-            apply_cmds: List[List[str]] = []
+            probe_cmds: list[list[str]] = []
+            apply_cmds: list[list[str]] = []
 
             def fake_probe(cmd, _ctx, **kwargs):
                 probe_cmds.append(list(cmd))
@@ -1583,12 +1579,11 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
             h = DutiHandler()
-            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/duti"):
-                with mock.patch("dot.macos.scan_installed_bundle_ids", return_value={"dev.zed.zed", "com.sarensx.macpacker"}):
-                    with mock.patch("dot.macos.run_cmd", side_effect=fake_probe):
-                        changes = h.probe(ctx, spec)
-                    with mock.patch("dot.macos.run_cmd", side_effect=fake_apply):
-                        res = h.apply(ctx, spec, [c for c in changes if c.actionable])
+            with mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/duti"), mock.patch("dot.macos.scan_installed_bundle_ids", return_value={"dev.zed.zed", "com.sarensx.macpacker"}):
+                with mock.patch("dot.macos.run_cmd", side_effect=fake_probe):
+                    changes = h.probe(ctx, spec)
+                with mock.patch("dot.macos.run_cmd", side_effect=fake_apply):
+                    res = h.apply(ctx, spec, [c for c in changes if c.actionable])
 
             self.assertTrue(res.ok)
             self.assertEqual([c.item for c in changes], [".py", "public.zip-archive"])
@@ -1618,6 +1613,223 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
         self.assertIn("usage: dot", out)
         self.assertIn("quick health check:", out)
         self.assertIn("dot doctor", out)
+
+
+class BatchBAuditRegressionTests(unittest.TestCase):
+    def test_manifest_all_sources_exist_and_match_type_both_oses(self) -> None:
+        for os_name in ("macos", "linux"):
+            m = load_manifest(REPO_ROOT, os_name)
+            for mod in m.modules.values():
+                if mod.file:
+                    self.assertTrue((REPO_ROOT / mod.file).is_file(), f"{os_name} {mod.name}.file missing: {mod.file}")
+                if mod.test_file:
+                    self.assertTrue(
+                        (REPO_ROOT / mod.test_file).is_file(),
+                        f"{os_name} {mod.name}.test_file missing: {mod.test_file}",
+                    )
+                for lk in mod.links:
+                    if lk.mode == "external":
+                        continue
+                    src = REPO_ROOT / lk.src
+                    self.assertTrue(src.exists(), f"{os_name} {mod.name} missing link src: {lk.src}")
+                    if lk.mode == "dir":
+                        self.assertTrue(src.is_dir(), f"{os_name} {mod.name} expected dir: {lk.src}")
+                    else:
+                        self.assertTrue(src.is_file(), f"{os_name} {mod.name} expected file: {lk.src}")
+
+    def test_os_scoped_module_link_and_dir_mode_and_type_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / "mac.cfg").write_text("x\n", encoding="utf-8")
+            (repo / "manifest.toml").write_text(
+                '[modules.maconly]\nos = "macos"\nkind = "links"\n'
+                'links = [{ src = "mac.cfg", dst_macos = "~/Library/mac.cfg" }]\n',
+                encoding="utf-8",
+            )
+            # Loading on linux must not fail on macOS-only module's dst_macos
+            m_lin = load_manifest(repo, "linux")
+            self.assertEqual(m_lin.modules["maconly"].links, ())
+
+            # dir_mode > 0777 rejected
+            (repo / "manifest.toml").write_text(
+                '[modules.bad]\nos = "both"\nkind = "links"\n'
+                'links = [{ src = "mac.cfg", dst = "~/.cfg", dir_mode = "2700" }]\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(ConfigError):
+                load_manifest(repo, "macos")
+
+            # mode="dir" on regular file rejected in LinksHandler.probe
+            ctx = Context(repo_root=repo, current_os="macos", arch="arm64", home=repo)
+            spec = ModuleSpec(
+                name="bad",
+                os="both",
+                kind="links",
+                description="",
+                links=(LinkSpec(src="mac.cfg", dst="~/.cfg", mode="dir"),),
+            )
+            with self.assertRaises(ConfigError):
+                LinksHandler().probe(ctx, spec)
+
+    def test_dock_and_defaults_probe_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            (home / "App.app").mkdir()
+            (home / "Docs").mkdir()
+            (home / "dock.toml").write_text(
+                f'apps = ["{home / "App.app"}", "{home / "Missing.app"}"]\n'
+                f'[[folders]]\npath = "{home / "Docs"}"\nview = "bogus"\n',
+                encoding="utf-8",
+            )
+            ctx = Context(repo_root=home, current_os="macos", arch="arm64", home=home)
+            dspec = ModuleSpec(name="dock", os="macos", kind="dock", description="", file="dock.toml")
+            with self.assertRaises(ConfigError):
+                DockHandler().probe(ctx, dspec)
+
+            # Valid view + missing app discloses SKIPPED instead of silent drop
+            (home / "dock.toml").write_text(
+                f'apps = ["{home / "App.app"}", "{home / "Missing.app"}"]\n'
+                f'[[folders]]\npath = "{home / "Docs"}"\nview = "list"\ndisplay = "folder"\nsort = "name"\n',
+                encoding="utf-8",
+            )
+            p_du = mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/dockutil")
+            p_live = mock.patch("dot.macos._read_live_dock", return_value=([], []))
+            with p_du, p_live:
+                changes = DockHandler().probe(ctx, dspec)
+            by_item = {c.item: c.status for c in changes}
+            self.assertEqual(by_item["dock-layout"], DRIFTED)
+            self.assertEqual(by_item[f"app:{home / 'Missing.app'}"], SKIPPED)
+
+            # DefaultsHandler rejects unknown top-level scope and nested table values in probe()
+            (home / "bad_scope.toml").write_text("[User.NSGlobalDomain]\nFoo = true\n", encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                DefaultsHandler().probe(
+                    ctx, ModuleSpec(name="defaults", os="macos", kind="defaults", description="", file="bad_scope.toml")
+                )
+
+            (home / "bad_val.toml").write_text("[user.NSGlobalDomain]\nNested = { a = 1 }\n", encoding="utf-8")
+            with mock.patch("dot.macos._export_domain_plist", return_value={}), self.assertRaises(ConfigError):
+                DefaultsHandler().probe(
+                    ctx, ModuleSpec(name="defaults", os="macos", kind="defaults", description="", file="bad_val.toml")
+                )
+
+    def test_plan_sudo_need_and_brew_formula_no_sudo(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / "Brewfile").write_text("tap 'homebrew/core'\nbrew 'jq'\ncask 'ghostty'\n", encoding="utf-8")
+            ctx = Context(repo_root=repo, current_os="macos", arch="arm64", home=repo)
+            spec = ModuleSpec(name="brew", os="macos", kind="brew", description="", file="Brewfile")
+            p_brew = mock.patch.object(ctx, "which_brew_tool", return_value="/opt/homebrew/bin/brew")
+            p_run = mock.patch(
+                "dot.packages.run_cmd",
+                return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=""),
+            )
+            with p_brew, p_run:
+                changes = BrewHandler().probe(ctx, spec)
+            sudo_by_item = {c.item: c.requires_sudo for c in changes}
+            self.assertFalse(sudo_by_item["tap:homebrew/core"])
+            self.assertFalse(sudo_by_item["brew:jq"])
+            self.assertTrue(sudo_by_item["cask:ghostty"])
+
+            # Unresolvable DEFERRED required module without predecessor in plan does not demand sudo
+            m = load_manifest(REPO_ROOT, "macos")
+            handlers = build_handlers()
+            plan = {"login-shell": [Change("login-shell", "login-shell", DEFERRED, requires_sudo=True)]}
+            req, opt = plan_sudo_need(plan, m, handlers)
+            self.assertFalse(req)
+            self.assertFalse(opt)
+
+    def test_linux_repos_key_sha256_and_disabled_flatpak_remote(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            key_bytes = b"binary-gpg-keyring-bytes"
+            good_sha = hashlib.sha256(key_bytes).hexdigest()
+            kr_path = home / "demo.gpg"
+            src_path = home / "demo.sources"
+            (home / "packages.toml").write_text(
+                "[[deb822_repos]]\n"
+                'name = "demo"\n'
+                'key_url = "https://example.com/demo.gpg"\n'
+                f'key_sha256 = "{good_sha}"\n'
+                f'keyring = "{kr_path}"\n'
+                f'sources_file = "{src_path}"\n'
+                'uris = "https://example.com/deb"\n'
+                'suites = "stable"\n'
+                'components = "main"\n',
+                encoding="utf-8",
+            )
+            ctx = Context(repo_root=home, current_os="linux", arch="x86_64", home=home)
+            spec = ModuleSpec(name="linux-repos", os="linux", kind="linux-repos", description="", file="packages.toml")
+            h = LinuxReposHandler()
+
+            # Wrong downloaded key fails SHA-256 verification
+            changes = h.probe(ctx, spec)
+            with mock.patch("dot.linux.http_get_bytes", return_value=b"tampered"):
+                res_bad = h.apply(ctx, spec, [c for c in changes if c.actionable])
+            self.assertFalse(res_bad.ok)
+            self.assertIn("SHA-256 mismatch", res_bad.errors[0])
+
+            # Disabled flatpak remote triggers `remote-modify --user --enable`
+            (home / "desktop.toml").write_text(
+                '[flatpak]\nremote_name = "flathub"\nremote_url = "https://dl.flathub.org/repo/flathub.flatpakrepo"\napps = []\n',
+                encoding="utf-8",
+            )
+            dspec = ModuleSpec(name="linux-desktop", os="linux", kind="linux-desktop", description="", file="desktop.toml")
+            seen_fp: list[list[str]] = []
+            enabled = {"flathub": False}
+
+            def fake_fp(cmd, _ctx, **_kw):
+                seen_fp.append(list(cmd))
+                if cmd[0] == "dpkg-query":
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if cmd[1:3] == ["remotes", "--user"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="flathub\n" if enabled["flathub"] else "", stderr="")
+                if cmd[1:3] == ["list", "--user"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if cmd[1] == "remote-add":
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if cmd[1] == "remote-modify":
+                    enabled["flathub"] = True
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                raise AssertionError(f"Unexpected cmd: {cmd}")
+
+            p_w = mock.patch.object(ctx, "which", side_effect=lambda b, _d=(): "/usr/bin/flatpak" if b == "flatpak" else None)
+            p_r = mock.patch("dot.linux.run_cmd", side_effect=fake_fp)
+            with p_w, p_r:
+                dh = LinuxDesktopHandler()
+                d_changes = dh.probe(ctx, dspec)
+                d_res = dh.apply(ctx, dspec, [c for c in d_changes if c.actionable])
+            self.assertTrue(d_res.ok)
+            self.assertIn(["/usr/bin/flatpak", "remote-modify", "--user", "--enable", "flathub"], seen_fp)
+
+    def test_doctor_ignores_commented_nopasswd_and_flags_icloud_dropbox(self) -> None:
+        from dot.cli import _cmd_doctor
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_sudoers = Path(td) / "sudoers.d"
+            fake_sudoers.mkdir()
+            (fake_sudoers / "sample").write_text("# NOPASSWD comment only\n", encoding="utf-8")
+            icloud_repo = Path(td) / "Mobile Documents" / "dotfiles"
+            icloud_repo.mkdir(parents=True)
+            ctx = Context(repo_root=icloud_repo, current_os="linux", arch="x86_64", home=Path(td))
+
+            buf = io.StringIO()
+            orig_path = Path
+
+            def fake_path(p, *args):
+                if str(p) == "/etc/sudoers.d":
+                    return fake_sudoers
+                return orig_path(p, *args)
+
+            p_p = mock.patch("dot.cli.Path", side_effect=fake_path)
+            p_w = mock.patch.object(ctx, "which", return_value=None)
+            p_out = mock.patch("sys.stdout", buf)
+            with p_p, p_w, p_out:
+                rc = _cmd_doctor(ctx)
+            out = buf.getvalue()
+            self.assertEqual(rc, 1)
+            self.assertIn("No leftover NOPASSWD sudoers drop-ins", out)
+            self.assertIn("cloud storage", out)
 
 
 if __name__ == "__main__":

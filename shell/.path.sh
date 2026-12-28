@@ -5,7 +5,7 @@ prepend-path() {
 	[[ -d "$1" ]] || return 0
 	local p=":${PATH}:"
 	while [[ "$p" == *":$1:"* ]]; do
-		p="${p//:$1:/:}"
+		p="${p//:"$1":/:}"
 	done
 	p="${p#:}"
 	p="${p%:}"

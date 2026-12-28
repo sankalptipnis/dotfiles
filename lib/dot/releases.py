@@ -15,9 +15,10 @@ import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any
 
 from dot.config import ConfigError, Context, ModuleSpec, load_toml
 from dot.engine import (
@@ -38,12 +39,12 @@ _SIGNATURE_SUFFIXES = (".sig", ".asc", ".pem", ".minisig")
 
 @dataclass(frozen=True)
 class _GithubBinaryAction:
-    entry: Dict[str, Any]
+    entry: dict[str, Any]
 
 
 @dataclass(frozen=True)
 class _InstallerAction:
-    entry: Dict[str, Any]
+    entry: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -65,8 +66,17 @@ class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
 _HTTPS_OPENER = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
 
 
-def http_get_bytes(url: str, *, timeout: int = 30, headers: Optional[Dict[str, str]] = None) -> bytes:
-    """Download bytes strictly over HTTPS (blocking non-HTTPS URLs and downgrade redirects)."""
+_MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024
+
+
+def http_get_bytes(
+    url: str,
+    *,
+    timeout: int = 30,
+    headers: dict[str, str] | None = None,
+    max_bytes: int = _MAX_DOWNLOAD_BYTES,
+) -> bytes:
+    """Download bytes strictly over HTTPS (blocking non-HTTPS URLs, downgrade redirects, and oversized payloads)."""
     if not url.lower().startswith("https://"):
         raise RuntimeError(f"Refusing non-HTTPS URL: {url!r}")
     req = urllib.request.Request(url, headers={"User-Agent": "dot/2.0"})
@@ -77,7 +87,10 @@ def http_get_bytes(url: str, *, timeout: int = 30, headers: Optional[Dict[str, s
             else:
                 req.add_header(k, v)
     with _HTTPS_OPENER.open(req, timeout=timeout) as resp:
-        return resp.read()
+        data = resp.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise RuntimeError(f"Refusing oversized response from {url!r} (> {max_bytes} bytes)")
+    return data
 
 
 def verify_sha256_bytes(data: bytes, expected_hex: str, label: str) -> None:
@@ -90,7 +103,7 @@ def verify_sha256_bytes(data: bytes, expected_hex: str, label: str) -> None:
         raise RuntimeError(f"{label}: SHA-256 mismatch (got {got}, expected {exp})")
 
 
-def parse_sha256_manifest(text: str, asset_name: str, *, allow_bare: bool = False) -> Optional[str]:
+def parse_sha256_manifest(text: str, asset_name: str, *, allow_bare: bool = False) -> str | None:
     """Extract a 64-hex SHA-256 digest matching `asset_name` from a checksum manifest."""
     for raw in text.splitlines():
         parts = raw.strip().split()
@@ -98,9 +111,12 @@ def parse_sha256_manifest(text: str, asset_name: str, *, allow_bare: bool = Fals
             continue
         if len(parts) == 1 and allow_bare and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
             return parts[0].lower()
-        if len(parts) >= 2 and Path(parts[-1].lstrip("*")).name == asset_name:
-            if re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
-                return parts[0].lower()
+        if (
+            len(parts) >= 2
+            and Path(parts[-1].lstrip("*")).name == asset_name
+            and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0])
+        ):
+            return parts[0].lower()
     return None
 
 
@@ -130,7 +146,7 @@ def _validate_tar_member(member: tarfile.TarInfo) -> None:
 def safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
     """Strictly validate every tar member (safe on Python 3.9 without tarfile.data_filter)."""
     root = dest.resolve()
-    safe_members: List[tarfile.TarInfo] = []
+    safe_members: list[tarfile.TarInfo] = []
     for member in tf.getmembers():
         _validate_tar_member(member)
         target = (root / member.name).resolve()
@@ -144,13 +160,27 @@ def safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
     if hasattr(tarfile, "data_filter"):
         tf.extractall(dest, members=safe_members, filter="data")
     else:
+        for m in safe_members:
+            m.mode |= 0o700 if m.isdir() else 0o600
         tf.extractall(dest, members=safe_members)
 
 
-def _extract_binaries_from_bytes(payload: bytes, fmt: str, binaries: Sequence[str], repo: str) -> Dict[str, bytes]:
+def _extract_binaries_from_bytes(payload: bytes, fmt: str, binaries: Sequence[str], repo: str) -> dict[str, bytes]:
     """Read requested regular-file binaries straight from in-memory archive bytes (zero disk extraction)."""
     wanted = set(binaries)
-    found: Dict[str, bytes] = {}
+    found: dict[str, tuple[bytes, bool, str]] = {}
+
+    def _record(bname: str, data: bytes, is_exec: bool, member_name: str) -> None:
+        if bname not in found:
+            found[bname] = (data, is_exec, member_name)
+            return
+        _prev_data, prev_exec, prev_name = found[bname]
+        if is_exec and not prev_exec:
+            found[bname] = (data, is_exec, member_name)
+        elif is_exec == prev_exec:
+            raise RuntimeError(
+                f"{repo}: ambiguous archive contains multiple entries for {bname!r}: {prev_name!r} and {member_name!r}"
+            )
 
     if fmt == "raw":
         if len(binaries) != 1:
@@ -164,8 +194,9 @@ def _extract_binaries_from_bytes(payload: bytes, fmt: str, binaries: Sequence[st
                 if info.is_dir():
                     continue
                 bname = Path(info.filename).name
-                if bname in wanted and bname not in found:
-                    found[bname] = zf.read(info)
+                if bname in wanted:
+                    mode = info.external_attr >> 16
+                    _record(bname, zf.read(info), bool(mode & 0o111), info.filename)
     elif fmt == "tar.gz":
         with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tf:
             for member in tf.getmembers():
@@ -173,20 +204,20 @@ def _extract_binaries_from_bytes(payload: bytes, fmt: str, binaries: Sequence[st
                 if not member.isfile():
                     continue
                 bname = Path(member.name).name
-                if bname in wanted and bname not in found:
+                if bname in wanted:
                     fp = tf.extractfile(member)
                     if fp is not None:
-                        found[bname] = fp.read()
+                        _record(bname, fp.read(), bool(member.mode & 0o111), member.name)
     else:
         raise ConfigError(f"{repo}: unsupported binary format {fmt!r}")
 
     missing = [n for n in binaries if n not in found]
     if missing:
         raise RuntimeError(f"Archive missing expected binaries: {', '.join(missing)}")
-    return found
+    return {k: v[0] for k, v in found.items()}
 
 
-def _github_latest_release(repo: str, ctx: Context) -> Dict[str, Any]:
+def _github_latest_release(repo: str, ctx: Context) -> dict[str, Any]:
     """Fetch latest GitHub release JSON (preferring authenticated `gh api` when available)."""
     gh_bin = ctx.which("gh")
     if gh_bin:
@@ -201,7 +232,7 @@ def _github_latest_release(repo: str, ctx: Context) -> Dict[str, Any]:
     return json.loads(http_get_bytes(url, timeout=20, headers=headers).decode("utf-8"))
 
 
-def _find_checksum_in_release(release: Dict[str, Any], asset: Dict[str, Any]) -> Optional[str]:
+def _find_checksum_in_release(release: dict[str, Any], asset: dict[str, Any]) -> str | None:
     """Extract SHA-256 hex digest from GitHub's native asset `digest` field or companion checksum file."""
     digest = asset.get("digest")
     if isinstance(digest, str) and digest.startswith("sha256:"):
@@ -242,12 +273,12 @@ def _atomic_write_executable(dst: Path, data: bytes) -> None:
                 pass
 
 
-def install_github_binary_entry(entry: Dict[str, Any], local_bin: Path, ctx: Context) -> str:
+def install_github_binary_entry(entry: dict[str, Any], local_bin: Path, ctx: Context) -> str:
     """Download, fail-closed SHA-256 verify, extract in memory, and atomically install a GitHub release."""
     repo = entry["repo"]
     pattern = entry["asset_pattern"]
     fmt = entry["format"]
-    binaries: List[str] = list(entry["binaries"])
+    binaries: list[str] = list(entry["binaries"])
 
     release = _github_latest_release(repo, ctx)
     tag = str(release.get("tag_name", "unknown"))
@@ -282,8 +313,8 @@ def _remove_path(path: Path) -> None:
 
 def _swap_staged_directory(stage_dir: Path, target_dir: Path) -> None:
     """Reversibly swap `stage_dir` into `target_dir` using a unique private backup slot."""
-    backup_slot: Optional[Path] = None
-    backup_item: Optional[Path] = None
+    backup_slot: Path | None = None
+    backup_item: Path | None = None
     if target_dir.exists() or target_dir.is_symlink():
         backup_slot = Path(tempfile.mkdtemp(prefix=f".{target_dir.name}.dot-prev-", dir=str(target_dir.parent)))
         backup_item = backup_slot / target_dir.name
@@ -341,10 +372,10 @@ def install_nerd_font(family: str, version: str, fonts_root: Path) -> None:
 
 
 class LinuxBinsHandler(ModuleHandler):
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         cfg = load_toml(ctx.repo_file(spec))
         local_bin = ctx.home / ".local" / "bin"
-        changes: List[Change] = []
+        changes: list[Change] = []
 
         for entry in cfg.get("github_binaries", []):
             if ctx.arch != "x86_64":
@@ -387,7 +418,7 @@ class LinuxBinsHandler(ModuleHandler):
             )
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         local_bin = ctx.home / ".local" / "bin"
         fonts_root = ctx.home / ".local" / "share" / "fonts" / "NerdFonts"
         fonts_changed = False
@@ -440,7 +471,7 @@ def update_all_linux_binaries(ctx: Context, packages_toml: Path) -> int:
             try:
                 tag = install_github_binary_entry(entry, local_bin, ctx)
                 print(f"[ok] {name} -> {tag}")
-            except Exception as exc:
+            except (OSError, RuntimeError, ValueError, ConfigError, KeyError) as exc:
                 print(f"[fail] {name}: {exc}")
                 failures += 1
         return 1 if failures else 0

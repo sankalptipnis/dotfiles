@@ -6,9 +6,9 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 from dot.config import ConfigError, Context, ModuleSpec, default_homebrew_prefix
 from dot.engine import (
@@ -27,7 +27,7 @@ from dot.engine import (
 )
 from dot.releases import http_get_bytes
 
-BREW_ENV: Dict[str, str] = {"HOMEBREW_NO_AUTO_UPDATE": "1", "NONINTERACTIVE": "1"}
+BREW_ENV: dict[str, str] = {"HOMEBREW_NO_AUTO_UPDATE": "1", "NONINTERACTIVE": "1"}
 
 _BREW_LINE_RE = re.compile(r"""^(tap|brew|cask)\s+(['"])([^'"]+)\2(?:\s*,\s*.*)?$""")
 _MAS_LINE_RE = re.compile(r"""^mas\s+(['"])([^'"]+)\1\s*,\s*id:\s*(\d+)\s*$""")
@@ -46,7 +46,7 @@ class _VscodeExtAction:
 
 def _strip_comment(line: str) -> str:
     """Strip unquoted '#' comments from a config line."""
-    in_quote: Optional[str] = None
+    in_quote: str | None = None
     for idx, ch in enumerate(line):
         if in_quote:
             if ch == in_quote:
@@ -58,7 +58,7 @@ def _strip_comment(line: str) -> str:
     return line.strip()
 
 
-def config_lines(path: Path) -> Iterator[Tuple[int, str]]:
+def config_lines(path: Path) -> Iterator[tuple[int, str]]:
     """Yield (1-based lineno, stripped content) for non-empty, uncommented lines."""
     for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         line = _strip_comment(raw)
@@ -66,9 +66,9 @@ def config_lines(path: Path) -> Iterator[Tuple[int, str]]:
             yield lineno, line
 
 
-def parse_brewfile(path: Path) -> Dict[str, List[str]]:
+def parse_brewfile(path: Path) -> dict[str, list[str]]:
     """Parse taps, formulae, and casks from a Brewfile; reject unsupported directives."""
-    parsed: Dict[str, List[str]] = {"tap": [], "brew": [], "cask": []}
+    parsed: dict[str, list[str]] = {"tap": [], "brew": [], "cask": []}
     for lineno, line in config_lines(path):
         m = _BREW_LINE_RE.match(line)
         if not m:
@@ -83,9 +83,9 @@ def short_brew_name(token: str) -> str:
     return token.split("/")[-1].lower()
 
 
-def parse_masfile(path: Path) -> List[Tuple[str, str]]:
+def parse_masfile(path: Path) -> list[tuple[str, str]]:
     """Parse (name, numeric_id) pairs from Masfile."""
-    entries: List[Tuple[str, str]] = []
+    entries: list[tuple[str, str]] = []
     for lineno, line in config_lines(path):
         m = _MAS_LINE_RE.match(line)
         if not m:
@@ -94,22 +94,22 @@ def parse_masfile(path: Path) -> List[Tuple[str, str]]:
     return entries
 
 
-def parse_codefile(path: Path) -> List[str]:
+def parse_codefile(path: Path) -> list[str]:
     """Parse VS Code extension IDs from Codefile."""
     return [line for _, line in config_lines(path)]
 
 
-def parse_brew_cleanup_preview(stdout: str) -> List[str]:
+def parse_brew_cleanup_preview(stdout: str) -> list[str]:
     """Extract removable item lines from `brew bundle cleanup` dry-run output."""
     return [
         line.strip()
         for line in stdout.splitlines()
-        if line.strip() and not line.startswith("Run `") and not line.startswith("Would ")
+        if line.strip() and not line.startswith(("Run `", "Would ", "==>", "Warning:"))
     ]
 
 
 class BrewHandler(ModuleHandler):
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         bf_path = ctx.repo_file(spec)
         declared = parse_brewfile(bf_path)
         brew_bin = ctx.which_brew_tool("brew")
@@ -136,13 +136,13 @@ class BrewHandler(ModuleHandler):
         inst_taps = {x.lower() for x in stdout_lines(r_taps)}
         leaves = {short_brew_name(x) for x in stdout_lines(r_leaves)} if r_leaves.returncode == 0 else set()
 
-        changes: List[Change] = []
+        changes: list[Change] = []
         for tap in declared["tap"]:
             st = SYNCED if tap.lower() in inst_taps else MISSING
-            changes.append(Change(spec.name, f"tap:{tap}", st, requires_sudo=(st == MISSING)))
+            changes.append(Change(spec.name, f"tap:{tap}", st))
         for formula in declared["brew"]:
             st = SYNCED if short_brew_name(formula) in inst_formulae else MISSING
-            changes.append(Change(spec.name, f"brew:{formula}", st, requires_sudo=(st == MISSING)))
+            changes.append(Change(spec.name, f"brew:{formula}", st))
         for cask in declared["cask"]:
             st = SYNCED if short_brew_name(cask) in inst_casks else MISSING
             changes.append(Change(spec.name, f"cask:{cask}", st, requires_sudo=(st == MISSING)))
@@ -160,7 +160,7 @@ class BrewHandler(ModuleHandler):
                 changes.append(Change(spec.name, f"tap:{extra}", UNTRACKED))
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         bf_path = ctx.repo_file(spec)
         brew_bin = ctx.which_brew_tool("brew")
 
@@ -170,7 +170,7 @@ class BrewHandler(ModuleHandler):
                     "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh",
                     timeout=30,
                 )
-            except Exception as exc:
+            except (OSError, RuntimeError) as exc:
                 return ModuleResult(module=spec.name, ok=False, errors=[f"Failed downloading Homebrew installer: {exc}"])
 
             with tempfile.TemporaryDirectory(prefix="dot-brew-") as td:
@@ -186,7 +186,7 @@ class BrewHandler(ModuleHandler):
             if not brew_bin:
                 return ModuleResult(module=spec.name, ok=False, errors=["brew still not found after install"])
 
-        warnings: List[str] = []
+        warnings: list[str] = []
         declared = parse_brewfile(bf_path)
         third_party_taps = [t for t in declared["tap"] if not t.lower().startswith("homebrew/")]
         if third_party_taps:
@@ -210,7 +210,7 @@ class BrewHandler(ModuleHandler):
 class MasHandler(ModuleHandler):
     best_effort = True
 
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         declared = parse_masfile(ctx.repo_file(spec))
         mas_bin = ctx.which_brew_tool("mas")
         if not mas_bin:
@@ -230,13 +230,13 @@ class MasHandler(ModuleHandler):
         if res.returncode != 0:
             return [Change(spec.name, "mas", SKIPPED, detail=f"mas list failed (rc={res.returncode}); skipping best-effort MAS check")]
 
-        installed: Dict[str, str] = {}
+        installed: dict[str, str] = {}
         for line in stdout_lines(res):
             parts = line.split(None, 1)
             if parts and parts[0].isdigit():
                 installed[parts[0]] = parts[1].strip() if len(parts) > 1 else parts[0]
 
-        changes: List[Change] = []
+        changes: list[Change] = []
         decl_ids = {app_id for _, app_id in declared}
         for name, app_id in declared:
             st = SYNCED if app_id in installed else MISSING
@@ -248,7 +248,7 @@ class MasHandler(ModuleHandler):
                 changes.append(Change(spec.name, f"{label} ({app_id})", UNTRACKED))
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         mas_bin = ctx.which_brew_tool("mas")
         if not mas_bin:
             return ModuleResult(module=spec.name, ok=True, skipped=True, warnings=["mas not installed"])
@@ -263,12 +263,12 @@ class MasHandler(ModuleHandler):
 MANAGED_LOCAL_EXTENSIONS = frozenset({"dot.dot-theme"})
 
 
-def _vscode_required_dependencies(extensions_dir: Path, declared_lower: Set[str]) -> Set[str]:
+def _vscode_required_dependencies(extensions_dir: Path, declared_lower: set[str]) -> set[str]:
     """Return lowercased IDs of installed extensions transitively required by declared extensions."""
     if not declared_lower or not extensions_dir.is_dir():
         return set()
 
-    pkg_paths: List[Path] = []
+    pkg_paths: list[Path] = []
     index_path = extensions_dir / "extensions.json"
     if index_path.is_file():
         try:
@@ -294,7 +294,7 @@ def _vscode_required_dependencies(extensions_dir: Path, declared_lower: Set[str]
         except OSError:
             return set()
 
-    graph: Dict[str, Set[str]] = {}
+    graph: dict[str, set[str]] = {}
     for p in pkg_paths:
         try:
             meta = json.loads(p.read_text(encoding="utf-8"))
@@ -315,8 +315,8 @@ def _vscode_required_dependencies(extensions_dir: Path, declared_lower: Set[str]
                     if isinstance(dep, str) and dep.strip():
                         deps.add(dep.strip().lower())
 
-    visited: Set[str] = set(declared_lower)
-    queue: List[str] = list(declared_lower)
+    visited: set[str] = set(declared_lower)
+    queue: list[str] = list(declared_lower)
     while queue:
         cur = queue.pop()
         for dep in graph.get(cur, ()):
@@ -326,8 +326,8 @@ def _vscode_required_dependencies(extensions_dir: Path, declared_lower: Set[str]
     return visited - declared_lower
 
 
-def find_vscode_bin(ctx: Context) -> Optional[str]:
-    extra: Tuple[Path, ...] = (
+def find_vscode_bin(ctx: Context) -> str | None:
+    extra: tuple[Path, ...] = (
         Path("/Applications/Visual Studio Code.app/Contents/Resources/app/bin"),
         ctx.home / "Applications/Visual Studio Code.app/Contents/Resources/app/bin",
         Path("/usr/bin"),
@@ -337,7 +337,7 @@ def find_vscode_bin(ctx: Context) -> Optional[str]:
 
 
 class VscodeExtHandler(ModuleHandler):
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         declared = parse_codefile(ctx.repo_file(spec))
         code_bin = find_vscode_bin(ctx)
         if not code_bin:
@@ -358,7 +358,7 @@ class VscodeExtHandler(ModuleHandler):
         decl_lower = {x.lower() for x in declared}
         required_deps = _vscode_required_dependencies(ctx.home / ".vscode" / "extensions", decl_lower)
 
-        changes: List[Change] = []
+        changes: list[Change] = []
         for ext in declared:
             st = SYNCED if ext.lower() in installed_lower else MISSING
             changes.append(Change(spec.name, ext, st, payload=_VscodeExtAction(ext)))
@@ -371,7 +371,7 @@ class VscodeExtHandler(ModuleHandler):
                 changes.append(Change(spec.name, orig_id, UNTRACKED))
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         code_bin = find_vscode_bin(ctx)
         if not code_bin:
             return ModuleResult(module=spec.name, ok=False, errors=["VS Code CLI ('code') not found"])

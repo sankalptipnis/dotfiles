@@ -6,7 +6,6 @@ import os
 import pwd
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
 
 from dot.config import Context, ModuleSpec, default_homebrew_prefix
 from dot.engine import (
@@ -19,6 +18,7 @@ from dot.engine import (
     ModuleResult,
     run_cmd,
     sudo_cmd,
+    sudo_write_bytes,
 )
 
 
@@ -44,7 +44,7 @@ def current_username() -> str:
     return pwd.getpwuid(os.getuid()).pw_name
 
 
-def current_account_shell(ctx: Context, user: str) -> Optional[str]:
+def current_account_shell(ctx: Context, user: str) -> str | None:
     """Query the user's configured login shell from the OS account DB (never $SHELL)."""
     if ctx.current_os == "macos":
         res = run_cmd(["dscl", ".", "-read", f"/Users/{user}", "UserShell"], ctx)
@@ -69,7 +69,7 @@ def _is_bash5(ctx: Context, shell_path: Path) -> bool:
 
 
 class LoginShellHandler(ModuleHandler):
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         target = desired_login_shell(ctx)
         if not _is_bash5(ctx, target):
             hint = "run './dot apply brew' first" if ctx.current_os == "macos" else "install bash 5"
@@ -83,7 +83,7 @@ class LoginShellHandler(ModuleHandler):
                 )
             ]
 
-        changes: List[Change] = []
+        changes: list[Change] = []
         etc_shells = Path("/etc/shells")
         shell_lines = (
             [line.strip() for line in etc_shells.read_text(encoding="utf-8").splitlines()]
@@ -123,26 +123,21 @@ class LoginShellHandler(ModuleHandler):
             )
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         applied = 0
-        errors: List[str] = []
+        errors: list[str] = []
         etc_shells_failed = False
 
         for ch in changes:
             try:
                 if isinstance(ch.payload, _EtcShellsAction):
                     etc_shells = Path("/etc/shells")
-                    prefix_nl = ""
-                    if etc_shells.is_file():
-                        raw = etc_shells.read_bytes()
-                        if raw and not raw.endswith(b"\n"):
-                            prefix_nl = "\n"
-                    run_cmd(
-                        sudo_cmd("tee", "-a", "/etc/shells"),
-                        ctx,
-                        input_data=(prefix_nl + ch.payload.target + "\n").encode("utf-8"),
-                        check=True,
-                    )
+                    existing = etc_shells.read_text(encoding="utf-8") if etc_shells.is_file() else ""
+                    existing_lines = [line.strip() for line in existing.splitlines()]
+                    if ch.payload.target not in existing_lines:
+                        prefix_nl = "\n" if (existing and not existing.endswith("\n")) else ""
+                        new_content = existing + prefix_nl + ch.payload.target + "\n"
+                        sudo_write_bytes(ctx, etc_shells, new_content.encode("utf-8"), mode="0644")
                     applied += 1
                 elif isinstance(ch.payload, _ChshAction):
                     if etc_shells_failed:
@@ -157,7 +152,7 @@ class LoginShellHandler(ModuleHandler):
                     applied += 1
                 else:
                     raise TypeError(f"Unexpected payload in login-shell: {type(ch.payload).__name__}")
-            except Exception as exc:
+            except (OSError, RuntimeError, TypeError) as exc:
                 if isinstance(ch.payload, _EtcShellsAction):
                     etc_shells_failed = True
                 errors.append(f"{ch.item}: {exc}")

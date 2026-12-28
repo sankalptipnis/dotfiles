@@ -62,10 +62,10 @@ else
 	alias ldot="ls -ldG .*"
 fi
 
-# Disk usage
+# Disk usage (on macOS avoid GNU coreutils `gdu`; use `gdu-go` from Homebrew)
 if command -v gdu-go >/dev/null 2>&1; then
 	alias gfs="gdu-go"
-elif command -v gdu >/dev/null 2>&1; then
+elif [[ "$OSTYPE" != darwin* ]] && command -v gdu >/dev/null 2>&1; then
 	alias gfs="gdu"
 fi
 
@@ -87,7 +87,7 @@ elif [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v wl-copy >/dev/null 2>&1; then
 	alias pbpaste="wl-paste"
 	alias c="tr -d '\n' | wl-copy"
 	alias cpwd="pwd | tr -d '\n' | wl-copy"
-elif command -v xclip >/dev/null 2>&1; then
+elif [[ -n "${DISPLAY:-}" ]] && command -v xclip >/dev/null 2>&1; then
 	alias pbcopy="xclip -selection clipboard"
 	alias pbpaste="xclip -selection clipboard -o"
 	alias c="tr -d '\n' | xclip -selection clipboard"

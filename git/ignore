@@ -10,7 +10,8 @@
 
 # Secrets & local env files (global safety net; .env.example stays tracked)
 .env
-.env.local
+.env.*
+!.env.example
 
 # Editor & backup scratch files
 *.swp

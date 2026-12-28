@@ -11,12 +11,16 @@ mergepdf() {
 
 # Create a new directory and enter it
 mkd() {
-	mkdir -p "$1" && cd "$1" || return
+	if [[ $# -ne 1 ]]; then
+		echo "Usage: mkd <dir>" >&2
+		return 1
+	fi
+	mkdir -p -- "$1" && cd -- "$1" || return
 }
 
 # Show directory contents when moving into it
 cdls() {
-	cd "$1" || return
+	cd -- "${1:-$HOME}" || return
 	la
 }
 
@@ -105,7 +109,7 @@ notify() {
 
 # Shorthand for `tree` with hidden files, color, dirs first, piped to `less`
 tre() {
-	if [[ "$1" == "-d" ]]; then
+	if [[ "${1:-}" == "-d" && $# -ge 2 ]]; then
 		tree -aC -I '.git|node_modules|bower_components' -L "$2" --dirsfirst "${@:3}" | less -FRNX
 	else
 		tree -aC -I '.git|node_modules|bower_components' --dirsfirst "$@" | less -FRNX
@@ -139,13 +143,17 @@ if [[ "$OSTYPE" == darwin* ]]; then
 	# Open a man page as a PDF in Preview
 	manp() {
 		local page
-		page="$(man -w "$1" 2>/dev/null)" || { echo "No manual entry for $1" >&2; return 1; }
+		page="$(man -w "$@" 2>/dev/null)" || { echo "No manual entry for $*" >&2; return 1; }
 		mandoc -T pdf "$page" | open -f -a Preview
 	}
 
 	# Get Bundle ID of an app (useful for duti & defaults)
 	bundleid() {
-		osascript -e "id of app \"$1\""
+		if [[ $# -lt 1 ]]; then
+			echo "Usage: bundleid <App Name>" >&2
+			return 1
+		fi
+		osascript -e 'on run argv' -e 'id of app (item 1 of argv)' -e 'end run' -- "$1"
 	}
 fi
 

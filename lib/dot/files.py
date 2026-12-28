@@ -9,7 +9,6 @@ import shutil
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
 
 from dot.config import ConfigError, Context, LinkSpec, ModuleSpec
 from dot.engine import (
@@ -44,8 +43,8 @@ class _LinkAction:
     desired: Path
     dst: Path
     chmod_only: bool = False
-    symlink_id: Optional[SymlinkIdentity] = None
-    conflict_id: Optional[FileIdentity] = None
+    symlink_id: SymlinkIdentity | None = None
+    conflict_id: FileIdentity | None = None
 
 
 @dataclass(frozen=True)
@@ -109,7 +108,7 @@ def _verify_conflict_identity(dst: Path, expected: FileIdentity) -> None:
         raise OSError(f"Refusing backup: {dst} changed since planning (inode/device mismatch)")
 
 
-def _ensure_parent_dir(ctx: Context, parent: Path, dir_mode: Optional[int]) -> None:
+def _ensure_parent_dir(ctx: Context, parent: Path, dir_mode: int | None) -> None:
     """Ensure parent directory exists and apply exact `dir_mode` without a brief 0755 window."""
     if dir_mode is None:
         parent.mkdir(parents=True, exist_ok=True)
@@ -224,9 +223,9 @@ def install_symlink(
     dst: Path,
     *,
     expected_status: str,
-    dir_mode: Optional[int] = None,
-    expected_symlink: Optional[SymlinkIdentity] = None,
-    expected_conflict: Optional[FileIdentity] = None,
+    dir_mode: int | None = None,
+    expected_symlink: SymlinkIdentity | None = None,
+    expected_conflict: FileIdentity | None = None,
 ) -> None:
     """Install/replace a symlink strictly honoring the planned destination state."""
     _ensure_parent_dir(ctx, dst.parent, dir_mode)
@@ -259,8 +258,8 @@ def install_symlink(
 class LinksHandler(ModuleHandler):
     """Handles all symlink modules (`file`, `dir`, `external`)."""
 
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
-        changes: List[Change] = []
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
+        changes: list[Change] = []
         for link in spec.links:
             desired = _resolve_target(ctx, link)
             dst = ctx.expand(link.dst)
@@ -352,7 +351,7 @@ class LinksHandler(ModuleHandler):
                 )
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         def _apply_one(ch: Change) -> None:
             act = ch.require_payload(_LinkAction)
             if act.chmod_only:
@@ -371,9 +370,9 @@ class LinksHandler(ModuleHandler):
         return apply_each(spec, changes, _apply_one)
 
 
-def plan_unlink(ctx: Context, specs: List[ModuleSpec]) -> List[UnlinkEntry]:
+def plan_unlink(ctx: Context, specs: list[ModuleSpec]) -> list[UnlinkEntry]:
     """Return ownership-verified symlink entries safe to unlink."""
-    removable: List[UnlinkEntry] = []
+    removable: list[UnlinkEntry] = []
     for spec in specs:
         if spec.kind != "links":
             continue

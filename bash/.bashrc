@@ -128,7 +128,7 @@ if _fzf_bin="$(command -v fzf)" && _source_cached_init fzf "$_fzf_bin" --bash; t
 				# Avoid previewing env-var values (may contain tokens/secrets during screen share)
 				fzf "$@" ;;
 			ssh)
-				fzf --preview "ssh -G {} 2>/dev/null | grep -E '^(hostname|user|port|proxyjump|identityfile) '" --preview-window=right:50% "$@" ;;
+				fzf --preview "ssh -G -- {} 2>/dev/null | grep -E '^(hostname|user|port|proxyjump|identityfile) '" --preview-window=right:50% "$@" ;;
 			kill)
 				fzf "$@" ;;
 			*)

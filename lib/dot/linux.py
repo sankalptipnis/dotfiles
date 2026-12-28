@@ -6,9 +6,10 @@ import base64
 import hashlib
 import os
 import stat
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set
+from typing import Any
 
 from dot.config import ConfigError, Context, ModuleSpec, load_toml
 from dot.engine import (
@@ -47,7 +48,7 @@ class _ModuleLoadAction:
 
 @dataclass(frozen=True)
 class _Deb822RepoAction:
-    repo: Dict[str, Any]
+    repo: dict[str, Any]
     sources_content: str
 
 
@@ -60,8 +61,8 @@ class _AptPkgAction:
 class _BinSymlinkAction:
     dst: Path
     target: Path
-    symlink_id: Optional[SymlinkIdentity] = None
-    conflict_id: Optional[FileIdentity] = None
+    symlink_id: SymlinkIdentity | None = None
+    conflict_id: FileIdentity | None = None
 
 
 @dataclass(frozen=True)
@@ -84,10 +85,10 @@ class _GnomeExtAction:
 
 def dearmor_pgp_key(armored: str) -> bytes:
     """Decode ALL ASCII-armored PGP public-key blocks into concatenated binary keyring bytes."""
-    chunks: List[bytes] = []
+    chunks: list[bytes] = []
     in_block = False
     in_headers = False
-    b64_lines: List[str] = []
+    b64_lines: list[str] = []
 
     for raw in armored.splitlines():
         line = raw.strip()
@@ -124,14 +125,14 @@ def dearmor_pgp_key(armored: str) -> bytes:
     return b"".join(chunks)
 
 
-def _require_repo_str(repo: Dict[str, Any], key: str, label: str) -> str:
+def _require_repo_str(repo: dict[str, Any], key: str, label: str) -> str:
     val = repo.get(key)
     if not isinstance(val, str) or not val:
         raise ConfigError(f"{label}: missing required string field {key!r}")
     return val
 
 
-def format_deb822_sources(repo: Dict[str, Any]) -> str:
+def format_deb822_sources(repo: dict[str, Any]) -> str:
     """Format a DEB822 .sources entry (omitting Components: when absent, e.g. sublime-text)."""
     label = f"deb822_repos[{repo.get('name', '?')}]"
     lines = [
@@ -147,7 +148,7 @@ def format_deb822_sources(repo: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _keyring_matches(keyring: Path, expected_sha256: Optional[str]) -> bool:
+def _keyring_matches(keyring: Path, expected_sha256: str | None) -> bool:
     if not keyring.is_file():
         return False
     try:
@@ -161,9 +162,9 @@ def _keyring_matches(keyring: Path, expected_sha256: Optional[str]) -> bool:
     return True
 
 
-def _installed_dpkg_set(ctx: Context) -> Set[str]:
+def _installed_dpkg_set(ctx: Context) -> set[str]:
     res = run_cmd(["dpkg-query", "-W", "-f=${Package}\t${db:Status-Status}\n"], ctx, check=True)
-    pkgs: Set[str] = set()
+    pkgs: set[str] = set()
     for line in stdout_lines(res):
         parts = line.split("\t", 1)
         if len(parts) == 2 and parts[1].strip() == "installed":
@@ -192,9 +193,9 @@ def _apt_install(ctx: Context, packages: Sequence[str], *, label: str = "apt-get
 
 
 class LinuxReposHandler(ModuleHandler):
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         cfg = load_toml(ctx.repo_file(spec))
-        changes: List[Change] = []
+        changes: list[Change] = []
 
         for mod in cfg.get("modules_load", []):
             conf = Path(f"/etc/modules-load.d/{mod}.conf")
@@ -239,7 +240,7 @@ class LinuxReposHandler(ModuleHandler):
                 )
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         repo_changed = False
 
         def _apply_one(ch: Change) -> None:
@@ -279,7 +280,7 @@ class LinuxReposHandler(ModuleHandler):
         if repo_changed and res.ok:
             try:
                 _apt_update(ctx, force=True)
-            except Exception as exc:
+            except (OSError, RuntimeError) as exc:
                 res.ok = False
                 res.errors.append(str(exc))
         res.reprobe_downstream = repo_changed
@@ -287,10 +288,10 @@ class LinuxReposHandler(ModuleHandler):
 
 
 class LinuxAptHandler(ModuleHandler):
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         cfg = load_toml(ctx.repo_file(spec))
         installed = _installed_dpkg_set(ctx)
-        changes: List[Change] = []
+        changes: list[Change] = []
 
         for pkg in cfg.get("apt", []):
             st = SYNCED if pkg in installed else MISSING
@@ -361,17 +362,17 @@ class LinuxAptHandler(ModuleHandler):
                 )
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         apt_pkgs = [c.payload.pkg for c in changes if isinstance(c.payload, _AptPkgAction)]
         symlinks = [c for c in changes if isinstance(c.payload, _BinSymlinkAction)]
-        errors: List[str] = []
+        errors: list[str] = []
         applied = 0
 
         if apt_pkgs:
             try:
                 _apt_install(ctx, apt_pkgs)
                 applied += len(apt_pkgs)
-            except Exception as exc:
+            except (OSError, RuntimeError) as exc:
                 errors.append(str(exc))
 
         if not errors:
@@ -400,8 +401,8 @@ class LinuxAptHandler(ModuleHandler):
 
 
 class LinuxDesktopHandler(ModuleHandler):
-    def _probe_user_desktop_items(self, ctx: Context, spec: ModuleSpec, cfg: Dict[str, Any]) -> List[Change]:
-        changes: List[Change] = []
+    def _probe_user_desktop_items(self, ctx: Context, spec: ModuleSpec, cfg: dict[str, Any]) -> list[Change]:
+        changes: list[Change] = []
 
         fp = cfg.get("flatpak", {})
         flatpak_bin = ctx.which("flatpak")
@@ -462,27 +463,27 @@ class LinuxDesktopHandler(ModuleHandler):
                             changes.append(Change(spec.name, f"gnome-ext:{ext}", st, detail="disable", payload=_GnomeExtAction("disable", ext)))
         return changes
 
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         cfg = load_toml(ctx.repo_file(spec))
         installed_apt = _installed_dpkg_set(ctx)
-        changes: List[Change] = []
+        changes: list[Change] = []
         for pkg in cfg.get("apt_desktop", []):
             st = SYNCED if pkg in installed_apt else MISSING
             changes.append(Change(spec.name, f"apt-desktop:{pkg}", st, requires_sudo=(st == MISSING), payload=_AptPkgAction(pkg)))
         changes.extend(self._probe_user_desktop_items(ctx, spec, cfg))
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         apt_pkgs = [c.payload.pkg for c in changes if isinstance(c.payload, _AptPkgAction)]
         applied = 0
-        errors: List[str] = []
+        errors: list[str] = []
         had_flatpak_before = bool(ctx.which("flatpak"))
 
         if apt_pkgs:
             try:
                 _apt_install(ctx, apt_pkgs, label="apt-get install (desktop)")
                 applied += len(apt_pkgs)
-            except Exception as exc:
+            except (OSError, RuntimeError) as exc:
                 errors.append(str(exc))
 
         user_changes = [c for c in changes if not isinstance(c.payload, _AptPkgAction)]
@@ -492,7 +493,7 @@ class LinuxDesktopHandler(ModuleHandler):
 
         flatpak_bin = ctx.which("flatpak")
         ge_bin = ctx.which("gnome-extensions")
-        failed_remotes: Set[str] = set()
+        failed_remotes: set[str] = set()
 
         for ch in user_changes:
             p = ch.payload
@@ -527,7 +528,7 @@ class LinuxDesktopHandler(ModuleHandler):
                     applied += 1
                 else:
                     raise TypeError(f"Unexpected payload in linux-desktop: {type(p).__name__}")
-            except Exception as exc:
+            except (OSError, RuntimeError, TypeError) as exc:
                 errors.append(f"{ch.item}: {exc}")
 
         return ModuleResult(module=spec.name, ok=not errors, applied=applied, errors=errors)

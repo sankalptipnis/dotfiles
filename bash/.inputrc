@@ -1,7 +1,8 @@
 $include /etc/inputrc
 
-"\e[A": history-search-backward # up key
-"\e[B": history-search-forward  # down key
+# Up / down arrow prefix history search
+"\e[A": history-search-backward
+"\e[B": history-search-forward
 
 set colored-stats On
 set echo-control-characters Off

@@ -9,12 +9,19 @@ import stat
 import subprocess
 import sys
 import threading
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Type, TypeVar
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    TypeVar,
+)
 
 from dot.config import ConfigError, Context, Manifest, ModuleSpec
 
+if TYPE_CHECKING:
+    from typing import Self
 
 # Canonical status values
 SYNCED = "synced"
@@ -44,7 +51,7 @@ class Change:
     def actionable(self) -> bool:
         return self.status in ACTIONABLE_STATUSES
 
-    def require_payload(self, expected_type: Type[_T]) -> _T:
+    def require_payload(self, expected_type: type[_T]) -> _T:
         if not isinstance(self.payload, expected_type):
             raise TypeError(
                 f"Change {self.module}:{self.item} expected payload {expected_type.__name__}, "
@@ -58,8 +65,8 @@ class ModuleResult:
     module: str
     ok: bool
     applied: int = 0
-    warnings: List[str] = field(default_factory=list)
-    errors: List[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
     skipped: bool = False
     reprobe_downstream: bool = False
 
@@ -69,10 +76,10 @@ class ModuleHandler:
 
     best_effort: bool = False
 
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         raise NotImplementedError
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         raise NotImplementedError
 
 
@@ -85,12 +92,12 @@ def apply_each(
 ) -> ModuleResult:
     """Run `fn(ch)` across changes, collecting per-item errors."""
     applied = 0
-    errors: List[str] = []
+    errors: list[str] = []
     for ch in changes:
         try:
             fn(ch)
             applied += 1
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             errors.append(f"{ch.item}: {exc}")
     return ModuleResult(
         module=spec.name,
@@ -128,7 +135,7 @@ class RunLogger:
         self._fp = os.fdopen(fd, "a", encoding="utf-8")
         self.write(f"=== dot run {run_id} ===")
 
-    def __enter__(self) -> "RunLogger":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -155,9 +162,9 @@ class FileLock:
 
     def __init__(self, lock_path: Path) -> None:
         self.lock_path = lock_path
-        self._fd: Optional[int] = None
+        self._fd: int | None = None
 
-    def __enter__(self) -> "FileLock":
+    def __enter__(self) -> Self:
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(self.lock_path), os.O_CREAT | os.O_RDWR, 0o600)
         try:
@@ -185,10 +192,10 @@ class SudoSession:
     def __init__(self, interval: float = 55.0) -> None:
         self.interval = interval
         self._stop = threading.Event()
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
         self.refresh_failed = False
 
-    def __enter__(self) -> "SudoSession":
+    def __enter__(self) -> Self:
         if not self.prime():
             raise RuntimeError("sudo authentication required and unavailable.")
         return self
@@ -245,19 +252,19 @@ class SudoSession:
             self._thread = None
 
 
-def sudo_cmd(*args: str) -> List[str]:
+def sudo_cmd(*args: str) -> list[str]:
     """Build a non-interactive post-prime sudo argv list."""
     return ["sudo", "-n", *args]
 
 
 def run_cmd(
     cmd: Sequence[str],
-    ctx: Optional[Context] = None,
+    ctx: Context | None = None,
     *,
     capture: bool = True,
     text: bool = True,
-    env: Optional[Dict[str, str]] = None,
-    input_data: Optional[bytes] = None,
+    env: dict[str, str] | None = None,
+    input_data: bytes | None = None,
     check: bool = False,
 ) -> subprocess.CompletedProcess:
     """Execute a subprocess safely with DEVNULL stdin (unless input_data given) and logging."""
@@ -301,7 +308,7 @@ def sudo_write_bytes(ctx: Context, dst: Path, content: bytes, mode: str = "0644"
             run_cmd(sudo_cmd("rm", "-f", tmp), ctx)
 
 
-def stdout_lines(res: subprocess.CompletedProcess) -> List[str]:
+def stdout_lines(res: subprocess.CompletedProcess) -> list[str]:
     """Return stripped non-empty lines from a CompletedProcess stdout."""
     raw = res.stdout.decode("utf-8", errors="replace") if isinstance(res.stdout, bytes) else (res.stdout or "")
     return [line.strip() for line in raw.splitlines() if line.strip()]
@@ -311,10 +318,10 @@ def resolve_targets(
     manifest: Manifest,
     raw_targets: Sequence[str],
     current_os: str,
-) -> Tuple[List[str], Set[str]]:
+) -> tuple[list[str], set[str]]:
     """Expand module/group names + `depends` into topologically ordered module names."""
-    domain_filters: Set[str] = set()
-    selected: Dict[str, None] = {}
+    domain_filters: set[str] = set()
+    selected: dict[str, None] = {}
     tokens = tuple(raw_targets) if raw_targets else ("all",)
 
     for tok in tokens:
@@ -375,8 +382,8 @@ def probe_modules(
     ctx: Context,
     manifest: Manifest,
     module_names: Sequence[str],
-    handlers: Dict[str, ModuleHandler],
-) -> Dict[str, List[Change]]:
+    handlers: dict[str, ModuleHandler],
+) -> dict[str, list[Change]]:
     """Read-only probe across all selected modules."""
     return {
         name: handlers[manifest.modules[name].kind].probe(ctx, manifest.modules[name])
@@ -384,15 +391,15 @@ def probe_modules(
     }
 
 
-def has_actionable_drift(plan: Dict[str, List[Change]]) -> bool:
+def has_actionable_drift(plan: dict[str, list[Change]]) -> bool:
     return any(c.actionable for changes in plan.values() for c in changes)
 
 
 def plan_sudo_need(
-    plan: Dict[str, List[Change]],
+    plan: dict[str, list[Change]],
     manifest: Manifest,
-    handlers: Dict[str, ModuleHandler],
-) -> Tuple[bool, bool]:
+    handlers: dict[str, ModuleHandler],
+) -> tuple[bool, bool]:
     """Return (required_sudo, optional_only_sudo) so best-effort items never block unprivileged work."""
     req = False
     opt = False
@@ -411,7 +418,7 @@ def plan_sudo_need(
     return req, (opt and not req)
 
 
-def _preserve_approved_identities(initial: Sequence[Change], reprobed: Sequence[Change]) -> List[Change]:
+def _preserve_approved_identities(initial: Sequence[Change], reprobed: Sequence[Change]) -> list[Change]:
     """Keep originally approved symlink/file identities across mid-run re-probes (prevents TOCTOU drift)."""
     approved = {
         c.item: c
@@ -425,16 +432,16 @@ def execute_apply(
     ctx: Context,
     manifest: Manifest,
     module_names: Sequence[str],
-    initial_plan: Dict[str, List[Change]],
-    handlers: Dict[str, ModuleHandler],
+    initial_plan: dict[str, list[Change]],
+    handlers: dict[str, ModuleHandler],
     *,
-    flush_restarts: Optional[Callable[[Context], None]] = None,
-) -> Tuple[List[ModuleResult], Dict[str, List[Change]]]:
+    flush_restarts: Callable[[Context], None] | None = None,
+) -> tuple[list[ModuleResult], dict[str, list[Change]]]:
     """Execute an approved plan with mid-run re-probing, dependency skipping, and post-apply verification."""
-    results: List[ModuleResult] = []
-    failed_modules: Set[str] = set()
+    results: list[ModuleResult] = []
+    failed_modules: set[str] = set()
     dirty_downstream = False
-    applied_modules: List[str] = []
+    applied_modules: list[str] = []
 
     for name in module_names:
         spec = manifest.modules[name]
@@ -456,7 +463,7 @@ def execute_apply(
         if dirty_downstream:
             try:
                 changes = _preserve_approved_identities(initial_plan.get(name, []), handler.probe(ctx, spec))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 res = _settle_result(
                     ModuleResult(module=name, ok=False, errors=[f"mid-run re-probe failed: {exc}"]),
                     handler.best_effort,
@@ -488,7 +495,7 @@ def execute_apply(
 
         try:
             res = handler.apply(ctx, spec, actionable)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             res = ModuleResult(module=name, ok=False, errors=[str(exc)])
 
         res = _settle_result(res, handler.best_effort)
@@ -503,13 +510,13 @@ def execute_apply(
     if flush_restarts is not None and ctx.pending_restarts:
         flush_restarts(ctx)
 
-    post_drift: Dict[str, List[Change]] = {}
+    post_drift: dict[str, list[Change]] = {}
     for name in applied_modules:
         spec = manifest.modules[name]
         handler = handlers[spec.kind]
         try:
             recheck = [c for c in handler.probe(ctx, spec) if c.actionable or c.status == DEFERRED]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             recheck = [
                 Change(
                     module=name,

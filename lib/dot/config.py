@@ -9,14 +9,14 @@ import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from dot.engine import RunLogger
 
-if sys.version_info >= (3, 11):
+try:
     import tomllib as _toml
-else:
+except ModuleNotFoundError:
     from dot.vendor import tomli as _toml  # type: ignore[no-redef]
 
 
@@ -38,11 +38,11 @@ VALID_MODULE_KINDS = (
     "duti",
 )
 
-_MANIFEST_KEYS: FrozenSet[str] = frozenset({"modules", "groups"})
-_LINK_KEYS: FrozenSet[str] = frozenset(
+_MANIFEST_KEYS: frozenset[str] = frozenset({"modules", "groups"})
+_LINK_KEYS: frozenset[str] = frozenset(
     {"src", "src_macos", "src_linux", "dst", "dst_macos", "dst_linux", "mode", "dir_mode", "os"}
 )
-_MODULE_KEYS: FrozenSet[str] = frozenset(
+_MODULE_KEYS: frozenset[str] = frozenset(
     {"os", "kind", "description", "links", "file", "test_file", "depends", "after", "opt_in"}
 )
 
@@ -51,7 +51,7 @@ class ConfigError(Exception):
     """Raised when manifest.toml or a managed config file is invalid."""
 
 
-def load_toml(path: Path) -> Dict[str, Any]:
+def load_toml(path: Path) -> dict[str, Any]:
     """Parse a TOML 1.0 file into a dictionary."""
     try:
         raw = path.read_bytes()
@@ -59,7 +59,7 @@ def load_toml(path: Path) -> Dict[str, Any]:
         raise ConfigError(f"Cannot read {path}: {exc}") from exc
     try:
         return _toml.loads(raw.decode("utf-8"))
-    except Exception as exc:
+    except (UnicodeDecodeError, ValueError) as exc:
         raise ConfigError(f"Invalid TOML in {path}: {exc}") from exc
 
 
@@ -82,13 +82,13 @@ def detect_arch() -> str:
     return machine
 
 
-def default_homebrew_prefix(arch: Optional[str] = None) -> Path:
+def default_homebrew_prefix(arch: str | None = None) -> Path:
     """Return canonical Homebrew prefix for macOS architecture."""
     resolved = arch or detect_arch()
     return Path("/opt/homebrew") if resolved == "arm64" else Path("/usr/local")
 
 
-def expand_path(raw: str, home: Optional[Path] = None) -> Path:
+def expand_path(raw: str, home: Path | None = None) -> Path:
     """Expand leading '~' against an explicit home directory (test-friendly)."""
     base_home = home if home is not None else Path.home()
     if raw == "~":
@@ -103,7 +103,7 @@ class LinkSpec:
     src: str
     dst: str
     mode: str = "file"
-    dir_mode: Optional[int] = None
+    dir_mode: int | None = None
 
 
 @dataclass(frozen=True)
@@ -112,11 +112,11 @@ class ModuleSpec:
     os: str
     kind: str
     description: str
-    links: Tuple[LinkSpec, ...] = ()
-    file: Optional[str] = None
-    test_file: Optional[str] = None
-    depends: Tuple[str, ...] = ()
-    after: Tuple[str, ...] = ()
+    links: tuple[LinkSpec, ...] = ()
+    file: str | None = None
+    test_file: str | None = None
+    depends: tuple[str, ...] = ()
+    after: tuple[str, ...] = ()
     opt_in: bool = False
 
     def applies_to(self, current_os: str) -> bool:
@@ -125,24 +125,24 @@ class ModuleSpec:
 
 @dataclass(frozen=True)
 class Manifest:
-    modules: Dict[str, ModuleSpec]
-    groups: Dict[str, Tuple[str, ...]]
-    module_order: Tuple[str, ...]
+    modules: dict[str, ModuleSpec]
+    groups: dict[str, tuple[str, ...]]
+    module_order: tuple[str, ...]
 
 
-def _reject_unknown(table: Dict[str, Any], allowed: FrozenSet[str], label: str) -> None:
+def _reject_unknown(table: dict[str, Any], allowed: frozenset[str], label: str) -> None:
     unknown = sorted(set(table.keys()) - allowed)
     if unknown:
         raise ConfigError(f"{label}: unknown key(s): {', '.join(unknown)}")
 
 
-def _parse_str_list(raw: Any, label: str) -> Tuple[str, ...]:
+def _parse_str_list(raw: Any, label: str) -> tuple[str, ...]:
     if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
         raise ConfigError(f"{label} must be a list of strings")
     return tuple(raw)
 
 
-def _parse_octal_mode(raw: Any, label: str) -> Optional[int]:
+def _parse_octal_mode(raw: Any, label: str) -> int | None:
     if raw is None:
         return None
     if not isinstance(raw, str) or not raw or not all(ch in "01234567" for ch in raw):
@@ -153,7 +153,7 @@ def _parse_octal_mode(raw: Any, label: str) -> Optional[int]:
     return val
 
 
-def _parse_link_spec(lk: Any, current_os: str, mod_os: str, label: str) -> Optional[LinkSpec]:
+def _parse_link_spec(lk: Any, current_os: str, mod_os: str, label: str) -> LinkSpec | None:
     if not isinstance(lk, dict):
         raise ConfigError(f"{label} must be a table")
     _reject_unknown(lk, _LINK_KEYS, label)
@@ -207,7 +207,7 @@ def _parse_module_spec(mod_name: str, entry: Any, current_os: str, manifest_path
     if not isinstance(raw_links, list):
         raise ConfigError(f"{prefix}.links must be a list")
 
-    parsed_links: List[LinkSpec] = []
+    parsed_links: list[LinkSpec] = []
     for idx, lk in enumerate(raw_links):
         spec = _parse_link_spec(lk, current_os, mod_os, f"{prefix}.links[{idx}]")
         if spec is not None:
@@ -241,8 +241,8 @@ def load_manifest(repo_root: Path, current_os: str) -> Manifest:
     if not isinstance(raw_modules, dict) or not raw_modules:
         raise ConfigError(f"{manifest_path}: missing or empty [modules] table")
 
-    modules: Dict[str, ModuleSpec] = {}
-    order: List[str] = []
+    modules: dict[str, ModuleSpec] = {}
+    order: list[str] = []
     for mod_name, entry in raw_modules.items():
         modules[mod_name] = _parse_module_spec(mod_name, entry, current_os, manifest_path)
         order.append(mod_name)
@@ -256,7 +256,7 @@ def load_manifest(repo_root: Path, current_os: str) -> Manifest:
     if not isinstance(raw_groups, dict):
         raise ConfigError(f"{manifest_path}: [groups] must be a table")
 
-    groups: Dict[str, Tuple[str, ...]] = {}
+    groups: dict[str, tuple[str, ...]] = {}
     for gname, raw_members in raw_groups.items():
         if gname == "all":
             raise ConfigError(f"{manifest_path}: group name 'all' is reserved")
@@ -282,10 +282,10 @@ class Context:
     verbose: bool = False
     patch: bool = False
     assume_yes: bool = False
-    defaults_domain_filters: Set[str] = field(default_factory=set)
+    defaults_domain_filters: set[str] = field(default_factory=set)
     run_id: str = field(init=False)
-    logger: Optional[RunLogger] = None
-    pending_restarts: Set[str] = field(default_factory=set)
+    logger: RunLogger | None = None
+    pending_restarts: set[str] = field(default_factory=set)
     apt_updated: bool = False
 
     def __post_init__(self) -> None:
@@ -315,7 +315,7 @@ class Context:
             raise ConfigError(f"Module {spec.name!r} has no configured file")
         return self.repo_root / rel
 
-    def homebrew_bin_dirs(self) -> Tuple[Path, ...]:
+    def homebrew_bin_dirs(self) -> tuple[Path, ...]:
         """Deduplicated Homebrew bin directories with native architecture prefix first."""
         dirs = (
             default_homebrew_prefix(self.arch) / "bin",
@@ -324,7 +324,7 @@ class Context:
         )
         return tuple(dict.fromkeys(dirs))
 
-    def which(self, binary: str, extra_dirs: Tuple[Path, ...] = ()) -> Optional[str]:
+    def which(self, binary: str, extra_dirs: tuple[Path, ...] = ()) -> str | None:
         """Locate an executable on PATH or extra well-known directories."""
         found = shutil.which(binary)
         if found:
@@ -335,6 +335,6 @@ class Context:
                 return str(candidate)
         return None
 
-    def which_brew_tool(self, binary: str) -> Optional[str]:
+    def which_brew_tool(self, binary: str) -> str | None:
         """Locate a Homebrew-installed binary (PATH first, then Homebrew prefixes)."""
         return self.which(binary, extra_dirs=self.homebrew_bin_dirs())

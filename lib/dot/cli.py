@@ -6,11 +6,18 @@ import argparse
 import contextlib
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
 
 from dot.cleanup import plan_cleanup
-from dot.config import ConfigError, Context, Manifest, detect_arch, detect_os, load_manifest
+from dot.config import (
+    ConfigError,
+    Context,
+    Manifest,
+    detect_arch,
+    detect_os,
+    load_manifest,
+)
 from dot.engine import (
     CONFLICT,
     DEFERRED,
@@ -33,11 +40,16 @@ from dot.engine import (
 )
 from dot.files import LinksHandler, execute_unlink, plan_unlink
 from dot.linux import LinuxAptHandler, LinuxDesktopHandler, LinuxReposHandler
-from dot.macos import DefaultsHandler, DockHandler, DutiHandler, SystemHandler, flush_macos_restarts
+from dot.macos import (
+    DefaultsHandler,
+    DockHandler,
+    DutiHandler,
+    SystemHandler,
+    flush_macos_restarts,
+)
 from dot.packages import BrewHandler, MasHandler, VscodeExtHandler
 from dot.releases import LinuxBinsHandler, update_all_linux_binaries
 from dot.shell import LoginShellHandler
-
 
 _GLYPHS = {
     SYNCED: ("✓", "32"),
@@ -56,7 +68,7 @@ def _c(text: str, code: str) -> str:
     return f"\033[{code}m{text}\033[0m"
 
 
-def build_handlers() -> Dict[str, ModuleHandler]:
+def build_handlers() -> dict[str, ModuleHandler]:
     return {
         "links": LinksHandler(),
         "brew": BrewHandler(),
@@ -74,7 +86,7 @@ def build_handlers() -> Dict[str, ModuleHandler]:
     }
 
 
-def _print_plan(plan: Dict[str, List[Change]], verbose: bool = False, show_patch: bool = False) -> None:
+def _print_plan(plan: dict[str, list[Change]], verbose: bool = False, show_patch: bool = False) -> None:
     counts = {k: 0 for k in _GLYPHS}
     for mod_name, changes in plan.items():
         visible = [c for c in changes if verbose or c.status != SYNCED]
@@ -122,8 +134,8 @@ def _plan_targets(
     ctx: Context,
     manifest: Manifest,
     targets: Sequence[str],
-    handlers: Dict[str, ModuleHandler],
-) -> Tuple[List[str], Dict[str, List[Change]]]:
+    handlers: dict[str, ModuleHandler],
+) -> tuple[list[str], dict[str, list[Change]]]:
     module_names, dom_filters = resolve_targets(manifest, targets, ctx.current_os)
     ctx.defaults_domain_filters = dom_filters
     return module_names, probe_modules(ctx, manifest, module_names, handlers)
@@ -148,20 +160,20 @@ def _cmd_list(ctx: Context, manifest: Manifest) -> int:
     return 0
 
 
-def _cmd_diff(ctx: Context, manifest: Manifest, targets: Sequence[str], handlers: Dict[str, ModuleHandler]) -> int:
+def _cmd_diff(ctx: Context, manifest: Manifest, targets: Sequence[str], handlers: dict[str, ModuleHandler]) -> int:
     _, plan = _plan_targets(ctx, manifest, targets, handlers)
     _print_plan(plan, verbose=ctx.verbose, show_patch=ctx.patch)
     return 1 if has_actionable_drift(plan) else 0
 
 
-def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handlers: Dict[str, ModuleHandler]) -> int:
+def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handlers: dict[str, ModuleHandler]) -> int:
     with FileLock(ctx.state_dir / "lock"):
         module_names, plan = _plan_targets(ctx, manifest, targets, handlers)
         _print_plan(plan, verbose=ctx.verbose, show_patch=ctx.patch)
 
         if not has_actionable_drift(plan):
-            req_deferred: List[Change] = []
-            opt_deferred: List[Change] = []
+            req_deferred: list[Change] = []
+            opt_deferred: list[Change] = []
             for mod_name, chs in plan.items():
                 is_opt = handlers[manifest.modules[mod_name].kind].best_effort
                 for ch in chs:
@@ -184,8 +196,9 @@ def _cmd_apply(ctx: Context, manifest: Manifest, targets: Sequence[str], handler
         with contextlib.ExitStack() as stack:
             logger = stack.enter_context(RunLogger(ctx.state_dir, ctx.run_id))
             ctx.logger = logger
+            stack.callback(setattr, ctx, "logger", None)
 
-            sudo_session: Optional[SudoSession] = None
+            sudo_session: SudoSession | None = None
             req_sudo, opt_only_sudo = plan_sudo_need(plan, manifest, handlers)
             if req_sudo:
                 sudo_session = stack.enter_context(SudoSession())
@@ -367,26 +380,37 @@ def _cmd_doctor(ctx: Context) -> int:
 
     sudoers_d = Path("/etc/sudoers.d")
     if sudoers_d.is_dir():
-        found_nopasswd: List[str] = []
+        found_nopasswd: list[str] = []
+        dir_unreadable = False
+        unreadable_count = 0
         try:
-            for entry in sudoers_d.iterdir():
-                if entry.name == "README":
-                    continue
-                try:
-                    if "NOPASSWD" in entry.read_text(encoding="utf-8", errors="ignore"):
-                        found_nopasswd.append(entry.name)
-                except OSError:
-                    continue
+            entries = list(sudoers_d.iterdir())
         except OSError:
-            pass
-        check(
-            not found_nopasswd,
-            "No readable leftover NOPASSWD sudoers drop-ins",
-            f"Leftover NOPASSWD sudoers drop-in(s): {', '.join(found_nopasswd)}",
-        )
+            entries = []
+            dir_unreadable = True
+        for entry in entries:
+            if entry.name == "README":
+                continue
+            try:
+                content = entry.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                unreadable_count += 1
+                continue
+            active_lines = [ln for ln in content.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+            if any("NOPASSWD" in ln for ln in active_lines):
+                found_nopasswd.append(entry.name)
+        if found_nopasswd:
+            warn(f"Leftover NOPASSWD sudoers drop-in(s): {', '.join(found_nopasswd)}")
+        elif dir_unreadable:
+            info(f"{sudoers_d} is not readable without sudo; skipped NOPASSWD check")
+        elif unreadable_count:
+            info(f"No readable NOPASSWD sudoers drop-ins ({unreadable_count} root-only file(s) not inspected)")
+        else:
+            ok("No leftover NOPASSWD sudoers drop-ins")
 
+    cloud_markers = ("GoogleDrive", "CloudStorage", "Mobile Documents", "Dropbox")
     check(
-        "GoogleDrive" not in str(ctx.repo_root) and "CloudStorage" not in str(ctx.repo_root),
+        not any(marker in str(ctx.repo_root) for marker in cloud_markers),
         f"Repo path clean: {ctx.repo_root}",
         f"Repo appears to be inside cloud storage ({ctx.repo_root}); clone directly to ~/dotfiles",
     )
@@ -458,7 +482,7 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: Optional[Sequence[str]] = None, repo_root: Optional[str] = None) -> int:
+def main(argv: Sequence[str] | None = None, repo_root: str | None = None) -> int:
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         print("Error: dot refuses to run as root (it primes scoped sudo automatically when needed).", file=sys.stderr)
         return 2
@@ -483,6 +507,8 @@ def main(argv: Optional[Sequence[str]] = None, repo_root: Optional[str] = None) 
     try:
         if args.command == "update-linux-binaries":
             manifest = load_manifest(root, ctx.current_os)
+            if "linux-bins" not in manifest.modules:
+                raise ConfigError("manifest.toml: missing required [modules.linux-bins] entry")
             return update_all_linux_binaries(ctx, ctx.repo_file(manifest.modules["linux-bins"]))
         if args.command == "doctor":
             return _cmd_doctor(ctx)

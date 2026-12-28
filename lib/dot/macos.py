@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import os
 import plistlib
 import re
 import stat
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any
 
 from dot.config import ConfigError, Context, ModuleSpec, expand_path, load_toml
 from dot.engine import (
     DEFERRED,
     DRIFTED,
     MISSING,
+    SKIPPED,
     SYNCED,
     Change,
     ModuleHandler,
@@ -68,8 +71,8 @@ class _DockFolder:
 
 @dataclass(frozen=True)
 class _DockLayoutAction:
-    apps: Tuple[Path, ...]
-    folders: Tuple[_DockFolder, ...]
+    apps: tuple[Path, ...]
+    folders: tuple[_DockFolder, ...]
 
 
 @dataclass(frozen=True)
@@ -81,7 +84,7 @@ class _DutiAction:
 
 # ─── macOS `defaults` (`macos/defaults.toml`) ────────────────────────────────
 
-_DOMAIN_RESTART_MAP: Dict[str, str] = {
+_DOMAIN_RESTART_MAP: dict[str, str] = {
     "com.apple.dock": "Dock",
     "com.apple.WindowManager": "Dock",
     "com.apple.finder": "Finder",
@@ -95,7 +98,7 @@ def _is_path_string(value: str) -> bool:
     return value == "~" or value.startswith(("~/", "/"))
 
 
-def defaults_equal(live: Any, desired: Any, home: Optional[Path] = None) -> bool:
+def defaults_equal(live: Any, desired: Any, home: Path | None = None) -> bool:
     """Compare live plist value vs desired TOML value with macOS type tolerances."""
     if isinstance(desired, bool) and isinstance(live, int) and not isinstance(live, bool):
         return live == (1 if desired else 0)
@@ -114,11 +117,13 @@ def defaults_equal(live: Any, desired: Any, home: Optional[Path] = None) -> bool
             return norm_live == norm_des
         return False
     if isinstance(desired, list) and isinstance(live, list):
-        return len(live) == len(desired) and all(defaults_equal(a, b, home=home) for a, b in zip(live, desired))
+        return len(live) == len(desired) and all(
+            defaults_equal(live[i], desired[i], home=home) for i in range(len(live))
+        )
     return live == desired
 
 
-def _encode_defaults_scalar(value: Any) -> List[str]:
+def _encode_defaults_scalar(value: Any) -> list[str]:
     """Encode a single TOML scalar into typed `defaults write` CLI flags (bool before int!)."""
     if isinstance(value, bool):
         return ["-bool", "true" if value else "false"]
@@ -131,14 +136,14 @@ def _encode_defaults_scalar(value: Any) -> List[str]:
     raise ConfigError(f"Unsupported defaults scalar type: {type(value).__name__} ({value!r})")
 
 
-def _defaults_write_args(value: Any) -> List[str]:
+def _defaults_write_args(value: Any) -> list[str]:
     """Encode a TOML scalar or 1D array into typed `defaults write` CLI flags."""
     if isinstance(value, list):
         return ["-array", *itertools.chain.from_iterable(_encode_defaults_scalar(elem) for elem in value)]
     return _encode_defaults_scalar(value)
 
 
-def _defaults_argv(scope: str, verb: str, domain: str, *, use_sudo: bool = False) -> List[str]:
+def _defaults_argv(scope: str, verb: str, domain: str, *, use_sudo: bool = False) -> list[str]:
     if scope == "user":
         return ["defaults", verb, domain]
     if scope == "currentHost":
@@ -149,7 +154,7 @@ def _defaults_argv(scope: str, verb: str, domain: str, *, use_sudo: bool = False
     raise ConfigError(f"Unknown defaults scope: {scope!r}")
 
 
-def _export_domain_plist(ctx: Context, scope: str, domain: str) -> Dict[str, Any]:
+def _export_domain_plist(ctx: Context, scope: str, domain: str) -> dict[str, Any]:
     cmd = [*_defaults_argv(scope, "export", domain), "-"]
     res = run_cmd(cmd, ctx, capture=True, text=False)
     if res.returncode != 0:
@@ -159,26 +164,29 @@ def _export_domain_plist(ctx: Context, scope: str, domain: str) -> Dict[str, Any
 
 
 class DefaultsHandler(ModuleHandler):
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         cfg = load_toml(ctx.repo_file(spec))
-        changes: List[Change] = []
+        valid_scopes = ("user", "currentHost", "system")
+        unknown_scopes = sorted(set(cfg.keys()) - set(valid_scopes))
+        if unknown_scopes:
+            raise ConfigError(f"defaults.toml: unknown top-level scope(s): {', '.join(unknown_scopes)}")
+        changes: list[Change] = []
         filters = ctx.defaults_domain_filters
 
-        all_domains: Set[str] = set()
-        for scope in ("user", "currentHost", "system"):
+        all_domains: set[str] = set()
+        for scope in valid_scopes:
             domains = cfg.get(scope, {})
-            if isinstance(domains, dict):
-                all_domains.update(domains.keys())
+            if not isinstance(domains, dict):
+                raise ConfigError(f"defaults.toml: [{scope}] must be a table")
+            all_domains.update(domains.keys())
 
         if filters:
             unknown = sorted(filters - all_domains)
             if unknown:
                 raise ConfigError(f"Unknown defaults domain filter(s): {', '.join(unknown)}")
 
-        for scope in ("user", "currentHost", "system"):
+        for scope in valid_scopes:
             domains = cfg.get(scope, {})
-            if not isinstance(domains, dict):
-                continue
             for domain, kv in domains.items():
                 if filters and domain not in filters:
                     continue
@@ -186,6 +194,8 @@ class DefaultsHandler(ModuleHandler):
                     raise ConfigError(f"defaults.toml: [{scope}.{domain}] must be a table")
                 live_plist = _export_domain_plist(ctx, scope, domain)
                 for key, desired in kv.items():
+                    # Validate value encoding during probe so invalid types fail fast on `dot diff`.
+                    _defaults_write_args(desired)
                     label = f"{scope}.{domain}.{key}"
                     if key in live_plist and defaults_equal(live_plist[key], desired, home=ctx.home):
                         changes.append(Change(spec.name, label, SYNCED))
@@ -204,11 +214,11 @@ class DefaultsHandler(ModuleHandler):
                         )
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         if run_cmd(["pgrep", "-xq", "System Settings"], ctx).returncode == 0:
             run_cmd(["killall", "System Settings"], ctx)
 
-        touched_domains: Set[str] = set()
+        touched_domains: set[str] = set()
 
         def _write_one(ch: Change) -> None:
             act = ch.require_payload(_DefaultWriteAction)
@@ -265,7 +275,7 @@ def parse_firewall_stealth_mode(stdout: str) -> bool:
     raise RuntimeError(f"Unrecognized socketfilterfw --getstealthmode output: {stdout.strip()!r}")
 
 
-_FIREWALL_SPECS: Dict[str, Tuple[str, str, Callable[[str], bool]]] = {
+_FIREWALL_SPECS: dict[str, tuple[str, str, Callable[[str], bool]]] = {
     "enabled": ("--getglobalstate", "--setglobalstate", parse_firewall_global_state),
     "stealth_mode": ("--getstealthmode", "--setstealthmode", parse_firewall_stealth_mode),
 }
@@ -283,7 +293,7 @@ def has_active_pam_tid(content: str) -> bool:
     return False
 
 
-def render_sudo_local(existing: Optional[str], template: Optional[str]) -> str:
+def render_sudo_local(existing: str | None, template: str | None) -> str:
     """Produce `/etc/pam.d/sudo_local` content with Touch ID enabled while preserving custom lines."""
     if existing is not None:
         if has_active_pam_tid(existing):
@@ -302,9 +312,12 @@ def render_sudo_local(existing: Optional[str], template: Optional[str]) -> str:
 
 
 class SystemHandler(ModuleHandler):
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         cfg = load_toml(ctx.repo_file(spec))
-        changes: List[Change] = []
+        unknown_sections = sorted(set(cfg.keys()) - {"firewall", "sudo", "visibility"})
+        if unknown_sections:
+            raise ConfigError(f"system.toml: unknown top-level section(s): {', '.join(unknown_sections)}")
+        changes: list[Change] = []
 
         fw = cfg.get("firewall", {})
         for key, (get_flag, set_flag, parser) in _FIREWALL_SPECS.items():
@@ -351,7 +364,7 @@ class SystemHandler(ModuleHandler):
             )
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         def _apply_one(ch: Change) -> None:
             p = ch.payload
             if isinstance(p, _FirewallAction):
@@ -377,7 +390,7 @@ _DOCK_DISPLAYAS = {0: "stack", 1: "folder"}
 _DOCK_ARRANGEMENT = {1: "name", 2: "dateadded", 3: "datemodified", 4: "datecreated", 5: "kind"}
 
 
-def normalize_dock_path(raw: str, home: Optional[Path] = None) -> str:
+def normalize_dock_path(raw: str, home: Path | None = None) -> str:
     """Normalize a file:// URL or filesystem path for Cryptex-safe Dock comparison."""
     if raw.startswith("file://"):
         s = urllib.parse.unquote(urllib.parse.urlparse(raw).path)
@@ -391,15 +404,15 @@ def normalize_dock_path(raw: str, home: Optional[Path] = None) -> str:
     return resolved.rstrip("/") or "/"
 
 
-def _read_live_dock(ctx: Context) -> Tuple[List[str], List[Tuple[str, str, str, str]]]:
+def _read_live_dock(ctx: Context) -> tuple[list[str], list[tuple[str, str, str, str]]]:
     plist = _export_domain_plist(ctx, "user", "com.apple.dock")
-    live_apps: List[str] = []
+    live_apps: list[str] = []
     for item in plist.get("persistent-apps", []):
         url = item.get("tile-data", {}).get("file-data", {}).get("_CFURLString", "")
         if url:
             live_apps.append(normalize_dock_path(url, home=ctx.home))
 
-    live_folders: List[Tuple[str, str, str, str]] = []
+    live_folders: list[tuple[str, str, str, str]] = []
     for item in plist.get("persistent-others", []):
         td = item.get("tile-data", {})
         url = td.get("file-data", {}).get("_CFURLString", "")
@@ -416,14 +429,40 @@ def _read_live_dock(ctx: Context) -> Tuple[List[str], List[Tuple[str, str, str, 
 
 
 class DockHandler(ModuleHandler):
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         cfg = load_toml(ctx.repo_file(spec))
-        if not ctx.which_brew_tool("dockutil"):
-            return [Change(spec.name, "dockutil", DEFERRED, detail="deferred until dockutil is installed; run './dot apply brew' first")]
+        unknown_keys = sorted(set(cfg.keys()) - {"apps", "folders"})
+        if unknown_keys:
+            raise ConfigError(f"dock.toml: unknown top-level key(s): {', '.join(unknown_keys)}")
 
-        desired_apps = [p for raw in cfg.get("apps", []) if (p := ctx.expand(raw)).exists()]
-        desired_folders: List[_DockFolder] = []
+        valid_views = set(_DOCK_SHOWAS.values())
+        valid_displays = set(_DOCK_DISPLAYAS.values())
+        valid_sorts = set(_DOCK_ARRANGEMENT.values())
+
+        desired_apps: list[Path] = []
+        skipped_changes: list[Change] = []
+        for raw in cfg.get("apps", []):
+            p = ctx.expand(raw)
+            if p.exists():
+                desired_apps.append(p)
+            else:
+                skipped_changes.append(Change(spec.name, f"app:{raw}", SKIPPED, detail="not installed"))
+
+        desired_folders: list[_DockFolder] = []
         for folder in cfg.get("folders", []):
+            if not isinstance(folder, dict) or "path" not in folder:
+                raise ConfigError("dock.toml: each [[folders]] entry must be a table with 'path'")
+            view = str(folder.get("view", "auto"))
+            display = str(folder.get("display", "folder"))
+            sort = str(folder.get("sort", "name"))
+            if view not in valid_views:
+                raise ConfigError(f"dock.toml: invalid folder view {view!r} (valid: {', '.join(sorted(valid_views))})")
+            if display not in valid_displays:
+                raise ConfigError(
+                    f"dock.toml: invalid folder display {display!r} (valid: {', '.join(sorted(valid_displays))})"
+                )
+            if sort not in valid_sorts:
+                raise ConfigError(f"dock.toml: invalid folder sort {sort!r} (valid: {', '.join(sorted(valid_sorts))})")
             p = ctx.expand(folder["path"])
             if not p.exists():
                 if folder.get("optional", False):
@@ -433,18 +472,24 @@ class DockHandler(ModuleHandler):
                 _DockFolder(
                     path=str(p),
                     norm=normalize_dock_path(str(p), home=ctx.home),
-                    view=str(folder.get("view", "auto")),
-                    display=str(folder.get("display", "folder")),
-                    sort=str(folder.get("sort", "name")),
+                    view=view,
+                    display=display,
+                    sort=sort,
                 )
             )
+
+        if not ctx.which_brew_tool("dockutil"):
+            return [Change(spec.name, "dockutil", DEFERRED, detail="deferred until dockutil is installed; run './dot apply brew' first")]
 
         live_apps, live_folders = _read_live_dock(ctx)
         des_app_norms = [normalize_dock_path(str(p), home=ctx.home) for p in desired_apps]
         des_folder_tuples = [(f.norm, f.view, f.display, f.sort) for f in desired_folders]
 
         if live_apps == des_app_norms and live_folders == des_folder_tuples:
-            return [Change(spec.name, "dock-layout", SYNCED, detail=f"{len(desired_apps)} apps, {len(desired_folders)} folders")]
+            return [
+                Change(spec.name, "dock-layout", SYNCED, detail=f"{len(desired_apps)} apps, {len(desired_folders)} folders"),
+                *skipped_changes,
+            ]
 
         return [
             Change(
@@ -453,10 +498,11 @@ class DockHandler(ModuleHandler):
                 DRIFTED,
                 detail=f"live ({len(live_apps)} apps, {len(live_folders)} folders) -> desired ({len(desired_apps)} apps, {len(desired_folders)} folders)",
                 payload=_DockLayoutAction(tuple(desired_apps), tuple(desired_folders)),
-            )
+            ),
+            *skipped_changes,
         ]
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         dockutil = ctx.which_brew_tool("dockutil")
         if not dockutil:
             return ModuleResult(module=spec.name, ok=False, errors=["dockutil not found"])
@@ -484,7 +530,7 @@ class DockHandler(ModuleHandler):
                     check=True,
                 )
             ctx.pending_restarts.add("Dock")
-        except Exception as exc:
+        except (OSError, RuntimeError) as exc:
             return ModuleResult(module=spec.name, ok=False, errors=[str(exc)])
         return ModuleResult(module=spec.name, ok=True, applied=1)
 
@@ -492,9 +538,9 @@ class DockHandler(ModuleHandler):
 # ─── macOS Default App Handlers (`duti/Dutifile`) ────────────────────────────
 
 
-def parse_dutifile(path: Path) -> List[Tuple[str, str, str]]:
+def parse_dutifile(path: Path) -> list[tuple[str, str, str]]:
     """Parse (bundle_id, extension, role) tuples from Dutifile."""
-    rules: List[Tuple[str, str, str]] = []
+    rules: list[tuple[str, str, str]] = []
     for lineno, line in config_lines(path):
         parts = line.split()
         if len(parts) != 3:
@@ -503,9 +549,9 @@ def parse_dutifile(path: Path) -> List[Tuple[str, str, str]]:
     return rules
 
 
-def scan_installed_bundle_ids(ctx: Context) -> Set[str]:
+def scan_installed_bundle_ids(ctx: Context) -> set[str]:
     """Scan /Applications, /System/Applications, and ~/Applications Info.plist files."""
-    found: Set[str] = set()
+    found: set[str] = set()
     for root in (Path("/Applications"), Path("/System/Applications"), ctx.home / "Applications"):
         if not root.is_dir():
             continue
@@ -519,12 +565,10 @@ def scan_installed_bundle_ids(ctx: Context) -> Set[str]:
             info_plist = entry / "Contents" / "Info.plist"
             if not info_plist.is_file():
                 continue
-            try:
+            with contextlib.suppress(OSError, ValueError, plistlib.InvalidFileException):
                 bid = plistlib.loads(info_plist.read_bytes()).get("CFBundleIdentifier")
                 if isinstance(bid, str) and bid:
                     found.add(bid.lower())
-            except Exception:
-                continue
     return found
 
 
@@ -533,7 +577,7 @@ def _is_uti(target: str) -> bool:
     return "." in target
 
 
-def _duti_current_bundle(ctx: Context, duti_bin: str, target: str) -> Optional[str]:
+def _duti_current_bundle(ctx: Context, duti_bin: str, target: str) -> str | None:
     if _is_uti(target):
         res = run_cmd([duti_bin, "-d", target], ctx)
         if res.returncode != 0:
@@ -548,7 +592,7 @@ def _duti_current_bundle(ctx: Context, duti_bin: str, target: str) -> Optional[s
 
 
 class DutiHandler(ModuleHandler):
-    def probe(self, ctx: Context, spec: ModuleSpec) -> List[Change]:
+    def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         rules = parse_dutifile(ctx.repo_file(spec))
         duti_bin = ctx.which_brew_tool("duti")
         if not duti_bin:
@@ -562,7 +606,7 @@ class DutiHandler(ModuleHandler):
             ]
 
         installed_bids = scan_installed_bundle_ids(ctx)
-        changes: List[Change] = []
+        changes: list[Change] = []
         for bundle_id, target, role in rules:
             if bundle_id.lower() not in installed_bids:
                 continue
@@ -583,7 +627,7 @@ class DutiHandler(ModuleHandler):
                 )
         return changes
 
-    def apply(self, ctx: Context, spec: ModuleSpec, changes: List[Change]) -> ModuleResult:
+    def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
         duti_bin = ctx.which_brew_tool("duti")
         if not duti_bin:
             return ModuleResult(module=spec.name, ok=False, errors=["duti not found"])
