@@ -2929,7 +2929,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         # Built-in starter looks load cleanly against real repo catalog
         real_cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
         real_looks = load_looks(REPO_ROOT, Path("/nonexistent-xdg"), real_cat)
-        self.assertIn("classic", real_looks.looks)
+        self.assertIn("velvet-chalk", real_looks.looks)
         self.assertIn("monokai-pro-spectrum-deep", real_looks.looks)
         self.assertIn("nosferatu-ember-deep", real_looks.looks)
         self.assertEqual(real_looks.warnings, ())
@@ -2937,7 +2937,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             (repo / "themes" / "looks").mkdir(parents=True, exist_ok=True)
-            shutil.copy2(REPO_ROOT / "themes" / "looks" / "classic.toml", repo / "themes" / "looks" / "classic.toml")
+            shutil.copy2(REPO_ROOT / "themes" / "looks" / "velvet-chalk.toml", repo / "themes" / "looks" / "velvet-chalk.toml")
             (repo / "starship").mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO_ROOT / "starship" / "starship.toml", repo / "starship" / "starship.toml")
             (repo / "shell").mkdir(parents=True, exist_ok=True)
@@ -2969,11 +2969,11 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertNotIn("dracula-deep", [l["id"] for l in pub_state["looks"]])
 
             # 2) Switch to built-in look in 1 atomic call, then Undo restores dracula-deep completely
-            out_use = apply_terminal_action(ctx, look_id="classic")
+            out_use = apply_terminal_action(ctx, look_id="velvet-chalk")
             self.assertTrue(out_use.ok)
-            self.assertEqual(out_use.effective.terminal_look, "classic")
+            self.assertEqual(out_use.effective.terminal_look, "velvet-chalk")
             self.assertEqual(out_use.effective.per_app["ghostty"], "classic")
-            self.assertEqual(out_use.effective.terminal_bg_shift, 20)
+            self.assertEqual(out_use.effective.terminal_bg_shift, 30)
 
             undone = undo_theme_action(ctx)
             self.assertTrue(undone.ok)
@@ -2988,10 +2988,10 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(theme_main(["look"], ctx=ctx), 0)
             self.assertIn("dracula-deep", buf.getvalue())
             with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(theme_main(["look", "use", "classic"], ctx=ctx), 0)
+                self.assertEqual(theme_main(["look", "use", "velvet-chalk"], ctx=ctx), 0)
             _, _, _, eff_cl = load_state(ctx.repo_root, ctx.xdg_config_home)
-            self.assertEqual(eff_cl.terminal_look, "classic")
-            self.assertEqual(eff_cl.terminal_bg_shift, 20)
+            self.assertEqual(eff_cl.terminal_look, "velvet-chalk")
+            self.assertEqual(eff_cl.terminal_bg_shift, 30)
 
             # 4) Studio API: /api/terminal, /api/looks/save, /api/looks/delete
             srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=0)
@@ -3071,7 +3071,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(j_so["state"]["terminalBgShift"], 15)
 
                 # Refusing to delete built-in repo look
-                st_del_repo, _ = _post("/api/looks/delete", {"id": "classic"}, token)
+                st_del_repo, _ = _post("/api/looks/delete", {"id": "velvet-chalk"}, token)
                 self.assertEqual(st_del_repo, 400)
 
                 # Deleting private look succeeds and clears active terminalLook
@@ -3166,7 +3166,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             (repo / "themes" / "looks").mkdir(parents=True, exist_ok=True)
-            shutil.copy2(REPO_ROOT / "themes" / "looks" / "classic.toml", repo / "themes" / "looks" / "classic.toml")
+            shutil.copy2(REPO_ROOT / "themes" / "looks" / "velvet-chalk.toml", repo / "themes" / "looks" / "velvet-chalk.toml")
             ctx.which = lambda name, _dirs=(): "/usr/bin/ghostty" if name == "ghostty" else None
 
             out = save_look_action(
@@ -3181,7 +3181,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertEqual(out.effective.surface_roles["cursor"], "red")
             self.assertEqual(out.effective.surface_roles["selection"], "magenta")
 
-            apply_terminal_action(ctx, look_id="classic")
+            apply_terminal_action(ctx, look_id="velvet-chalk")
             _, _, _, eff_c = load_state(ctx.repo_root, ctx.xdg_config_home)
             self.assertEqual(eff_c.surface_roles["cursor"], "default")
 

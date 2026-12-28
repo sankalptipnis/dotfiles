@@ -1,0 +1,25 @@
+[meta]
+id = "velvet-chalk"
+name = "Velvet Chalk"
+description = "Matte graphite (#191919) terminal with velvet chalk pastels, lavender dirs, and amber cursor"
+palette = "classic"
+bg_shift = 30
+
+[prompt]
+directory = "bold bright_blue"
+git_branch = "bright_magenta"
+git_status = "bold yellow"
+python = "green"
+username = "bold bright_black"
+hostname = "bright_red"
+jobs = "cyan"
+
+[dircolors]
+dir = "bold bright_blue"
+link = "bright_cyan"
+orphan = "bold red"
+code = "green"
+doc = "yellow"
+archive = "bright_red"
+media = "blue"
+log = "bright_black"
