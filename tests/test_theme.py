@@ -216,6 +216,7 @@ class PaletteCatalogTests(unittest.TestCase):
                     "catppuccin-mocha-transparent",
                     "blume",
                     "dracula",
+                    "nosferatu-ember",
                     "panda-syntax",
                 },
             )
@@ -2925,10 +2926,12 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         from theme.looks import load_looks, private_looks_dir
         from theme.studio import StudioHTTPServer
 
-        # Built-in starter look loads cleanly against real repo catalog
+        # Built-in starter looks load cleanly against real repo catalog
         real_cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
         real_looks = load_looks(REPO_ROOT, Path("/nonexistent-xdg"), real_cat)
         self.assertIn("classic", real_looks.looks)
+        self.assertIn("monokai-pro-spectrum-deep", real_looks.looks)
+        self.assertIn("nosferatu-ember-deep", real_looks.looks)
         self.assertEqual(real_looks.warnings, ())
 
         with tempfile.TemporaryDirectory() as td:
@@ -2970,7 +2973,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertTrue(out_use.ok)
             self.assertEqual(out_use.effective.terminal_look, "classic")
             self.assertEqual(out_use.effective.per_app["ghostty"], "classic")
-            self.assertEqual(out_use.effective.terminal_bg_shift, 0)
+            self.assertEqual(out_use.effective.terminal_bg_shift, 20)
 
             undone = undo_theme_action(ctx)
             self.assertTrue(undone.ok)
@@ -2988,7 +2991,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(theme_main(["look", "use", "classic"], ctx=ctx), 0)
             _, _, _, eff_cl = load_state(ctx.repo_root, ctx.xdg_config_home)
             self.assertEqual(eff_cl.terminal_look, "classic")
-            self.assertEqual(eff_cl.terminal_bg_shift, 0)
+            self.assertEqual(eff_cl.terminal_bg_shift, 20)
 
             # 4) Studio API: /api/terminal, /api/looks/save, /api/looks/delete
             srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=0)

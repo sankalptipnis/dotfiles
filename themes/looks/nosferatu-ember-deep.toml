@@ -1,0 +1,21 @@
+[meta]
+id = "nosferatu-ember-deep"
+name = "Nosferatu — Ember Deep"
+description = "Deepened Nosferatu — Ember terminal with warm copper/blue accents and balanced file colors"
+palette = "nosferatu-ember"
+bg_shift = -30
+
+[prompt]
+git_branch = "bold yellow"
+character_ok = "green"
+character_err = "red"
+username = "bold bright_black"
+hostname = "bold magenta"
+jobs = "blue"
+
+[dircolors]
+dir = "bold blue"
+link = "bold cyan"
+code = "green"
+data = "magenta"
+media = "bright_blue"

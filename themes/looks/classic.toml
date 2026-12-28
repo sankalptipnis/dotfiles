@@ -1,5 +1,14 @@
 [meta]
 id = "classic"
-name = "Classic Black"
-description = "Original near-black terminal with softened pastel prompt & classic file colors"
+name = "Classic"
+description = "Classic terminal with slightly lifted charcoal background and high-contrast prompt accents"
 palette = "classic"
+bg_shift = 20
+
+[prompt]
+git_status = "bold bright_yellow"
+username = "bold bright_black"
+hostname = "bold bright_red"
+
+[dircolors]
+code = "green"
