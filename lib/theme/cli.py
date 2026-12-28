@@ -22,10 +22,8 @@ from theme.actions import (
 )
 from theme.config import (
     APP_GROUPS,
-    DIRCOLOR_PRESETS,
     DIRCOLOR_SEGMENT_IDS,
     DIRCOLOR_SEGMENTS,
-    PROMPT_PRESETS,
     PROMPT_SEGMENT_IDS,
     PROMPT_SEGMENTS,
     PROMPT_TOKENS,
@@ -453,16 +451,6 @@ def _cmd_prompt(
         _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
-    if action == "preset":
-        if len(rest) != 1:
-            valid = ", ".join(pid for pid, _l, _d, _r in PROMPT_PRESETS)
-            raise ConfigError(f"usage: theme prompt preset <{valid}>")
-        outcome = set_prompt_action(ctx, preset=rest[0], label_prefix="prompt")
-        print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
-        _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
-        _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
-        return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
-
     if action == "set":
         if len(rest) < 2:
             raise ConfigError(
@@ -476,7 +464,7 @@ def _cmd_prompt(
         _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
-    raise ConfigError(f"unknown prompt subcommand {action!r} (valid: show, set, preset, reset)")
+    raise ConfigError(f"unknown prompt subcommand {action!r} (valid: show, set, reset)")
 
 
 def _cmd_dircolors(
@@ -520,16 +508,6 @@ def _cmd_dircolors(
         _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
-    if action == "preset":
-        if len(rest) != 1:
-            valid = ", ".join(pid for pid, _l, _d, _r in DIRCOLOR_PRESETS)
-            raise ConfigError(f"usage: theme dircolors preset <{valid}>")
-        outcome = set_dircolors_action(ctx, preset=rest[0], label_prefix="dircolors")
-        print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
-        _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
-        _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
-        return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
-
     if action == "set":
         if len(rest) < 2:
             raise ConfigError(
@@ -543,7 +521,7 @@ def _cmd_dircolors(
         _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
-    raise ConfigError(f"unknown dircolors subcommand {action!r} (valid: show, set, preset, reset)")
+    raise ConfigError(f"unknown dircolors subcommand {action!r} (valid: show, set, reset)")
 
 
 def _cmd_terminal_bg(ctx: TargetContext, value: str | None) -> int:
@@ -1100,10 +1078,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_prompt.add_argument(
         "prompt_action",
         nargs="?",
-        choices=("show", "set", "preset", "reset"),
+        choices=("show", "set", "reset"),
         help="Action: show (default), set <segment> <style>, or reset",
     )
-    p_prompt.add_argument("prompt_args", nargs="*", help="Arguments for 'set' or 'preset'")
+    p_prompt.add_argument("prompt_args", nargs="*", help="Arguments for 'set'")
 
     p_dc = sub.add_parser(
         "dircolors",
@@ -1112,10 +1090,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_dc.add_argument(
         "dc_action",
         nargs="?",
-        choices=("show", "set", "preset", "reset"),
+        choices=("show", "set", "reset"),
         help="Action: show (default), set <category> <style>, or reset",
     )
-    p_dc.add_argument("dc_args", nargs="*", help="Arguments for 'set' or 'preset'")
+    p_dc.add_argument("dc_args", nargs="*", help="Arguments for 'set'")
 
     p_tbg = sub.add_parser(
         "terminal-bg",

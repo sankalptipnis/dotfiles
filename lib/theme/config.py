@@ -141,9 +141,6 @@ DEFAULT_PROMPT_ROLES: Mapping[str, str] = MappingProxyType(
     }
 )
 
-PROMPT_PRESETS: tuple[tuple[str, str, str, Mapping[str, str]], ...] = ()
-PROMPT_PRESET_MAP: Mapping[str, Mapping[str, str]] = {}
-
 # Canonical LS_COLORS / eza file categories (mapped onto shell/.dircolors sections)
 DIRCOLOR_SEGMENTS: tuple[tuple[str, str], ...] = (
     ("dir", "Directories"),
@@ -174,9 +171,6 @@ DEFAULT_DIRCOLOR_ROLES: Mapping[str, str] = MappingProxyType(
         "log": "bright_black",
     }
 )
-
-DIRCOLOR_PRESETS: tuple[tuple[str, str, str, Mapping[str, str]], ...] = ()
-DIRCOLOR_PRESET_MAP: Mapping[str, Mapping[str, str]] = {}
 
 
 def parse_prompt_style(spec: str, label: str = "prompt style") -> tuple[str, bool, bool]:
@@ -248,7 +242,6 @@ DEFAULT_SURFACE_ROLES: Mapping[str, str] = MappingProxyType(
         "selection": "default",
     }
 )
-SURFACE_PRESETS: tuple[tuple[str, str, str, int, Mapping[str, str]], ...] = ()
 
 
 def normalize_surface_token(spec: str, label: str = "surface color") -> str:

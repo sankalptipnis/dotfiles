@@ -28,9 +28,6 @@ from theme.actions import (
     resolve_scope_apps,
     retry_targets_action,
     save_look_action,
-    set_dircolors_action,
-    set_prompt_action,
-    set_terminal_bg_action,
     set_theme_action,
     undo_theme_action,
 )
@@ -40,7 +37,7 @@ from theme.io_safety import ThemeIOError, ThemeLockError
 from theme.looks import slugify_look_name
 from theme.output import BOLD, CYAN, DIM, GREEN, YELLOW, print_warnings, style
 from theme.palettes import PaletteError
-from theme.shell_specimen import BALANCED_SCHEME, CALM_SCHEME, load_live_shell_scheme
+from theme.shell_specimen import load_live_shell_scheme
 from theme.targets import TargetContext
 
 DEFAULT_IDLE_TIMEOUT_SECONDS = 900  # 15 minutes
@@ -227,7 +224,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         tokens_doc,
                         initial_theme=self.server.initial_theme,
                         public_only=self.server.public_only,
-                        shell_schemes=[live_scheme, CALM_SCHEME, BALANCED_SCHEME],
+                        shell_schemes=[live_scheme],
                         studio_config=studio_cfg,
                     )
                 except (OSError, ValueError, RuntimeError, LookupError) as exc:
@@ -319,115 +316,6 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         raise ConfigError("'apps' must be a non-empty list of app names")
                     apps_list = [a.strip().lower() for a in raw_apps]
                     outcome = retry_targets_action(ctx, apps_list, public_only=self.server.public_only)
-                    self._send_json(
-                        HTTPStatus.OK,
-                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
-                    )
-                except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
-            return
-
-        if path == "/api/prompt":
-            with self.server._mutation_lock:
-                if self.server._shutdown_requested:
-                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
-                    return
-                try:
-                    body = self._read_json_body()
-                    if body.get("reset") is True:
-                        outcome = set_prompt_action(
-                            ctx,
-                            reset=True,
-                            label_prefix="studio prompt",
-                            public_only=self.server.public_only,
-                        )
-                    elif isinstance(body.get("preset"), str) and body["preset"].strip():
-                        outcome = set_prompt_action(
-                            ctx,
-                            preset=body["preset"],
-                            label_prefix="studio prompt",
-                            public_only=self.server.public_only,
-                        )
-                    else:
-                        roles_raw = body.get("roles")
-                        if not isinstance(roles_raw, dict) or not roles_raw:
-                            raise ConfigError("provide 'roles' object, 'preset' name, or 'reset': true")
-                        if not all(isinstance(k, str) and isinstance(v, str) for k, v in roles_raw.items()):
-                            raise ConfigError("'roles' keys and values must be strings")
-                        outcome = set_prompt_action(
-                            ctx,
-                            roles_raw,
-                            label_prefix="studio prompt",
-                            public_only=self.server.public_only,
-                        )
-                    self._send_json(
-                        HTTPStatus.OK,
-                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
-                    )
-                except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
-            return
-
-        if path == "/api/dircolors":
-            with self.server._mutation_lock:
-                if self.server._shutdown_requested:
-                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
-                    return
-                try:
-                    body = self._read_json_body()
-                    if body.get("reset") is True:
-                        outcome = set_dircolors_action(
-                            ctx,
-                            reset=True,
-                            label_prefix="studio dircolors",
-                            public_only=self.server.public_only,
-                        )
-                    elif isinstance(body.get("preset"), str) and body["preset"].strip():
-                        outcome = set_dircolors_action(
-                            ctx,
-                            preset=body["preset"],
-                            label_prefix="studio dircolors",
-                            public_only=self.server.public_only,
-                        )
-                    else:
-                        roles_raw = body.get("roles")
-                        if not isinstance(roles_raw, dict) or not roles_raw:
-                            raise ConfigError("provide 'roles' object, 'preset' name, or 'reset': true")
-                        if not all(isinstance(k, str) and isinstance(v, str) for k, v in roles_raw.items()):
-                            raise ConfigError("'roles' keys and values must be strings")
-                        outcome = set_dircolors_action(
-                            ctx,
-                            roles_raw,
-                            label_prefix="studio dircolors",
-                            public_only=self.server.public_only,
-                        )
-                    self._send_json(
-                        HTTPStatus.OK,
-                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
-                    )
-                except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
-            return
-
-        if path == "/api/terminal-bg":
-            with self.server._mutation_lock:
-                if self.server._shutdown_requested:
-                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
-                    return
-                try:
-                    body = self._read_json_body()
-                    if body.get("reset") is True:
-                        shift_val = 0
-                    else:
-                        if "shift" not in body:
-                            raise ConfigError("provide integer 'shift' (-100..100) or 'reset': true")
-                        shift_val = body["shift"]
-                    outcome = set_terminal_bg_action(
-                        ctx,
-                        shift_val,
-                        label_prefix="studio terminal-bg",
-                        public_only=self.server.public_only,
-                    )
                     self._send_json(
                         HTTPStatus.OK,
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),

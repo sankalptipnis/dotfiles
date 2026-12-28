@@ -13,10 +13,8 @@ from typing import Any
 
 from theme.config import (
     APP_GROUPS,
-    DIRCOLOR_PRESET_MAP,
     DIRCOLOR_SEGMENT_IDS,
     DIRCOLOR_SEGMENT_SET,
-    PROMPT_PRESET_MAP,
     PROMPT_SEGMENT_IDS,
     PROMPT_SEGMENT_SET,
     SURFACE_SEGMENT_SET,
@@ -509,23 +507,16 @@ def set_prompt_action(
     ctx: TargetContext,
     prompt_updates: Mapping[str, str] | None = None,
     *,
-    preset: str | None = None,
     reset: bool = False,
     label_prefix: str = "prompt",
     public_only: bool = False,
 ) -> ActionOutcome:
     """Update local `[prompt]` Starship segment styles, record history, and regenerate starship.toml."""
-    if sum(bool(x) for x in (reset, preset is not None, prompt_updates is not None)) != 1:
-        raise ConfigError("specify exactly one of prompt_updates, preset, or reset")
+    if sum(bool(x) for x in (reset, prompt_updates is not None)) != 1:
+        raise ConfigError("specify exactly one of prompt_updates or reset")
 
     updates: dict[str, str] | None = None
-    if preset is not None:
-        preset_key = preset.strip().lower()
-        if preset_key not in PROMPT_PRESET_MAP:
-            valid = ", ".join(PROMPT_PRESET_MAP.keys())
-            raise ConfigError(f"unknown prompt preset {preset!r} (valid: {valid})")
-        updates = dict(PROMPT_PRESET_MAP[preset_key])
-    elif prompt_updates is not None:
+    if prompt_updates is not None:
         if not prompt_updates:
             raise ConfigError("specify at least one prompt segment to update")
         updates = {}
@@ -548,16 +539,11 @@ def set_prompt_action(
             desc = "Prompt colors → Palette Default"
         else:
             assert updates is not None
-            base_local = materialize_local(seed, local, effective=cur_eff) if (preset != "default" or cur_eff.local_exists or cur_eff.terminal_look) else local
-            if preset is not None:
-                new_local = with_updated_selection(base_local, reset_prompt=True, prompt_updates=updates, terminal_look=None)
-                lbl = f"{label_prefix} {preset.strip().lower()}"
-                desc = f"Prompt colors → {preset.strip().lower()}"
-            else:
-                new_local = with_updated_selection(base_local, prompt_updates=updates, terminal_look=None)
-                lbl = f"{label_prefix} custom"
-                n = len(updates)
-                desc = f"Updated {n} prompt segment" + ("" if n == 1 else "s")
+            base_local = materialize_local(seed, local, effective=cur_eff)
+            new_local = with_updated_selection(base_local, prompt_updates=updates, terminal_look=None)
+            lbl = f"{label_prefix} custom"
+            n = len(updates)
+            desc = f"Updated {n} prompt segment" + ("" if n == 1 else "s")
 
         push_history(
             ctx.xdg_state_home,
@@ -620,23 +606,16 @@ def set_dircolors_action(
     ctx: TargetContext,
     dircolor_updates: Mapping[str, str] | None = None,
     *,
-    preset: str | None = None,
     reset: bool = False,
     label_prefix: str = "dircolors",
     public_only: bool = False,
 ) -> ActionOutcome:
     """Update local `[dircolors]` LS_COLORS category styles, record history, and regenerate dircolors.sh."""
-    if sum(bool(x) for x in (reset, preset is not None, dircolor_updates is not None)) != 1:
-        raise ConfigError("specify exactly one of dircolor_updates, preset, or reset")
+    if sum(bool(x) for x in (reset, dircolor_updates is not None)) != 1:
+        raise ConfigError("specify exactly one of dircolor_updates or reset")
 
     updates: dict[str, str] | None = None
-    if preset is not None:
-        preset_key = preset.strip().lower()
-        if preset_key not in DIRCOLOR_PRESET_MAP:
-            valid = ", ".join(DIRCOLOR_PRESET_MAP.keys())
-            raise ConfigError(f"unknown dircolors preset {preset!r} (valid: {valid})")
-        updates = dict(DIRCOLOR_PRESET_MAP[preset_key])
-    elif dircolor_updates is not None:
+    if dircolor_updates is not None:
         if not dircolor_updates:
             raise ConfigError("specify at least one dircolors category to update")
         updates = {}
@@ -656,19 +635,14 @@ def set_dircolors_action(
             base_local = materialize_local(seed, local, effective=cur_eff) if (not cur_eff.local_exists and cur_eff.terminal_look) else local
             new_local = with_updated_selection(base_local, reset_dircolors=True, terminal_look=None)
             lbl = f"{label_prefix} reset"
-            desc = "File colors → Classic"
+            desc = "File colors → Default"
         else:
             assert updates is not None
-            base_local = materialize_local(seed, local, effective=cur_eff) if (preset != "default" or cur_eff.local_exists or cur_eff.terminal_look) else local
-            if preset is not None:
-                new_local = with_updated_selection(base_local, reset_dircolors=True, dircolor_updates=updates, terminal_look=None)
-                lbl = f"{label_prefix} {preset.strip().lower()}"
-                desc = f"File colors → {preset.strip().lower()}"
-            else:
-                new_local = with_updated_selection(base_local, dircolor_updates=updates, terminal_look=None)
-                lbl = f"{label_prefix} custom"
-                n = len(updates)
-                desc = f"Updated {n} file color" + ("" if n == 1 else "s")
+            base_local = materialize_local(seed, local, effective=cur_eff)
+            new_local = with_updated_selection(base_local, dircolor_updates=updates, terminal_look=None)
+            lbl = f"{label_prefix} custom"
+            n = len(updates)
+            desc = f"Updated {n} file color" + ("" if n == 1 else "s")
 
         push_history(
             ctx.xdg_state_home,

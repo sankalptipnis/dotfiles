@@ -1,9 +1,8 @@
-"""Unified shell color scheme parser, presets (`calm`, `balanced`), and specimen renderer.
+"""Unified shell color scheme parser and specimen renderer.
 
 Parses the real tracked `shell/.dircolors`, `starship/starship.toml`, and `git/config`
 into one canonical `ShellScheme` so `picker_view.py`, `gallery.py`, and real terminal
-output never disagree. Also provides curated A/B presets (`calm` and `balanced`) and
-writers to apply a chosen preset cleanly back into tracked dotfiles.
+output never disagree.
 """
 
 from __future__ import annotations
@@ -41,93 +40,6 @@ class SlotStyle:
             "underline": self.underline,
             "bg_slot": self.bg_slot,
         }
-
-    def to_sgr(self) -> str:
-        """Render as a GNU dircolors / LS_COLORS SGR string (e.g. '00;36', '01;31;4')."""
-        parts: list[str] = []
-        if self.bold:
-            parts.append("01")
-        elif self.dim:
-            parts.append("02")
-        else:
-            parts.append("00")
-        if self.underline:
-            parts.append("04")
-        if self.slot is not None:
-            if 0 <= self.slot <= 7:
-                parts.append(str(30 + self.slot))
-            elif 8 <= self.slot <= 15:
-                parts.append(str(90 + (self.slot - 8)))
-        if self.bg_slot is not None:
-            if 0 <= self.bg_slot <= 7:
-                parts.append(str(40 + self.bg_slot))
-            elif 8 <= self.bg_slot <= 15:
-                parts.append(str(100 + (self.bg_slot - 8)))
-        return ";".join(parts) if parts else "00"
-
-    def to_starship(self) -> str:
-        """Render as a Starship style string (e.g. 'bold cyan', 'purple')."""
-        names = (
-            "black",
-            "red",
-            "green",
-            "yellow",
-            "blue",
-            "purple",
-            "cyan",
-            "white",
-            "bright-black",
-            "bright-red",
-            "bright-green",
-            "bright-yellow",
-            "bright-blue",
-            "bright-purple",
-            "bright-cyan",
-            "bright-white",
-        )
-        tokens: list[str] = []
-        if self.bold:
-            tokens.append("bold")
-        if self.dim:
-            tokens.append("dimmed")
-        if self.underline:
-            tokens.append("underline")
-        if self.slot is not None and 0 <= self.slot < 16:
-            tokens.append(names[self.slot])
-        return " ".join(tokens) or "none"
-
-    def to_git(self) -> str:
-        """Render as a Git color value (e.g. 'green', 'red bold')."""
-        names = (
-            "black",
-            "red",
-            "green",
-            "yellow",
-            "blue",
-            "magenta",
-            "cyan",
-            "white",
-            "brightblack",
-            "brightred",
-            "brightgreen",
-            "brightyellow",
-            "brightblue",
-            "brightmagenta",
-            "brightcyan",
-            "brightwhite",
-        )
-        tokens: list[str] = []
-        if self.slot is not None and 0 <= self.slot < 16:
-            tokens.append(names[self.slot])
-        else:
-            tokens.append("normal")
-        if self.bold:
-            tokens.append("bold")
-        if self.dim:
-            tokens.append("dim")
-        if self.underline:
-            tokens.append("ul")
-        return " ".join(tokens)
 
     def to_ansi_escape(self, palette: Palette) -> str:
         """Render truecolor ANSI escape using palette.terminal_ansi for crisp picker previews."""
@@ -218,12 +130,12 @@ class ShellScheme:
         }
 
 
-# ─── Curated Presets (`calm` + `balanced`) ───────────────────────────────────
+# ─── Fallback Scheme Defaults (used when tracked dotfiles omit a key) ────────
 
 CALM_SCHEME = ShellScheme(
-    id="calm",
-    label="Calm Hierarchy",
-    description="Default fg for regular files; cyan dirs, green execs, yellow dirty git, red errors only",
+    id="default",
+    label="Default Hierarchy",
+    description="Fallback shell roles when tracked dotfiles are absent",
     prompt_dir=SlotStyle(6, bold=True),
     prompt_branch=SlotStyle(5),
     prompt_status=SlotStyle(3),
@@ -249,41 +161,6 @@ CALM_SCHEME = ShellScheme(
     git_untracked=SlotStyle(5),
     git_deleted=SlotStyle(1, bold=True),
 )
-
-BALANCED_SCHEME = ShellScheme(
-    id="balanced",
-    label="Balanced Color",
-    description="Subtle non-bold hues for code (blue), data (magenta), docs (cyan), archives (yellow); no red dirs",
-    prompt_dir=SlotStyle(4, bold=True),
-    prompt_branch=SlotStyle(5),
-    prompt_status=SlotStyle(3),
-    prompt_python=SlotStyle(2),
-    prompt_user=SlotStyle(3),
-    prompt_host=SlotStyle(3, bold=True),
-    prompt_ok=SlotStyle(2, bold=True),
-    prompt_err=SlotStyle(1, bold=True),
-    prompt_duration=SlotStyle(8),
-    dir=SlotStyle(4, bold=True),
-    link=SlotStyle(6),
-    orphan=SlotStyle(1, bold=True, underline=True),
-    executable=SlotStyle(2),
-    code=SlotStyle(6),
-    data=SlotStyle(5),
-    doc=SlotStyle(14),
-    archive=SlotStyle(3),
-    media=SlotStyle(12),
-    log=SlotStyle(8),
-    meta=SlotStyle(8),
-    git_added=SlotStyle(2),
-    git_changed=SlotStyle(3),
-    git_untracked=SlotStyle(5),
-    git_deleted=SlotStyle(1, bold=True),
-)
-
-PRESET_SCHEMES: Mapping[str, ShellScheme] = {
-    "calm": CALM_SCHEME,
-    "balanced": BALANCED_SCHEME,
-}
 
 
 # ─── Parsers for Real Tracked Shell / Starship / Git Configs ─────────────────

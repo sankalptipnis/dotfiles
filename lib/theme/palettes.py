@@ -22,7 +22,6 @@ REQUIRED_TABLES = frozenset({"meta", "ui", "syntax", "ansi"})
 ALLOWED_TABLES = frozenset({"meta", "ui", "syntax", "ansi", "terminal"})
 META_REQUIRED_KEYS = frozenset({"id", "name", "appearance", "description"})
 META_ALLOWED_KEYS = frozenset({"id", "name", "appearance", "description", "extends"})
-META_KEYS = META_REQUIRED_KEYS  # backwards-compatible alias
 UI_KEYS = frozenset(
     {
         "bg",

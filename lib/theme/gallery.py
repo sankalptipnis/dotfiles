@@ -19,12 +19,9 @@ from theme.config import (
     DEFAULT_DIRCOLOR_ROLES,
     DEFAULT_PROMPT_ROLES,
     DEFAULT_SURFACE_ROLES,
-    DIRCOLOR_PRESETS,
     DIRCOLOR_SEGMENTS,
-    PROMPT_PRESETS,
     PROMPT_SEGMENTS,
     PROMPT_TOKENS,
-    SURFACE_PRESETS,
     SURFACE_SEGMENTS,
     EffectiveSelection,
     load_state,
@@ -51,7 +48,6 @@ from theme.palettes import (
 )
 from theme.renderers import VSCODE_CHROME_DARK_MODERN
 from theme.shell_specimen import (
-    BALANCED_SCHEME,
     CALM_SCHEME,
     ShellScheme,
     load_live_shell_scheme,
@@ -107,14 +103,9 @@ def _build_palette_entries(
             continue
         role_colors = [pal.ui["fg"] if r == "fg" else pal.syntax[r] for r in roles]
         eff_ansi = [pal.terminal_ansi[f"c{i}"] for i in range(16)]
-        raw_ansi = [pal.ansi[f"c{i}"] for i in range(16)]
         eff_lint = [
             {"severity": i.severity, "code": i.code, "message": i.message}
             for i in lint_palette(pal, use_terminal=True)
-        ]
-        raw_lint = [
-            {"severity": i.severity, "code": i.code, "message": i.message}
-            for i in lint_palette(pal, use_terminal=False)
         ]
         entries.append(
             {
@@ -137,12 +128,8 @@ def _build_palette_entries(
                 "cursor": pal.ui["cursor"],
                 "selection": pal.ui["selection"],
                 "ansi": eff_ansi,
-                "ansiRaw": raw_ansi,
-                "hasTerminalOverrides": pal.has_terminal_overrides,
                 "ansiContrast": [round(contrast_ratio(c, pal.ui["bg"]), 2) for c in eff_ansi],
-                "ansiRawContrast": [round(contrast_ratio(c, pal.ui["bg"]), 2) for c in raw_ansi],
                 "lint": eff_lint,
-                "lintRaw": raw_lint,
                 "dots": [
                     pal.ui["bg"],
                     pal.ui["accent"],
@@ -183,7 +170,7 @@ def render_gallery_html(
 ) -> str:
     """Render a self-contained HTML comparison gallery (or live Studio workbench) for all palettes."""
     roles: list[str] = list(tokens_doc["roles"])
-    langs: list[dict[str, str]] = list(tokens_doc["langs"]) + [{"id": "shell", "label": "Shell"}]
+    langs: list[dict[str, str]] = list(tokens_doc["langs"])
     palettes_data = _build_palette_entries(catalog, effective, roles, public_only=public_only)
     visible_ids = {p["id"] for p in palettes_data}
 
@@ -197,40 +184,25 @@ def render_gallery_html(
             )
         selected = palettes_data[0]["id"] if palettes_data else selected
 
-    schemes = list(shell_schemes) if shell_schemes is not None else [CALM_SCHEME, BALANCED_SCHEME]
+    schemes = list(shell_schemes) if shell_schemes is not None else [CALM_SCHEME]
     surface_meta = {
         "segments": [{"id": seg_id, "label": label, "description": desc} for seg_id, label, desc in SURFACE_SEGMENTS],
         "tokens": [{"id": "default", "label": "Theme default"}]
         + [{"id": tid, "label": label} for tid, label, _tbl in PROMPT_TOKENS],
         "defaults": dict(DEFAULT_SURFACE_ROLES),
-        "presets": [
-            {"id": pid, "label": label, "description": desc, "bgShift": shift, "roles": dict(roles)}
-            for pid, label, desc, shift, roles in SURFACE_PRESETS
-        ],
         "roles": dict(effective.surface_roles),
-        "overrides": dict(effective.surface_overrides),
     }
     prompt_meta = {
         "segments": [{"id": seg_id, "label": label} for seg_id, label in PROMPT_SEGMENTS],
         "tokens": [{"id": tid, "label": label} for tid, label, _tbl in PROMPT_TOKENS],
         "defaults": dict(DEFAULT_PROMPT_ROLES),
-        "presets": [
-            {"id": pid, "label": label, "description": desc, "roles": dict(roles)}
-            for pid, label, desc, roles in PROMPT_PRESETS
-        ],
         "roles": dict(effective.prompt_roles),
-        "overrides": dict(effective.prompt_overrides),
     }
     dircolors_meta = {
         "segments": [{"id": seg_id, "label": label} for seg_id, label in DIRCOLOR_SEGMENTS],
         "tokens": [{"id": tid, "label": label} for tid, label, _tbl in PROMPT_TOKENS],
         "defaults": dict(DEFAULT_DIRCOLOR_ROLES),
-        "presets": [
-            {"id": pid, "label": label, "description": desc, "roles": dict(roles)}
-            for pid, label, desc, roles in DIRCOLOR_PRESETS
-        ],
         "roles": dict(effective.dircolor_roles),
-        "overrides": dict(effective.dircolor_overrides),
     }
     if looks_payload is not None:
         looks_list = list(looks_payload)
@@ -357,7 +329,7 @@ def run_index(
         tokens_doc,
         initial_theme=theme_id,
         public_only=effective_public,
-        shell_schemes=[live_scheme, CALM_SCHEME, BALANCED_SCHEME],
+        shell_schemes=[live_scheme],
         looks_payload=visible_looks,
     )
     safe_atomic_write(target, html_text.encode("utf-8"), repo_root=ctx.repo_root)

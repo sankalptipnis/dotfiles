@@ -1783,7 +1783,7 @@ class GalleryIndexTests(unittest.TestCase):
             lang_ids = [l["id"] for l in data["langs"]]
             self.assertEqual(
                 lang_ids,
-                ["python", "bash", "markdown", "latex", "lua", "html", "css", "json", "toml", "shell"],
+                ["python", "bash", "markdown", "latex", "lua", "html", "css", "json", "toml"],
             )
             self.assertIn("vscode_pylance", data["tokens"]["python"])
             # Active main theme is marked and pre-selected
@@ -2025,7 +2025,6 @@ class PhaseBShellAndLintTests(unittest.TestCase):
 
     def test_shell_specimen_parses_tracked_dotfiles_and_feeds_picker_and_gallery(self) -> None:
         from theme.shell_specimen import (
-            BALANCED_SCHEME,
             CALM_SCHEME,
             load_live_shell_scheme,
             render_picker_shell_lines,
@@ -2045,9 +2044,8 @@ class PhaseBShellAndLintTests(unittest.TestCase):
         self.assertEqual(scheme.prompt_host.slot, 13)
         self.assertEqual(scheme.git_deleted.slot, 12)
 
-        # Both curated presets serialize cleanly
-        self.assertEqual(CALM_SCHEME.to_payload()["id"], "calm")
-        self.assertEqual(BALANCED_SCHEME.to_payload()["id"], "balanced")
+        # Default fallback scheme serializes cleanly
+        self.assertEqual(CALM_SCHEME.to_payload()["id"], "default")
 
         with tempfile.TemporaryDirectory() as td:
             _repo, ctx = _make_isolated_env(td)
@@ -2056,7 +2054,7 @@ class PhaseBShellAndLintTests(unittest.TestCase):
             self.assertGreaterEqual(len(lines), 5)
             self.assertTrue(any("src/" in ln for ln in lines))
 
-            # Gallery embeds shellSchemes + ansiRaw + lint metadata
+            # Gallery embeds live shellScheme + effective lint metadata
             out = Path(td) / "gal.html"
             buf = io.StringIO()
             with mock.patch("sys.stdout", buf):
@@ -2065,10 +2063,9 @@ class PhaseBShellAndLintTests(unittest.TestCase):
             m = re.search(r'<script id="gallery-data" type="application/json">(.*?)</script>', out.read_text(encoding="utf-8"), re.DOTALL)
             self.assertIsNotNone(m)
             data = json.loads(m.group(1))
-            self.assertEqual([s["id"] for s in data["shellSchemes"]], ["live", "calm", "balanced"])
+            self.assertEqual([s["id"] for s in data["shellSchemes"]], ["live"])
             mp_entry = next(p for p in data["palettes"] if p["id"] == "monokai-pro")
-            self.assertFalse(mp_entry["hasTerminalOverrides"])
-            self.assertTrue(len(mp_entry["lintRaw"]) > 0)
+            self.assertTrue(len(mp_entry["lint"]) > 0)
 
     def test_cli_lint_and_audit_alias(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -2518,7 +2515,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         self.assertIn("[hidden] { display: none !important; }", css_text)
         self.assertIn(".workbench > .term-pre", css_text)
         self.assertIn(".workbench.shell-wb > .term-pre", css_text)
-        self.assertIn("details.prompt-card", css_text)
+        self.assertIn(".inspector-card", css_text)
         self.assertIn("color-scheme:", css_text)
 
         # 3) Single-pass template substitution survives literal __JS__ / __CSS__ in palette metadata
@@ -2688,24 +2685,28 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertIn("promptTokens", gdata["palettes"][0])
 
                 # CSRF missing rejected
-                st_no_tok, _ = _post("/api/prompt", {"reset": True}, None)
+                st_no_tok, _ = _post("/api/terminal", {"palette": "velvet-dream"}, None)
                 self.assertEqual(st_no_tok, 403)
 
                 # Invalid segment / token rejected (400)
-                st_bad_seg, _ = _post("/api/prompt", {"roles": {"bogus": "accent"}}, token)
+                st_bad_seg, _ = _post("/api/terminal", {"palette": "velvet-dream", "prompt": {"bogus": "accent"}}, token)
                 self.assertEqual(st_bad_seg, 400)
-                st_bad_tok, _ = _post("/api/prompt", {"roles": {"directory": "not_a_token"}}, token)
+                st_bad_tok, _ = _post("/api/terminal", {"palette": "velvet-dream", "prompt": {"directory": "not_a_token"}}, token)
                 self.assertEqual(st_bad_tok, 400)
 
                 # Valid custom update succeeds (supports bright_red and hyphen/purple aliases)
-                st_ok, j_ok = _post("/api/prompt", {"roles": {"directory": "bold bright-red", "git_branch": "purple"}}, token)
+                st_ok, j_ok = _post(
+                    "/api/terminal",
+                    {"palette": "velvet-dream", "prompt": {"directory": "bold bright-red", "git_branch": "purple"}},
+                    token,
+                )
                 self.assertEqual(st_ok, 200)
                 self.assertTrue(j_ok["ok"])
                 self.assertEqual(j_ok["state"]["prompt"]["directory"], "bold bright_red")
                 self.assertEqual(j_ok["state"]["prompt"]["git_branch"], "magenta")
 
-                # Reset succeeds
-                st_rst, j_rst = _post("/api/prompt", {"reset": True}, token)
+                # Resetting prompt via empty prompt object restores defaults
+                st_rst, j_rst = _post("/api/terminal", {"palette": "velvet-dream", "prompt": {}}, token)
                 self.assertEqual(st_rst, 200)
                 self.assertTrue(j_rst["ok"])
                 self.assertEqual(j_rst["state"]["promptOverrides"], {})
@@ -2812,15 +2813,15 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                         return e.code, json.loads(e.read().decode("utf-8"))
 
             try:
-                st_no_tok, _ = _post("/api/dircolors", {"reset": True}, None)
+                st_no_tok, _ = _post("/api/terminal", {"palette": "velvet-dream"}, None)
                 self.assertEqual(st_no_tok, 403)
-                st_bad, _ = _post("/api/dircolors", {"roles": {"bogus": "cyan"}}, token)
+                st_bad, _ = _post("/api/terminal", {"palette": "velvet-dream", "dircolors": {"bogus": "cyan"}}, token)
                 self.assertEqual(st_bad, 400)
-                st_ok, j_ok = _post("/api/dircolors", {"roles": {"dir": "bold blue"}}, token)
+                st_ok, j_ok = _post("/api/terminal", {"palette": "velvet-dream", "dircolors": {"dir": "bold blue"}}, token)
                 self.assertEqual(st_ok, 200)
                 self.assertTrue(j_ok["ok"])
                 self.assertEqual(j_ok["state"]["dircolors"]["dir"], "bold blue")
-                st_rst, j_rst = _post("/api/dircolors", {"reset": True}, token)
+                st_rst, j_rst = _post("/api/terminal", {"palette": "velvet-dream", "dircolors": {}}, token)
                 self.assertEqual(st_rst, 200)
                 self.assertEqual(j_rst["state"]["dircolorOverrides"], {})
             finally:
@@ -2934,15 +2935,15 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                         return e.code, json.loads(e.read().decode("utf-8"))
 
             try:
-                st_no_tok, _ = _post("/api/terminal-bg", {"shift": -20}, None)
+                st_no_tok, _ = _post("/api/terminal", {"palette": "velvet-dream", "bgShift": -20}, None)
                 self.assertEqual(st_no_tok, 403)
-                st_bad, _ = _post("/api/terminal-bg", {"shift": 150}, token)
+                st_bad, _ = _post("/api/terminal", {"palette": "velvet-dream", "bgShift": 150}, token)
                 self.assertEqual(st_bad, 400)
-                st_ok, j_ok = _post("/api/terminal-bg", {"shift": 25}, token)
+                st_ok, j_ok = _post("/api/terminal", {"palette": "velvet-dream", "bgShift": 25}, token)
                 self.assertEqual(st_ok, 200)
                 self.assertTrue(j_ok["ok"])
                 self.assertEqual(j_ok["state"]["terminalBgShift"], 25)
-                st_rst, j_rst = _post("/api/terminal-bg", {"reset": True}, token)
+                st_rst, j_rst = _post("/api/terminal", {"palette": "velvet-dream", "bgShift": 0}, token)
                 self.assertEqual(st_rst, 200)
                 self.assertEqual(j_rst["state"]["terminalBgShift"], 0)
             finally:
@@ -3133,18 +3134,12 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         from theme.config import (
             DEFAULT_DIRCOLOR_ROLES,
             DEFAULT_PROMPT_ROLES,
-            DIRCOLOR_PRESETS,
-            PROMPT_PRESETS,
-            SURFACE_PRESETS,
             load_state,
             normalize_prompt_style,
         )
         from theme.gallery import load_gallery_tokens, render_gallery_html
 
-        # Generic palette-blind presets are removed; defaults match Ember Dread and validate cleanly
-        self.assertEqual(PROMPT_PRESETS, ())
-        self.assertEqual(DIRCOLOR_PRESETS, ())
-        self.assertEqual(SURFACE_PRESETS, ())
+        # Defaults match Ember Dread and validate cleanly
         for seg, spec in DEFAULT_PROMPT_ROLES.items():
             self.assertEqual(normalize_prompt_style(spec, f"prompt.{seg}"), spec)
         for cat_k, spec in DEFAULT_DIRCOLOR_ROLES.items():
