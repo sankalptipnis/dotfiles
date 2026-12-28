@@ -14,9 +14,9 @@ selection = "#525053"
 fg = "#F7F1FF"
 fg_muted = "#BAB6C0"
 fg_subtle = "#69676C"
-accent = "#FCE566"
-accent_hover = "#EBD24E"
-accent_fg = "#191919"
+accent = "#0078D4"
+accent_hover = "#026EC1"
+accent_fg = "#FFFFFF"
 cursor = "#BAB6C0"
 
 [syntax]

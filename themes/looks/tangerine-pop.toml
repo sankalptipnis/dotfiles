@@ -6,7 +6,7 @@ palette = "monokai-pro-spectrum"
 bg_shift = -10
 
 [surface]
-cursor = "accent"
+cursor = "yellow"
 
 [prompt]
 directory = "bold cyan"
