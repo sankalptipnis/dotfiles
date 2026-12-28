@@ -2624,7 +2624,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertFalse(ctx.shell_palette_path.exists())
             self.assertFalse(ctx.starship_config_path.exists())
 
-    def test_studio_api_prompt_endpoint_and_cli_prompt_commands(self) -> None:
+    def test_studio_api_terminal_prompt_and_cli_prompt_commands(self) -> None:
         import contextlib
         import threading
         import urllib.error
@@ -2650,7 +2650,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertTrue(ctx.starship_config_path.is_file())
 
-            # Studio HTTP /api/prompt endpoint
+            # Studio HTTP /api/terminal endpoint (prompt roles)
             srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=0)
             thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             thread.start()
@@ -2789,7 +2789,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(theme_main(["dircolors", "set", "dir", "bold", "cyan"], ctx=ctx), 0)
             self.assertIn(":di=01;36:", ctx.dircolors_sh_path.read_text(encoding="utf-8"))
 
-            # Studio /api/dircolors endpoint
+            # Studio /api/terminal endpoint (dircolors roles)
             srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=0)
             thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             thread.start()
@@ -2911,7 +2911,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(theme_main(["terminal-bg"], ctx=ctx), 0)
             self.assertIn("-40% darker", buf.getvalue())
 
-            # Studio /api/terminal-bg endpoint
+            # Studio /api/terminal endpoint (terminalBgShift)
             srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=0)
             thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             thread.start()
@@ -3130,7 +3130,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             del_out = delete_look_action(ctx, "panda-deep")
             self.assertTrue(del_out.ok)
 
-    def test_look_tree_presets_and_web_contracts(self) -> None:
+    def test_look_tree_defaults_and_web_contracts(self) -> None:
         from theme.config import (
             DEFAULT_DIRCOLOR_ROLES,
             DEFAULT_PROMPT_ROLES,

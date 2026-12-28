@@ -1072,7 +1072,6 @@ def _probe_shell(
         return "synced"
     except (RenderError, ThemeIOError, ValueError, OSError) as exc:
         return f"error ({exc})"
-    return "synced"
 
 
 def _shell_managed_paths(ctx: TargetContext) -> list[Path]:

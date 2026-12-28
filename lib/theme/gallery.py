@@ -128,7 +128,6 @@ def _build_palette_entries(
                 "cursor": pal.ui["cursor"],
                 "selection": pal.ui["selection"],
                 "ansi": eff_ansi,
-                "ansiContrast": [round(contrast_ratio(c, pal.ui["bg"]), 2) for c in eff_ansi],
                 "lint": eff_lint,
                 "dots": [
                     pal.ui["bg"],

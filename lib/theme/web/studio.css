@@ -890,7 +890,7 @@ kbd {
 }
 .tbg-readout strong { color: var(--fg); }
 
-/* Focused Terminal Look inspector panels (Overview / Palette / Prompt / Dircolors) */
+/* Focused Terminal Look inspector panels (Overview / Theme / Surface / Prompt / Dircolors) */
 .inspector-card {
   max-width: 1160px;
   width: 100%;

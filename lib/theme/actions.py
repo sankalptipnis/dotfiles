@@ -934,9 +934,7 @@ def save_look_action(
         if not use_pal:
             gh = cur_eff.per_app["ghostty"]
             use_pal = gh if gh in catalog.palettes else cur_eff.main_palette
-        pal = validate_palette_for_save(use_pal, catalog, shared=False)
-        if public_only and pal.source != "repo":
-            raise ConfigError(f"palette '{use_pal}' is private and hidden in --public mode")
+        validate_palette_for_save(use_pal, catalog, shared=False)
 
         use_shift = cur_eff.terminal_bg_shift if bg_shift is None else validate_terminal_bg_shift(bg_shift)
         use_surface = dict(cur_eff.surface_roles) if surface_roles is None else dict(surface_roles)

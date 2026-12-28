@@ -957,7 +957,7 @@ examples:
   theme pick --app t3                Open interactive switcher directly on the T3 Code tab
   theme list                         List all built-in and private palettes with color swatches
   theme status                       Show main theme, per-app exceptions, and sync state
-  theme verify                       Open showcase file in Sublime, VS Code, Zed, Ghostty (bat/delta) & T3 sandbox
+  theme verify                       Open showcase file in Sublime, VS Code, Zed & Ghostty (add --with-t3 for T3 sandbox)
   theme verify --clean-t3            Remove the T3 Code 'sandbox' verification project & threads
   theme index                        Generate self-contained HTML gallery (all themes × 9 languages + Shell) & open it
   theme index --out ~/Desktop/themes.html --no-open  Write gallery HTML to a custom path without opening browser
