@@ -1,8 +1,8 @@
 [meta]
-id = "classic"
-name = "Classic"
+id = "velvet-chalk"
+name = "Velvet Chalk"
 appearance = "dark"
-description = "Original near-black (#020202) terminal with amber cursor (#FF9200) and cohesive softened-pastel prompt & syntax colors"
+description = "Near-black (#020202) base with amber cursor (#FF9200) and cohesive velvet-chalk pastel ANSI & syntax colors"
 
 [ui]
 bg = "#020202"
@@ -32,11 +32,11 @@ parameter = "#E8B088"
 property = "#C7C7C7"
 operator = "#C96FBD"
 punctuation = "#8B919A"
-error = "#CC6B64"
+error = "#C2767C"
 warning = "#E0D88A"
-added = "#5CC97A"
-deleted = "#CC6B64"
-modified = "#9F9DE7"
+added = "#62BE7B"
+deleted = "#C2767C"
+modified = "#A2A0DF"
 
 [ansi]
 c0 = "#14191E"

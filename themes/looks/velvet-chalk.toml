@@ -2,7 +2,7 @@
 id = "velvet-chalk"
 name = "Velvet Chalk"
 description = "Matte graphite (#191919) terminal with velvet chalk pastels, lavender dirs, and amber cursor"
-palette = "classic"
+palette = "velvet-chalk"
 bg_shift = 30
 
 [prompt]
