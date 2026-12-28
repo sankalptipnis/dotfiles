@@ -342,10 +342,7 @@ def render_dircolors_sh(
         elif key in _DIRCOLORS_KEY_MAP:
             ls_key = _DIRCOLORS_KEY_MAP[key]
             cat = _DIRCOLORS_KEY_CATEGORY.get(key)
-            # Keep tracked ORPHAN background highlight when orphan stays on default; otherwise honor override
-            if key == "ORPHAN" and roles["orphan"] == DEFAULT_DIRCOLOR_ROLES["orphan"]:
-                sgr = orig_sgr
-            elif cat is not None:
+            if cat is not None:
                 sgr = cat_sgr[cat]
             else:
                 sgr = orig_sgr

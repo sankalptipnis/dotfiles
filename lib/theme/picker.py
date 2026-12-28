@@ -443,7 +443,7 @@ def run_picker(
             unmanaged=initial_eff.unmanaged_apps(),
         )
         tab_idx = TABS.index(app) if app in TABS else 0
-        draft_local = materialize_local(seed, local)
+        draft_local = materialize_local(seed, local, effective=initial_eff)
         draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
 
         def _compute_staged_tabs(cur_eff: EffectiveSelection) -> Dict[Optional[str], str]:

@@ -290,12 +290,13 @@ def set_theme_action(
             if public_only and pal.source != "repo":
                 raise ConfigError(f"palette '{palette_id}' is private and hidden in --public mode")
 
-        base_local = materialize_local(seed, local)
+        base_local = materialize_local(seed, local, effective=cur_eff)
         if apps is None:
             new_local = with_updated_selection(
                 base_local,
                 palette_id=palette_id,
                 clear_apps=clear_all_exceptions,
+                terminal_look=None if clear_all_exceptions else base_local.terminal_look,
             )
             safe_id = _redact_id(palette_id, catalog, public_only=public_only)
             desc = f"Main → {safe_id}" + (" (all apps)" if clear_all_exceptions else "")

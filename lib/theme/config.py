@@ -32,7 +32,7 @@ FALLBACK_PALETTE_ID = "monokai-pro"
 DEFAULT_T3_BASE = "t3-clawd-custom"
 RESERVED_T3_BASE_IDS = frozenset({"global-theme", "dot-active", "system", "light", "dark"})
 
-SEED_TOP_KEYS = frozenset({"default", "t3_base"})
+SEED_TOP_KEYS = frozenset({"default", "t3_base", "terminal_look"})
 LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "terminal_look", "terminal_bg_shift", "apps", "surface", "prompt", "dircolors"})
 
 TERMINAL_BG_SHIFT_MIN = -100
@@ -120,62 +120,21 @@ _PROMPT_TOKEN_ALIASES: Mapping[str, str] = MappingProxyType(
 
 DEFAULT_PROMPT_ROLES: Mapping[str, str] = MappingProxyType(
     {
-        "directory": "bold blue",
-        "git_branch": "bold magenta",
-        "git_status": "bold red",
-        "python": "bold green",
+        "directory": "bold bright_blue",
+        "git_branch": "yellow",
+        "git_status": "bold bright_red",
+        "python": "green",
         "character_ok": "bold green",
         "character_err": "bold red",
-        "username": "bold yellow",
-        "hostname": "bold cyan",
-        "jobs": "bold blue",
+        "username": "bold bright_black",
+        "hostname": "bright_magenta",
+        "jobs": "cyan",
         "cmd_duration": "dimmed white",
     }
 )
 
-PROMPT_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
-    (
-        "default",
-        "Default",
-        "Classic Starship ANSI paint pots",
-        DEFAULT_PROMPT_ROLES,
-    ),
-    (
-        "calm",
-        "Calm",
-        "Softer hierarchy; bold only on directory and $",
-        {
-            "directory": "bold cyan",
-            "git_branch": "magenta",
-            "git_status": "yellow",
-            "python": "green",
-            "character_ok": "bold green",
-            "character_err": "bold red",
-            "username": "yellow",
-            "hostname": "cyan",
-            "jobs": "blue",
-            "cmd_duration": "bright_black",
-        },
-    ),
-    (
-        "minimal",
-        "Minimal",
-        "Mostly default foreground; color only on path, dirty git, and $",
-        {
-            "directory": "bold cyan",
-            "git_branch": "bright_black",
-            "git_status": "yellow",
-            "python": "bright_black",
-            "character_ok": "green",
-            "character_err": "bold red",
-            "username": "bright_black",
-            "hostname": "fg",
-            "jobs": "bright_black",
-            "cmd_duration": "bright_black",
-        },
-    ),
-)
-PROMPT_PRESET_MAP: Mapping[str, Mapping[str, str]] = {pid: roles for pid, _lbl, _desc, roles in PROMPT_PRESETS}
+PROMPT_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = ()
+PROMPT_PRESET_MAP: Mapping[str, Mapping[str, str]] = {}
 
 # Canonical LS_COLORS / eza file categories (mapped onto shell/.dircolors sections)
 DIRCOLOR_SEGMENTS: Tuple[Tuple[str, str], ...] = (
@@ -195,62 +154,21 @@ DIRCOLOR_SEGMENT_SET = frozenset(DIRCOLOR_SEGMENT_IDS)
 
 DEFAULT_DIRCOLOR_ROLES: Mapping[str, str] = MappingProxyType(
     {
-        "dir": "bold bright_red",
+        "dir": "bold bright_blue",
         "executable": "bold bright_green",
-        "link": "bold bright_cyan",
-        "orphan": "bold bright_red",
-        "code": "bold green",
+        "link": "bright_cyan",
+        "orphan": "bold red",
+        "code": "green",
         "data": "bright_magenta",
-        "doc": "bright_cyan",
+        "doc": "bright_red",
         "archive": "bold yellow",
         "media": "blue",
-        "log": "dimmed bright_white",
+        "log": "bright_black",
     }
 )
 
-DIRCOLOR_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
-    (
-        "default",
-        "Default",
-        "Classic shell/.dircolors categories",
-        DEFAULT_DIRCOLOR_ROLES,
-    ),
-    (
-        "calm",
-        "Calm",
-        "Softer non-bold hues; bold only on directories and broken links",
-        {
-            "dir": "bold cyan",
-            "executable": "green",
-            "link": "cyan",
-            "orphan": "bold red",
-            "code": "blue",
-            "data": "magenta",
-            "doc": "bright_cyan",
-            "archive": "yellow",
-            "media": "bright_blue",
-            "log": "bright_black",
-        },
-    ),
-    (
-        "minimal",
-        "Minimal",
-        "Plain default text for regular files; color only on dirs, execs, links, and errors",
-        {
-            "dir": "bold cyan",
-            "executable": "green",
-            "link": "cyan",
-            "orphan": "bold red",
-            "code": "fg",
-            "data": "fg",
-            "doc": "fg",
-            "archive": "fg",
-            "media": "fg",
-            "log": "bright_black",
-        },
-    ),
-)
-DIRCOLOR_PRESET_MAP: Mapping[str, Mapping[str, str]] = {pid: roles for pid, _lbl, _desc, roles in DIRCOLOR_PRESETS}
+DIRCOLOR_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = ()
+DIRCOLOR_PRESET_MAP: Mapping[str, Mapping[str, str]] = {}
 
 
 def parse_prompt_style(spec: str, label: str = "prompt style") -> Tuple[str, bool, bool]:
@@ -323,11 +241,7 @@ DEFAULT_SURFACE_ROLES: Mapping[str, str] = MappingProxyType(
         "selection": "default",
     }
 )
-SURFACE_PRESETS: Tuple[Tuple[str, str, str, int, Mapping[str, str]], ...] = (
-    ("default", "Default", "Theme's native background, text, cursor, and selection", 0, dict(DEFAULT_SURFACE_ROLES)),
-    ("deep", "Deep (-35%)", "35% darker background with theme's native text, cursor, and selection", -35, dict(DEFAULT_SURFACE_ROLES)),
-    ("black", "Pure Black (-100%)", "True #000000 background with theme's native text, cursor, and selection", -100, dict(DEFAULT_SURFACE_ROLES)),
-)
+SURFACE_PRESETS: Tuple[Tuple[str, str, str, int, Mapping[str, str]], ...] = ()
 
 
 def normalize_surface_token(spec: str, label: str = "surface color") -> str:
@@ -487,7 +401,13 @@ def load_shared_config(path: Path) -> SelectionDoc:
             raise ConfigError(f"{path}: 't3_base' must be a string")
         validate_t3_base_id(t3_base_val, f"{path}: t3_base")
 
-    return SelectionDoc(default=default_val, t3_base=t3_base_val)
+    term_look_val = raw.get("terminal_look")
+    if term_look_val is not None:
+        if not isinstance(term_look_val, str):
+            raise ConfigError(f"{path}: 'terminal_look' must be a string")
+        validate_slug(term_look_val, f"{path}: terminal_look")
+
+    return SelectionDoc(default=default_val, t3_base=t3_base_val, terminal_look=term_look_val)
 
 
 def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
@@ -646,12 +566,27 @@ def load_state(
     seed = load_shared_config(shared_config_path(repo_root))
     lpath = local_config_path(xdg_config_home)
     local, local_warns = load_local_config(lpath)
+    local_exists = lpath.exists() or lpath.is_symlink()
+    seed_look = None
+    extra_warns = list(local_warns)
+    if not local_exists and seed.terminal_look:
+        from theme.looks import load_looks
+
+        look_cat = load_looks(repo_root, xdg_config_home, catalog)
+        cand = look_cat.get(seed.terminal_look)
+        if cand is not None and cand.source == "repo":
+            seed_look = cand
+        elif cand is None:
+            extra_warns.append(
+                f"seed terminal_look '{seed.terminal_look}' not found; ignoring"
+            )
     effective = resolve_effective(
         seed,
         local,
         catalog,
-        local_exists=lpath.exists() or lpath.is_symlink(),
-        extra_warnings=tuple(local_warns),
+        local_exists=local_exists,
+        extra_warnings=tuple(extra_warns),
+        seed_look=seed_look,
     )
     return catalog, seed, local, effective
 
@@ -669,10 +604,11 @@ def resolve_effective(
     *,
     local_exists: bool = False,
     extra_warnings: Tuple[str, ...] = (),
+    seed_look: Any = None,
 ) -> EffectiveSelection:
     """Resolve effective palettes using 2 simple rules:
     1. Main theme = local.default (if set) else seed.default.
-    2. Every app uses main theme, unless explicitly listed in local [apps].
+    2. Every app uses main theme, unless explicitly listed in local [apps] (or seed.terminal_look on a fresh machine).
     """
     warnings: List[str] = list(catalog.warnings) + list(extra_warnings)
     fallback_id = _fallback_palette_id(catalog)
@@ -694,7 +630,13 @@ def resolve_effective(
     else:
         main_palette = raw_main
 
+    use_seed_look = (not local_exists) and local.is_empty() and seed_look is not None
     local_apps = local.apps_dict()
+    if use_seed_look and seed_look.palette in catalog.palettes:
+        for term_app in APP_GROUPS["terminal"]:
+            if term_app not in local_apps:
+                local_apps[term_app] = seed_look.palette
+
     per_app: Dict[str, str] = {}
     per_app_source: Dict[str, str] = {}
     resolved_exceptions: Dict[str, str] = {}
@@ -729,29 +671,47 @@ def resolve_effective(
     else:
         t3_base, t3_base_src = DEFAULT_T3_BASE, "builtin"
 
-    surface_roles = dict(DEFAULT_SURFACE_ROLES)
-    surface_overrides: Dict[str, str] = {}
-    for seg, tok_str in local.surface:
-        if seg in SURFACE_SEGMENT_SET:
-            surface_roles[seg] = tok_str
-            if tok_str != DEFAULT_SURFACE_ROLES[seg]:
-                surface_overrides[seg] = tok_str
+    if use_seed_look:
+        surface_roles = dict(seed_look.resolved_surface())
+        surface_overrides = {
+            k: v for k, v in surface_roles.items() if v != DEFAULT_SURFACE_ROLES[k]
+        }
+        prompt_roles = dict(seed_look.resolved_prompt())
+        prompt_overrides = {
+            k: v for k, v in prompt_roles.items() if v != DEFAULT_PROMPT_ROLES[k]
+        }
+        dircolor_roles = dict(seed_look.resolved_dircolors())
+        dircolor_overrides = {
+            k: v for k, v in dircolor_roles.items() if v != DEFAULT_DIRCOLOR_ROLES[k]
+        }
+        eff_bg_shift = seed_look.bg_shift
+        eff_look = seed_look.id
+    else:
+        surface_roles = dict(DEFAULT_SURFACE_ROLES)
+        surface_overrides = {}
+        for seg, tok_str in local.surface:
+            if seg in SURFACE_SEGMENT_SET:
+                surface_roles[seg] = tok_str
+                if tok_str != DEFAULT_SURFACE_ROLES[seg]:
+                    surface_overrides[seg] = tok_str
 
-    prompt_roles = dict(DEFAULT_PROMPT_ROLES)
-    prompt_overrides: Dict[str, str] = {}
-    for seg, style_str in local.prompt:
-        if seg in PROMPT_SEGMENT_SET:
-            prompt_roles[seg] = style_str
-            if style_str != DEFAULT_PROMPT_ROLES[seg]:
-                prompt_overrides[seg] = style_str
+        prompt_roles = dict(DEFAULT_PROMPT_ROLES)
+        prompt_overrides = {}
+        for seg, style_str in local.prompt:
+            if seg in PROMPT_SEGMENT_SET:
+                prompt_roles[seg] = style_str
+                if style_str != DEFAULT_PROMPT_ROLES[seg]:
+                    prompt_overrides[seg] = style_str
 
-    dircolor_roles = dict(DEFAULT_DIRCOLOR_ROLES)
-    dircolor_overrides: Dict[str, str] = {}
-    for seg, style_str in local.dircolors:
-        if seg in DIRCOLOR_SEGMENT_SET:
-            dircolor_roles[seg] = style_str
-            if style_str != DEFAULT_DIRCOLOR_ROLES[seg]:
-                dircolor_overrides[seg] = style_str
+        dircolor_roles = dict(DEFAULT_DIRCOLOR_ROLES)
+        dircolor_overrides = {}
+        for seg, style_str in local.dircolors:
+            if seg in DIRCOLOR_SEGMENT_SET:
+                dircolor_roles[seg] = style_str
+                if style_str != DEFAULT_DIRCOLOR_ROLES[seg]:
+                    dircolor_overrides[seg] = style_str
+        eff_bg_shift = local.terminal_bg_shift
+        eff_look = local.terminal_look
 
     return EffectiveSelection(
         main_palette=main_palette,
@@ -772,15 +732,32 @@ def resolve_effective(
         prompt_overrides=prompt_overrides,
         dircolor_roles=dircolor_roles,
         dircolor_overrides=dircolor_overrides,
-        terminal_bg_shift=local.terminal_bg_shift,
-        terminal_look=local.terminal_look,
+        terminal_bg_shift=eff_bg_shift,
+        terminal_look=eff_look,
     )
 
 
-def materialize_local(seed: SelectionDoc, local: SelectionDoc) -> SelectionDoc:
-    """Ensure local config carries a complete main `default` when first saved."""
+def materialize_local(
+    seed: SelectionDoc,
+    local: SelectionDoc,
+    *,
+    effective: Optional[EffectiveSelection] = None,
+) -> SelectionDoc:
+    """Ensure local config carries complete defaults (incl. seed terminal_look if active) when first saved."""
     if local.default is not None:
         return local
+    if effective is not None and not effective.local_exists and effective.terminal_look:
+        return SelectionDoc(
+            default=seed.default,
+            t3_base=local.t3_base,
+            terminal_look=effective.terminal_look,
+            terminal_bg_shift=effective.terminal_bg_shift,
+            apps=tuple((a, effective.exceptions[a]) for a in VALID_APPS if a in effective.exceptions),
+            surface=tuple((k, v) for k, v in effective.surface_overrides.items()),
+            prompt=tuple((k, v) for k, v in effective.prompt_overrides.items()),
+            dircolors=tuple((k, v) for k, v in effective.dircolor_overrides.items()),
+            malformed=local.malformed,
+        )
     return SelectionDoc(
         default=seed.default,
         t3_base=local.t3_base,
@@ -819,7 +796,7 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
     if doc.t3_base is not None:
         validate_t3_base_id(doc.t3_base, "t3_base")
         lines.append(f't3_base = "{doc.t3_base}"')
-    if not is_seed and doc.terminal_look is not None:
+    if doc.terminal_look is not None:
         validate_slug(doc.terminal_look, "terminal_look")
         lines.append(f'terminal_look = "{doc.terminal_look}"')
     if not is_seed and doc.terminal_bg_shift != 0:
@@ -886,7 +863,7 @@ def save_seed_config(repo_root: Path, doc: SelectionDoc) -> bool:
     if doc.default is None:
         raise ConfigError("repo seed themes/active.toml requires a 'default' palette")
     path = shared_config_path(repo_root)
-    clean_doc = SelectionDoc(default=doc.default, t3_base=doc.t3_base)
+    clean_doc = SelectionDoc(default=doc.default, t3_base=doc.t3_base, terminal_look=doc.terminal_look)
     text = serialize_selection_toml(clean_doc, is_seed=True)
     return safe_atomic_write(
         path,

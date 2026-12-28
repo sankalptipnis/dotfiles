@@ -198,7 +198,7 @@ def _cmd_status(ctx: TargetContext) -> int:
             f"{_style(f'({ovr_keys})', _DIM)}"
         )
     else:
-        print(f"  Prompt  {t3_pad}{_style('classic default', _DIM)}  {_style('(Starship)', _DIM)}")
+        print(f"  Prompt  {t3_pad}{_style('default', _DIM)}  {_style('(Starship)', _DIM)}")
     if effective.dircolor_overrides:
         dc_keys = ", ".join(effective.dircolor_overrides.keys())
         print(

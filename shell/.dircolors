@@ -59,9 +59,9 @@ NORMAL 00 						# no: default
 RESET 0 						# rs: reset to NORMAL
 
 FILE 00 					    # fi: regular file	
-DIR 01;91						# di: directory
-LINK 01;96						# ln: symbolic link
-MULTIHARDLINK 01;96 			# mh: hard link
+DIR 01;94						# di: directory
+LINK 00;96						# ln: symbolic link
+MULTIHARDLINK 00;96 			# mh: hard link
 
 FIFO 1;93;44					# pi: pipe
 SOCK 00;32						# so: socket
@@ -69,9 +69,9 @@ DOOR 1;92;44					# do: door
 BLK 01;97;44 					# bd: block device driver
 CHR 01;97;44 					# cd: character device driver
 
-ORPHAN 01;97;41 				# or: symlink to nonexistent file, or non-stat'able file
+ORPHAN 01;31 					# or: symlink to nonexistent file, or non-stat'able file
 # MISSING 01;97;41				# mi: non-existent file pointed to by a symbolic link
-MISSING 01;91			    	# mi: non-existent file pointed to by a symbolic link (also used in autocomplete for brew commands!)
+MISSING 01;31			    	# mi: non-existent file pointed to by a symbolic link (also used in autocomplete for brew commands!)
 
 EXEC 01;92 						# ex: executable
 
@@ -147,37 +147,37 @@ STICKY 01;94					# st: dir with the sticky bit set (+t) and not other-writable
 .wav 00;34
 
 #+--- Shell ---+
-.sh 1;32
-.bash 1;32
-.bash_profile 1;32
-.bashrc 1;32
-.inputrc 1;32
-.hushlogin 1;32
-.zsh 1;32
-.zshrc 1;32
+.sh 00;32
+.bash 00;32
+.bash_profile 00;32
+.bashrc 00;32
+.inputrc 00;32
+.hushlogin 00;32
+.zsh 00;32
+.zshrc 00;32
 
 #+--- Code ---+
-.md 1;32
-.xml 1;32
-.py 1;32
-.cpp 1;32
-.hpp 1;32
-.tex 1;32
-.bib 1;32
-.lua 1;32
-.js 1;32
-.jsx 1;32
-.ts 1;32
-.tsx 1;32
-.rs 1;32
-.go 1;32
-.sql 1;32
-.c 1;32
-.h 1;32
-.cs 1;32
-.java 1;32
-.php 1;32
-.rb 1;32
+.md 00;32
+.xml 00;32
+.py 00;32
+.cpp 00;32
+.hpp 00;32
+.tex 00;32
+.bib 00;32
+.lua 00;32
+.js 00;32
+.jsx 00;32
+.ts 00;32
+.tsx 00;32
+.rs 00;32
+.go 00;32
+.sql 00;32
+.c 00;32
+.h 00;32
+.cs 00;32
+.java 00;32
+.php 00;32
+.rb 00;32
 
 #+--- Data ---+
 .json 0;95
@@ -189,23 +189,23 @@ STICKY 01;94					# st: dir with the sticky bit set (+t) and not other-writable
 .h5 0;95
 
 #+--- Documents ---+
-.djvu 00;96
-.doc 00;96
-.docx 00;96
-.dot 00;96
-.odg 00;96
-.odp 00;96
-.ods 00;96
-.odt 00;96
-.otg 00;96
-.otp 00;96
-.ots 00;96
-.ott 00;96
-.pdf 00;96
-.ppt 00;96
-.pptx 00;96
-.xls 00;96
-.xlsx 00;96
+.djvu 00;91
+.doc 00;91
+.docx 00;91
+.dot 00;91
+.odg 00;91
+.odp 00;91
+.ods 00;91
+.odt 00;91
+.otg 00;91
+.otp 00;91
+.ots 00;91
+.ott 00;91
+.pdf 00;91
+.ppt 00;91
+.pptx 00;91
+.xls 00;91
+.xlsx 00;91
 
 #+--- Executables ---+
 .app 01;92
@@ -214,15 +214,15 @@ STICKY 01;94					# st: dir with the sticky bit set (+t) and not other-writable
 .exe 01;92
 
 #+--- Ignores ---+
-.bak 2;97
-.BAK 2;97
-.log 2;97
-.old 2;97
-.OLD 2;97
-.orig 2;97
-.ORIG 2;97
-.swo 2;97
-.swp 2;97
+.bak 00;90
+.BAK 00;90
+.log 00;90
+.old 00;90
+.OLD 00;90
+.orig 00;90
+.ORIG 00;90
+.swo 00;90
+.swp 00;90
 
 #+--- Images ---+
 .bmp 0;34

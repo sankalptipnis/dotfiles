@@ -288,7 +288,8 @@ class TwoRuleSelectionTests(unittest.TestCase):
             cat = load_catalog(repo, ctx.xdg_config_home)
 
             seed = load_shared_config(shared_config_path(repo))
-            self.assertEqual(seed.default, "monokai-pro")
+            self.assertEqual(seed.default, "monokai-pro-spectrum")
+            self.assertEqual(seed.terminal_look, "ember-dread")
             self.assertEqual(seed.t3_base, "t3-clawd-custom")
 
             # Seed rejects BOTH private-only AND private-shadowed IDs
@@ -1094,19 +1095,19 @@ class TabbedPickerTests(unittest.TestCase):
                 )
             d1, _ = load_local_config(local_config_path(ctx.xdg_config_home))
             self.assertEqual(d1.default, "blume")
-            self.assertEqual(d1.apps_dict(), {})
+            self.assertEqual(d1.apps_dict(), {"ghostty": "ember-dread", "shell": "ember-dread"})
 
-            # Journey 2: Keep shell on dark-modern (press '2' for shell tab, move to dark-modern, Enter)
+            # Journey 2: Keep shell on dark-modern (press '2' for shell tab, home, move to dark-modern, Enter)
             # Items on shell tab: [0]=FOLLOW_MAIN, [1]=blume, [2]=catppuccin, [3]=dark-modern
             with mock.patch("sys.stdout", io.StringIO()):
-                keys2 = iter(["tab:2", "down", "down", "down", "enter"])
+                keys2 = iter(["tab:2", "home", "down", "down", "down", "enter"])
                 self.assertEqual(
                     run_picker(ctx, stdout=io.StringIO(), env={"TERM": "xterm-256color"}, read_key_fn=lambda _fd, _to: next(keys2, "cancel")),
                     0,
                 )
             d2, _ = load_local_config(local_config_path(ctx.xdg_config_home))
             self.assertEqual(d2.default, "blume")
-            self.assertEqual(d2.apps_dict(), {"shell": "dark-modern"})
+            self.assertEqual(d2.apps_dict(), {"ghostty": "ember-dread", "shell": "dark-modern"})
 
             cat = load_catalog(repo, ctx.xdg_config_home)
             last_pid = cat.ordered_ids()[-1]
@@ -1120,7 +1121,7 @@ class TabbedPickerTests(unittest.TestCase):
                 )
             d3, _ = load_local_config(local_config_path(ctx.xdg_config_home))
             self.assertEqual(d3.default, last_pid)
-            self.assertEqual(d3.apps_dict(), {"shell": "dark-modern"})
+            self.assertEqual(d3.apps_dict(), {"ghostty": "ember-dread", "shell": "dark-modern"})
 
             # Equal-value exception preserved: pick last_pid explicitly on t3 tab (tab:7)
             with mock.patch("sys.stdout", io.StringIO()):
@@ -1158,16 +1159,16 @@ class TabbedPickerTests(unittest.TestCase):
             repo, ctx = _make_isolated_env(td)
             cat = load_catalog(repo, ctx.xdg_config_home)
 
-            # Non-Ghostty terminal restores pre-pick monokai-pro shell OSC (NOT OSC 104)
+            # Non-Ghostty terminal restores pre-pick seed terminal Look (ember-dread) shell OSC (NOT OSC 104)
             keys = iter(["down", None, "cancel"])
             out = io.StringIO()
             with mock.patch("theme.picker.time.monotonic", side_effect=[0.0, 0.0, 1.0, 1.0, 2.0]):
                 self.assertEqual(
-                    run_picker(ctx, stdout=out, env={"TERM": "xterm-256color"}, read_key_fn=lambda _fd, _to: next(keys, "cancel")),
+                    run_picker(ctx, app="shell", stdout=out, env={"TERM": "xterm-256color"}, read_key_fn=lambda _fd, _to: next(keys, "cancel")),
                     0,
                 )
             self.assertNotIn("\x1b]104\x07", out.getvalue())
-            self.assertIn(build_osc_palette_seq(cat.palettes["monokai-pro"], "shell"), out.getvalue())
+            self.assertIn(build_osc_palette_seq(cat.palettes["ember-dread"], "shell"), out.getvalue())
 
             # Ghostty terminal sends 104/110/111/112 reset on Esc
             keys_g = iter(["down", None, "cancel"])
@@ -1176,6 +1177,7 @@ class TabbedPickerTests(unittest.TestCase):
                 self.assertEqual(
                     run_picker(
                         ctx,
+                        app="ghostty",
                         stdout=out_g,
                         env={"TERM": "xterm-ghostty", "TERM_PROGRAM": "ghostty"},
                         read_key_fn=lambda _fd, _to: next(keys_g, "cancel"),
@@ -1480,7 +1482,7 @@ class TabbedPickerTests(unittest.TestCase):
                     0,
                 )
             d_after, _ = load_local_config(local_config_path(ctx.xdg_config_home))
-            self.assertEqual(d_after.apps_dict(), {"zed": "blume"})
+            self.assertEqual(d_after.apps_dict(), {"ghostty": "ember-dread", "shell": "ember-dread", "zed": "blume"})
             self.assertIn("zed", cap.getvalue())
             self.assertNotIn("t3 → follows main", cap.getvalue())
 
@@ -2011,16 +2013,16 @@ class PhaseBShellAndLintTests(unittest.TestCase):
 
         scheme = load_live_shell_scheme(REPO_ROOT)
         self.assertEqual(scheme.id, "live")
-        # Matches tracked shell/.dircolors, starship/starship.toml, and git/config
-        self.assertEqual(scheme.dir.slot, 9)
+        # Matches tracked Ember Dread shell/.dircolors, starship/starship.toml, and git/config
+        self.assertEqual(scheme.dir.slot, 12)
         self.assertTrue(scheme.dir.bold)
         self.assertEqual(scheme.executable.slot, 10)
         self.assertEqual(scheme.code.slot, 2)
-        self.assertEqual(scheme.orphan.slot, 15)
-        self.assertEqual(scheme.orphan.bg_slot, 1)
-        self.assertEqual(scheme.prompt_dir.slot, 4)
+        self.assertEqual(scheme.orphan.slot, 1)
+        self.assertTrue(scheme.orphan.bold)
+        self.assertEqual(scheme.prompt_dir.slot, 12)
         self.assertTrue(scheme.prompt_dir.bold)
-        self.assertEqual(scheme.prompt_host.slot, 6)
+        self.assertEqual(scheme.prompt_host.slot, 13)
         self.assertEqual(scheme.git_deleted.slot, 12)
 
         # Both curated presets serialize cleanly
@@ -2159,13 +2161,13 @@ class PhaseC1ArchitectureAndWorkflowTests(unittest.TestCase):
             self.assertIn("own theme", e_out)
             self.assertIn("host bg (dracula) + shell ANSI (velvet-dream)", e_out)
 
-            # Undo 1: reverts terminal exception back to dracula everywhere
+            # Undo 1: reverts terminal exception back to dracula + seed ember-dread terminal Look
             u1 = io.StringIO()
             with mock.patch("sys.stdout", u1):
                 self.assertEqual(theme_main(["undo"], ctx=ctx), 0)
             loc1, _ = load_local_config(local_config_path(ctx.xdg_config_home))
             self.assertEqual(loc1.default, "dracula")
-            self.assertEqual(loc1.apps_dict(), {})
+            self.assertEqual(loc1.apps_dict(), {"ghostty": "ember-dread", "shell": "ember-dread"})
 
             # Undo 2: reverts initial set dracula -> removes local theme.toml (back to repo seed)
             u2 = io.StringIO()
@@ -2738,7 +2740,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertTrue(undone.ok)
             self.assertEqual(dict(undone.effective.dircolor_overrides), {})
             self.assertEqual(dict(undone.effective.dircolor_roles), dict(DEFAULT_DIRCOLOR_ROLES))
-            self.assertIn(":di=01;91:", ctx.dircolors_sh_path.read_text(encoding="utf-8"))
+            self.assertIn(":di=01;94:", ctx.dircolors_sh_path.read_text(encoding="utf-8"))
 
             # CLI commands
             buf = io.StringIO()
@@ -2858,7 +2860,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
 
             undone = undo_theme_action(ctx)
             self.assertTrue(undone.ok)
-            self.assertEqual(undone.effective.terminal_bg_shift, 0)
+            self.assertEqual(undone.effective.terminal_bg_shift, -15)
 
             # CLI: negative shift + show + reset
             with contextlib.redirect_stdout(io.StringIO()):
@@ -3090,29 +3092,34 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
 
     def test_look_tree_presets_and_web_contracts(self) -> None:
         from theme.config import (
-            DIRCOLOR_PRESET_MAP,
+            DEFAULT_DIRCOLOR_ROLES,
+            DEFAULT_PROMPT_ROLES,
             DIRCOLOR_PRESETS,
-            PROMPT_PRESET_MAP,
             PROMPT_PRESETS,
+            SURFACE_PRESETS,
+            load_state,
             normalize_prompt_style,
         )
-        from theme.gallery import render_gallery_html
+        from theme.gallery import load_gallery_tokens, render_gallery_html
 
-        # Prompt & dircolor presets expose Default, Calm, Minimal with valid styles
-        self.assertEqual([p[0] for p in PROMPT_PRESETS], ["default", "calm", "minimal"])
-        self.assertEqual([p[0] for p in DIRCOLOR_PRESETS], ["default", "calm", "minimal"])
-        for pid, roles in PROMPT_PRESET_MAP.items():
-            for seg, spec in roles.items():
-                self.assertEqual(normalize_prompt_style(spec, f"{pid}.{seg}"), spec)
-        for pid, roles in DIRCOLOR_PRESET_MAP.items():
-            for cat, spec in roles.items():
-                self.assertEqual(normalize_prompt_style(spec, f"{pid}.{cat}"), spec)
+        # Generic palette-blind presets are removed; defaults match Ember Dread and validate cleanly
+        self.assertEqual(PROMPT_PRESETS, ())
+        self.assertEqual(DIRCOLOR_PRESETS, ())
+        self.assertEqual(SURFACE_PRESETS, ())
+        for seg, spec in DEFAULT_PROMPT_ROLES.items():
+            self.assertEqual(normalize_prompt_style(spec, f"prompt.{seg}"), spec)
+        for cat_k, spec in DEFAULT_DIRCOLOR_ROLES.items():
+            self.assertEqual(normalize_prompt_style(spec, f"dircolors.{cat_k}"), spec)
 
-        # Rendered gallery HTML carries the expandable Look tree & Overview/Import/Surface contracts
-        from theme.config import load_state
-        from theme.gallery import load_gallery_tokens
-
+        # Fresh machine with no theme.toml inherits seed editors + Ember Dread terminal Look
         cat, _seed, _local, eff = load_state(REPO_ROOT, Path("/nonexistent-xdg"))
+        self.assertEqual(eff.main_palette, "monokai-pro-spectrum")
+        self.assertEqual(eff.terminal_look, "ember-dread")
+        self.assertEqual(eff.per_app["ghostty"], "ember-dread")
+        self.assertEqual(eff.per_app["shell"], "ember-dread")
+        self.assertEqual(eff.per_app["zed"], "monokai-pro-spectrum")
+        self.assertEqual(eff.terminal_bg_shift, -15)
+
         html = render_gallery_html(cat, eff, load_gallery_tokens(REPO_ROOT), initial_theme="velvet-dream")
         for marker in ("btn-new-look", "look-tree-children", "overview-grid", "import-btn", "surface-slots-grid"):
             self.assertIn(marker, html)

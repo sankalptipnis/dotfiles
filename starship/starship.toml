@@ -1,5 +1,5 @@
 # Starship prompt configuration (~/.config/starship.toml)
-# Mirrors the classic .bash_prompt.bash layout using terminal ANSI palette slots.
+# Mirrors the Ember Dread terminal hierarchy using terminal ANSI palette slots.
 
 "$schema" = "https://starship.rs/config-schema.json"
 
@@ -21,33 +21,33 @@ $character"""
 
 [username]
 show_always = false
-style_user = "bold yellow"
+style_user = "bold bright-black"
 style_root = "bold red"
 format = "[$user]($style)@"
 
 [hostname]
 ssh_only = true
-style = "bold cyan"
+style = "bright-purple"
 format = "[$hostname]($style) "
 
 [directory]
-style = "bold blue"
+style = "bold bright-blue"
 truncation_length = 4
 truncate_to_repo = true
 read_only = " 󰌾"
 
 [git_branch]
 symbol = " "
-style = "bold purple"
+style = "yellow"
 format = "on [$symbol$branch(:$remote_branch)]($style) "
 
 [git_status]
-style = "bold red"
+style = "bold bright-red"
 format = '([\[$all_status$ahead_behind\]]($style) )'
 
 [python]
 symbol = " "
-style = "bold green"
+style = "green"
 format = 'via [${symbol}${pyenv_prefix}(${version} )(\($virtualenv\) )]($style)'
 detect_extensions = []
 detect_files = ["pyproject.toml", ".python-version", "uv.lock"]
@@ -58,7 +58,7 @@ format = '[\[$symbol$loaded/$allowed\]]($style) '
 
 [jobs]
 symbol = "✦"
-style = "bold blue"
+style = "cyan"
 format = "[$symbol$number]($style) "
 
 [cmd_duration]
