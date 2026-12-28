@@ -2925,18 +2925,16 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         from theme.looks import load_looks, private_looks_dir
         from theme.studio import StudioHTTPServer
 
-        # Built-in starter looks load cleanly against real repo catalog
+        # Built-in starter look loads cleanly against real repo catalog
         real_cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
         real_looks = load_looks(REPO_ROOT, Path("/nonexistent-xdg"), real_cat)
         self.assertIn("classic", real_looks.looks)
-        self.assertIn("monokai-calm", real_looks.looks)
         self.assertEqual(real_looks.warnings, ())
 
         with tempfile.TemporaryDirectory() as td:
             repo, ctx = _make_isolated_env(td)
             (repo / "themes" / "looks").mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO_ROOT / "themes" / "looks" / "classic.toml", repo / "themes" / "looks" / "classic.toml")
-            shutil.copy2(REPO_ROOT / "themes" / "looks" / "monokai-calm.toml", repo / "themes" / "looks" / "monokai-calm.toml")
             (repo / "starship").mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO_ROOT / "starship" / "starship.toml", repo / "starship" / "starship.toml")
             (repo / "shell").mkdir(parents=True, exist_ok=True)
@@ -2987,10 +2985,10 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(theme_main(["look"], ctx=ctx), 0)
             self.assertIn("dracula-deep", buf.getvalue())
             with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(theme_main(["look", "use", "monokai-calm"], ctx=ctx), 0)
-            _, _, _, eff_mc = load_state(ctx.repo_root, ctx.xdg_config_home)
-            self.assertEqual(eff_mc.terminal_look, "monokai-calm")
-            self.assertEqual(eff_mc.terminal_bg_shift, -40)
+                self.assertEqual(theme_main(["look", "use", "classic"], ctx=ctx), 0)
+            _, _, _, eff_cl = load_state(ctx.repo_root, ctx.xdg_config_home)
+            self.assertEqual(eff_cl.terminal_look, "classic")
+            self.assertEqual(eff_cl.terminal_bg_shift, 0)
 
             # 4) Studio API: /api/terminal, /api/looks/save, /api/looks/delete
             srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=0)
