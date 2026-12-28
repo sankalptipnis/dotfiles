@@ -1,0 +1,30 @@
+[meta]
+id = "monokai-calm"
+name = "Monokai Calm"
+description = "Monokai Pro Spectrum with deeper obsidian terminal background and calm cyan/yellow hierarchy"
+palette = "monokai-pro-spectrum"
+bg_shift = -40
+
+[prompt]
+directory = "bold cyan"
+git_branch = "magenta"
+git_status = "yellow"
+python = "green"
+character_ok = "green"
+character_err = "red"
+username = "bright_black"
+hostname = "magenta"
+jobs = "cyan"
+cmd_duration = "bright_black"
+
+[dircolors]
+dir = "bold cyan"
+executable = "green"
+link = "cyan"
+orphan = "bold red"
+code = "fg"
+data = "magenta"
+doc = "bright_cyan"
+archive = "yellow"
+media = "fg"
+log = "bright_black"

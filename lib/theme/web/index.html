@@ -10,18 +10,22 @@ __CSS__
 </head>
 <body>
 <div class="shell" id="app-shell">
-  <aside class="rail" aria-label="Themes">
+  <aside class="rail" aria-label="Workspace navigation">
     <div class="rail-head">
+      <div class="ws-switch" id="ws-switch" role="tablist" aria-label="Workspace">
+        <button type="button" class="ws-btn active" role="tab" aria-selected="true" data-ws="editors">Editors</button>
+        <button type="button" class="ws-btn" role="tab" aria-selected="false" data-ws="terminal">Terminal</button>
+      </div>
       <div class="rail-title">
-        <span>Themes</span>
+        <span id="rail-heading">Palettes</span>
         <span class="rail-count" id="rail-count"></span>
       </div>
       <div class="search-wrap">
-        <input id="theme-search" class="search-input" type="search" placeholder="Filter themes…" autocomplete="off" spellcheck="false" aria-label="Filter themes" />
+        <input id="theme-search" class="search-input" type="search" placeholder="Filter themes…" autocomplete="off" spellcheck="false" aria-label="Filter items" />
         <kbd class="search-kbd">/</kbd>
       </div>
     </div>
-    <div class="rail-list" id="theme-list" role="listbox" aria-label="Available themes"></div>
+    <div class="rail-list" id="theme-list" role="listbox" aria-label="Available items"></div>
     <div class="rail-foot">
       <span><kbd>↑</kbd><kbd>↓</kbd> browse</span>
       <span><kbd>Space</kbd> peek active</span>
@@ -38,14 +42,14 @@ __CSS__
         <div class="top-desc" id="top-desc"></div>
       </div>
 
-      <div class="top-center">
-        <div class="seg-tabs" id="lang-bar" role="tablist" aria-label="Primary preview views"></div>
+      <div class="top-center" id="top-center">
+        <div class="seg-tabs" id="lang-bar" role="tablist" aria-label="Code preview languages"></div>
         <select id="more-lang-sel" class="ctrl-sel" aria-label="More languages"></select>
       </div>
 
       <div class="top-right">
-        <button type="button" class="ctrl-btn" id="compare-btn" title="Compare side-by-side with another theme (C)">Compare</button>
-        <select id="compare-sel" class="ctrl-sel" hidden aria-label="Second theme for side-by-side comparison"></select>
+        <button type="button" class="ctrl-btn" id="compare-btn" title="Compare side-by-side (C)">Compare</button>
+        <select id="compare-sel" class="ctrl-sel" hidden aria-label="Second item for side-by-side comparison"></select>
       </div>
     </header>
 
@@ -63,6 +67,7 @@ __CSS__
       </div>
       <div class="dock-actions" id="dock-actions"></div>
       <div class="popover" id="apps-popover" role="dialog" aria-label="Apply to specific apps" hidden></div>
+      <div class="popover save-popover" id="save-look-popover" role="dialog" aria-label="Save Terminal Look" hidden></div>
     </footer>
   </section>
 </div>

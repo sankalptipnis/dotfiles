@@ -21,10 +21,13 @@ from urllib.parse import urlparse
 
 from theme.actions import (
     ActionOutcome,
+    apply_terminal_action,
     build_state_payload,
+    delete_look_action,
     follow_theme_action,
     resolve_scope_apps,
     retry_targets_action,
+    save_look_action,
     set_dircolors_action,
     set_prompt_action,
     set_terminal_bg_action,
@@ -388,6 +391,98 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         label_prefix="studio terminal-bg",
                         public_only=self.server.public_only,
                     )
+                    self._send_json(
+                        HTTPStatus.OK,
+                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
+                    )
+                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/terminal":
+            with self.server._mutation_lock:
+                if self.server._shutdown_requested:
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
+                    return
+                try:
+                    body = self._read_json_body()
+                    follow_main = bool(body.get("followMain"))
+                    pal_raw = body.get("palette")
+                    look_raw = body.get("lookId")
+                    bg_raw = body.get("bgShift")
+                    pr_raw = body.get("prompt")
+                    dc_raw = body.get("dircolors")
+                    if pr_raw is not None and (not isinstance(pr_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in pr_raw.items())):
+                        raise ConfigError("'prompt' must be an object mapping segment to style string")
+                    if dc_raw is not None and (not isinstance(dc_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in dc_raw.items())):
+                        raise ConfigError("'dircolors' must be an object mapping category to style string")
+                    outcome = apply_terminal_action(
+                        ctx,
+                        palette_id=str(pal_raw).strip() if isinstance(pal_raw, str) and pal_raw.strip() else None,
+                        bg_shift=bg_raw if bg_raw is not None else None,
+                        prompt_roles=pr_raw,
+                        dircolor_roles=dc_raw,
+                        look_id=str(look_raw).strip() if isinstance(look_raw, str) and look_raw.strip() else None,
+                        follow_main=follow_main,
+                        label_prefix="studio terminal",
+                        public_only=self.server.public_only,
+                    )
+                    self._send_json(
+                        HTTPStatus.OK,
+                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
+                    )
+                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/looks/save":
+            with self.server._mutation_lock:
+                if self.server._shutdown_requested:
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
+                    return
+                try:
+                    body = self._read_json_body()
+                    name = body.get("name")
+                    if not isinstance(name, str) or not name.strip():
+                        raise ConfigError("missing look 'name'")
+                    pal_raw = body.get("palette")
+                    pr_raw = body.get("prompt")
+                    dc_raw = body.get("dircolors")
+                    if pr_raw is not None and (not isinstance(pr_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in pr_raw.items())):
+                        raise ConfigError("'prompt' must be an object of strings")
+                    if dc_raw is not None and (not isinstance(dc_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in dc_raw.items())):
+                        raise ConfigError("'dircolors' must be an object of strings")
+                    outcome = save_look_action(
+                        ctx,
+                        name=name,
+                        look_id=body.get("id") if isinstance(body.get("id"), str) else None,
+                        palette_id=str(pal_raw).strip() if isinstance(pal_raw, str) and pal_raw.strip() else None,
+                        bg_shift=body.get("bgShift") if body.get("bgShift") is not None else None,
+                        prompt_roles=pr_raw,
+                        dircolor_roles=dc_raw,
+                        description=str(body.get("description") or ""),
+                        apply_now=body.get("apply", True) is not False,
+                        public_only=self.server.public_only,
+                    )
+                    self._send_json(
+                        HTTPStatus.OK,
+                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
+                    )
+                except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/looks/delete":
+            with self.server._mutation_lock:
+                if self.server._shutdown_requested:
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
+                    return
+                try:
+                    body = self._read_json_body()
+                    lid = body.get("id")
+                    if not isinstance(lid, str) or not lid.strip():
+                        raise ConfigError("missing look 'id'")
+                    outcome = delete_look_action(ctx, lid.strip(), public_only=self.server.public_only)
                     self._send_json(
                         HTTPStatus.OK,
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),

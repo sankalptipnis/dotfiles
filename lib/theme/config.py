@@ -33,7 +33,7 @@ DEFAULT_T3_BASE = "t3-clawd-custom"
 RESERVED_T3_BASE_IDS = frozenset({"global-theme", "dot-active", "system", "light", "dark"})
 
 SEED_TOP_KEYS = frozenset({"default", "t3_base"})
-LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "terminal_bg_shift", "apps", "prompt", "dircolors"})
+LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "terminal_look", "terminal_bg_shift", "apps", "prompt", "dircolors"})
 
 TERMINAL_BG_SHIFT_MIN = -100
 TERMINAL_BG_SHIFT_MAX = 100
@@ -315,6 +315,7 @@ class ConfigError(ValueError):
 class SelectionDoc:
     default: Optional[str] = None
     t3_base: Optional[str] = None
+    terminal_look: Optional[str] = None
     terminal_bg_shift: int = 0
     apps: Tuple[Tuple[str, str], ...] = ()
     prompt: Tuple[Tuple[str, str], ...] = ()
@@ -334,6 +335,7 @@ class SelectionDoc:
         return (
             self.default is None
             and self.t3_base is None
+            and self.terminal_look is None
             and self.terminal_bg_shift == 0
             and not self.apps
             and not self.prompt
@@ -360,6 +362,7 @@ class EffectiveSelection:
     dircolor_roles: Mapping[str, str] = DEFAULT_DIRCOLOR_ROLES
     dircolor_overrides: Mapping[str, str] = MappingProxyType({})
     terminal_bg_shift: int = 0
+    terminal_look: Optional[str] = None
 
     def following_apps(self) -> Tuple[str, ...]:
         """Apps that follow the main theme (not listed in local [apps] exceptions)."""
@@ -459,6 +462,14 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
         else:
             warnings.append(f"{path}: ignoring invalid 't3_base' value {v!r}")
 
+    term_look_val: Optional[str] = None
+    if "terminal_look" in raw:
+        v = raw["terminal_look"]
+        if isinstance(v, str) and SLUG_RE.fullmatch(v):
+            term_look_val = v
+        else:
+            warnings.append(f"{path}: ignoring invalid 'terminal_look' value {v!r}")
+
     term_bg_shift = 0
     if "terminal_bg_shift" in raw:
         v = raw["terminal_bg_shift"]
@@ -527,6 +538,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
         SelectionDoc(
             default=default_val,
             t3_base=t3_base_val,
+            terminal_look=term_look_val,
             terminal_bg_shift=term_bg_shift,
             apps=tuple(apps),
             prompt=tuple(prompt_entries),
@@ -662,6 +674,7 @@ def resolve_effective(
         dircolor_roles=dircolor_roles,
         dircolor_overrides=dircolor_overrides,
         terminal_bg_shift=local.terminal_bg_shift,
+        terminal_look=local.terminal_look,
     )
 
 
@@ -672,6 +685,7 @@ def materialize_local(seed: SelectionDoc, local: SelectionDoc) -> SelectionDoc:
     return SelectionDoc(
         default=seed.default,
         t3_base=local.t3_base,
+        terminal_look=local.terminal_look,
         terminal_bg_shift=local.terminal_bg_shift,
         apps=local.apps,
         prompt=local.prompt,
@@ -705,6 +719,9 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
     if doc.t3_base is not None:
         validate_t3_base_id(doc.t3_base, "t3_base")
         lines.append(f't3_base = "{doc.t3_base}"')
+    if not is_seed and doc.terminal_look is not None:
+        validate_slug(doc.terminal_look, "terminal_look")
+        lines.append(f'terminal_look = "{doc.terminal_look}"')
     if not is_seed and doc.terminal_bg_shift != 0:
         shift = validate_terminal_bg_shift(doc.terminal_bg_shift)
         lines.append(f"terminal_bg_shift = {shift}")
@@ -785,6 +802,9 @@ def reset_local_config(xdg_config_home: Path, repo_root: Path) -> bool:
     return safe_unlink(local_config_path(xdg_config_home), repo_root=repo_root)
 
 
+_UNSET_LOOK = object()
+
+
 def with_updated_selection(
     doc: SelectionDoc,
     *,
@@ -794,6 +814,7 @@ def with_updated_selection(
     unset: bool = False,
     clear_apps: bool = False,
     t3_base: Optional[str] = None,
+    terminal_look: Any = _UNSET_LOOK,
     terminal_bg_shift: Optional[int] = None,
     prompt_updates: Optional[Mapping[str, str]] = None,
     reset_prompt: bool = False,
@@ -805,6 +826,13 @@ def with_updated_selection(
     dc_map = {} if reset_dircolors else doc.dircolors_dict()
     new_default = doc.default
     new_t3_base = doc.t3_base
+    new_look = doc.terminal_look
+    if terminal_look is not _UNSET_LOOK:
+        if terminal_look is None:
+            new_look = None
+        else:
+            validate_slug(terminal_look, "terminal_look")
+            new_look = terminal_look
     new_shift = doc.terminal_bg_shift
     if terminal_bg_shift is not None:
         new_shift = validate_terminal_bg_shift(terminal_bg_shift)
@@ -870,6 +898,7 @@ def with_updated_selection(
     return SelectionDoc(
         default=new_default,
         t3_base=new_t3_base,
+        terminal_look=new_look,
         terminal_bg_shift=new_shift,
         apps=ordered_apps,
         prompt=ordered_prompt,
@@ -923,6 +952,7 @@ def _doc_to_snapshot(doc: SelectionDoc, *, local_existed: bool, label: str = "")
         "local_existed": bool(local_existed),
         "default": doc.default,
         "t3_base": doc.t3_base,
+        "terminal_look": doc.terminal_look,
         "terminal_bg_shift": doc.terminal_bg_shift,
         "apps": [[k, v] for k, v in doc.apps],
         "prompt": [[k, v] for k, v in doc.prompt],
@@ -984,9 +1014,13 @@ def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
             shift_val = validate_terminal_bg_shift(entry["terminal_bg_shift"])
         except ConfigError:
             shift_val = 0
+    look_val = entry.get("terminal_look")
+    if not (isinstance(look_val, str) and SLUG_RE.fullmatch(look_val)):
+        look_val = None
     doc = SelectionDoc(
         default=entry.get("default") if isinstance(entry.get("default"), str) else None,
         t3_base=entry.get("t3_base") if isinstance(entry.get("t3_base"), str) else None,
+        terminal_look=look_val,
         terminal_bg_shift=shift_val,
         apps=tuple(apps),
         prompt=tuple(prompt_items),
@@ -1026,6 +1060,7 @@ def push_history(
             top.get("local_existed") == snap["local_existed"]
             and top.get("default") == snap["default"]
             and top.get("t3_base") == snap["t3_base"]
+            and top.get("terminal_look") == snap["terminal_look"]
             and (top.get("terminal_bg_shift") or 0) == snap["terminal_bg_shift"]
             and top.get("apps") == snap["apps"]
             and (top.get("prompt") or []) == snap["prompt"]

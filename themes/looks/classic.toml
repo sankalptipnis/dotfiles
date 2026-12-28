@@ -1,0 +1,5 @@
+[meta]
+id = "classic"
+name = "Classic Black"
+description = "Original near-black terminal with softened pastel prompt & classic file colors"
+palette = "classic"

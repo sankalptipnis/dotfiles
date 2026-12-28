@@ -27,6 +27,7 @@ from theme.config import (
     resolve_prompt_token_hex,
 )
 from theme.io_safety import ThemeIOError, safe_atomic_write
+from theme.looks import load_looks
 from theme.output import BOLD, CYAN, DIM, GREEN, YELLOW, print_warnings, short_path, style
 from theme.palettes import PaletteCatalog, PaletteError, contrast_ratio, lint_palette, relative_luminance
 from theme.shell_specimen import BALANCED_SCHEME, CALM_SCHEME, ShellScheme, load_live_shell_scheme
@@ -153,6 +154,7 @@ def render_gallery_html(
     public_only: bool = False,
     shell_schemes: Optional[Sequence[ShellScheme]] = None,
     studio_config: Optional[Dict[str, Any]] = None,
+    looks_payload: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> str:
     """Render a self-contained HTML comparison gallery (or live Studio workbench) for all palettes."""
     roles: List[str] = list(tokens_doc["roles"])
@@ -193,6 +195,17 @@ def render_gallery_html(
         "roles": dict(effective.dircolor_roles),
         "overrides": dict(effective.dircolor_overrides),
     }
+    if looks_payload is not None:
+        looks_list = list(looks_payload)
+    elif studio_config and isinstance(studio_config.get("state"), dict) and isinstance(studio_config["state"].get("looks"), list):
+        looks_list = list(studio_config["state"]["looks"])
+    else:
+        looks_list = []
+
+    active_look = effective.terminal_look
+    if studio_config and isinstance(studio_config.get("state"), dict) and "terminalLook" in studio_config["state"]:
+        active_look = studio_config["state"]["terminalLook"]
+
     payload = {
         "roles": roles,
         "langs": langs,
@@ -203,6 +216,8 @@ def render_gallery_html(
         "prompt": prompt_meta,
         "dircolors": dircolors_meta,
         "terminalBgShift": effective.terminal_bg_shift,
+        "terminalLook": active_look,
+        "looks": looks_list,
         "studio": studio_config or {"live": False},
     }
     count = len(palettes_data)
@@ -282,6 +297,13 @@ def run_index(
 
     tokens_doc = load_gallery_tokens(ctx.repo_root)
     live_scheme = load_live_shell_scheme(ctx.repo_root)
+    look_cat = load_looks(ctx.repo_root, ctx.xdg_config_home, catalog)
+    visible_looks = [
+        lk.to_payload(catalog.palettes[lk.palette])
+        for lid in look_cat.ordered_ids()
+        for lk in (look_cat.looks[lid],)
+        if not effective_public or (lk.source == "repo" and catalog.palettes[lk.palette].source == "repo")
+    ]
     html_text = render_gallery_html(
         catalog,
         effective,
@@ -289,6 +311,7 @@ def run_index(
         initial_theme=theme_id,
         public_only=effective_public,
         shell_schemes=[live_scheme, CALM_SCHEME, BALANCED_SCHEME],
+        looks_payload=visible_looks,
     )
     safe_atomic_write(target, html_text.encode("utf-8"), repo_root=ctx.repo_root)
 

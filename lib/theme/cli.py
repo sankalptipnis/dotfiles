@@ -10,7 +10,10 @@ from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
 from theme.actions import (
+    apply_terminal_action,
+    delete_look_action,
     follow_theme_action,
+    save_look_action,
     set_dircolors_action,
     set_prompt_action,
     set_terminal_bg_action,
@@ -186,6 +189,8 @@ def _cmd_status(ctx: TargetContext) -> int:
     res_base_id, _base_data, origin, _bw = resolve_t3_base(ctx, effective.t3_base, t3_pal)
     t3_pad = "      " if _use_color() else ""
     print(f"  T3 UI   {t3_pad}{_style(res_base_id, _CYAN)}  {_style(f'({effective.t3_base_source}, {origin})', _DIM)}")
+    if effective.terminal_look:
+        print(f"  Look    {t3_pad}{_style(effective.terminal_look, _CYAN, _BOLD)}  {_style('(saved Terminal Look)', _DIM)}")
     if effective.prompt_overrides:
         ovr_keys = ", ".join(effective.prompt_overrides.keys())
         print(
@@ -564,6 +569,71 @@ def _cmd_terminal_bg(ctx: TargetContext, value: Optional[str]) -> int:
     return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
 
+def _cmd_look(
+    ctx: TargetContext,
+    action: Optional[str],
+    target_id: Optional[str],
+    *,
+    name: Optional[str],
+    description: Optional[str],
+) -> int:
+    from theme.looks import load_looks, slugify_look_name
+
+    if not action or action == "list":
+        catalog, _seed, _local, effective = _load_state(ctx)
+        look_cat = load_looks(ctx.repo_root, ctx.xdg_config_home, catalog)
+        _print_warnings(tuple(list(effective.warnings) + list(look_cat.warnings)), home=ctx.home)
+        if not look_cat.looks:
+            print(_style("No saved Terminal Looks yet. Run 'theme look save <name>' or open 'theme studio'.", _DIM))
+            return 0
+        print(_style(f"Terminal Looks ({len(look_cat.looks)})", _BOLD))
+        for lid in look_cat.ordered_ids():
+            lk = look_cat.looks[lid]
+            pal = catalog.palettes[lk.palette]
+            is_act = effective.terminal_look == lid
+            marker = _style("*", _GREEN, _BOLD) if is_act else " "
+            sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
+            bg_note = f", bg {lk.bg_shift:+d}%" if lk.bg_shift else ""
+            src_tag = _style(f"[{lk.source}]", _DIM)
+            print(f" {marker} {_style(f'{lid:<22}', _BOLD if is_act else '')} {sw}{lk.name:<22} {_style(f'({lk.palette}{bg_note})', _DIM)} {src_tag}")
+        print(_style("\n  Use: 'theme look use <id>'  •  Save current: 'theme look save <name>'  •  Delete: 'theme look delete <id>'", _DIM))
+        return 0
+
+    if action == "use":
+        if not target_id:
+            raise ConfigError("usage: theme look use <id>")
+        outcome = apply_terminal_action(ctx, look_id=target_id, label_prefix="look")
+        print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
+        _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
+        return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
+
+    if action == "save":
+        if not target_id:
+            raise ConfigError("usage: theme look save <id-or-name> [--name 'Display Name']")
+        lid = slugify_look_name(target_id)
+        disp_name = name.strip() if (name and name.strip()) else target_id.strip()
+        outcome = save_look_action(
+            ctx,
+            name=disp_name,
+            look_id=lid,
+            description=description or "",
+            apply_now=True,
+        )
+        print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
+        _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
+
+    if action == "delete":
+        if not target_id:
+            raise ConfigError("usage: theme look delete <id>")
+        outcome = delete_look_action(ctx, target_id)
+        print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
+        return 0
+
+    raise ConfigError(f"unknown look subcommand {action!r} (valid: list, use, save, delete)")
+
+
 def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
     validate_t3_base_id(base_id, "t3_base")
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
@@ -911,7 +981,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(
         dest="cmd",
-        metavar="{pick,set,follow,prompt,dircolors,terminal-bg,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,studio,t3-base}",
+        metavar="{pick,set,follow,look,prompt,dircolors,terminal-bg,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,studio,t3-base}",
     )
 
     p_pick = sub.add_parser("pick", help="Open interactive full-window theme switcher (default)")
@@ -1036,6 +1106,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Integer shift from -100 to +100 (e.g. -50, +20), 'show', or 'reset'",
     )
 
+    p_look = sub.add_parser(
+        "look",
+        help="List, apply, save, or delete bundled Terminal Looks (palette + bg + prompt + dircolors)",
+    )
+    p_look.add_argument(
+        "look_action",
+        nargs="?",
+        choices=("list", "use", "save", "delete"),
+        help="Action: list (default), use <id>, save <id>, or delete <id>",
+    )
+    p_look.add_argument("look_target", nargs="?", help="Look ID (or display name for 'save')")
+    p_look.add_argument("--name", help="Display name when saving a look")
+    p_look.add_argument("--description", help="Short description when saving a look")
+
     p_t3 = sub.add_parser("t3-base", help="Set T3 Code UI base theme JSON (or 'default') locally")
     p_t3.add_argument("base", help="T3 theme ID in t3/themes/ or ~/.t3/userdata/themes/, or 'default'")
 
@@ -1139,6 +1223,14 @@ def main(
             return _cmd_prompt(ctx, args.prompt_action, args.prompt_args)
         if cmd == "dircolors":
             return _cmd_dircolors(ctx, args.dc_action, args.dc_args)
+        if cmd == "look":
+            return _cmd_look(
+                ctx,
+                args.look_action,
+                args.look_target,
+                name=args.name,
+                description=args.description,
+            )
         if cmd == "terminal-bg":
             return _cmd_terminal_bg(ctx, args.shift)
         if cmd == "t3-base":

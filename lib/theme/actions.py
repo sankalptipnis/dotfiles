@@ -40,6 +40,12 @@ from theme.config import (
     with_updated_selection,
 )
 from theme.io_safety import FileLock
+from theme.looks import (
+    delete_private_look,
+    load_looks,
+    save_private_look,
+    slugify_look_name,
+)
 from theme.output import short_path
 from theme.palettes import PaletteCatalog
 from theme.targets import (
@@ -108,6 +114,20 @@ def build_state_payload(
         a: _redact_id(v, catalog, public_only=public_only) for a, v in effective.per_app.items()
     }
 
+    look_cat = load_looks(ctx.repo_root, ctx.xdg_config_home, catalog)
+    visible_looks = []
+    for lid in look_cat.ordered_ids():
+        lk = look_cat.looks[lid]
+        if public_only and (lk.source != "repo" or catalog.palettes[lk.palette].source != "repo"):
+            continue
+        visible_looks.append(lk.to_payload(catalog.palettes[lk.palette]))
+
+    active_look = effective.terminal_look
+    if active_look and public_only:
+        lk_obj = look_cat.get(active_look)
+        if lk_obj is None or lk_obj.source != "repo":
+            active_look = "(private)"
+
     return {
         "main": _redact_id(effective.main_palette, catalog, public_only=public_only),
         "exceptions": exceptions_safe,
@@ -123,6 +143,8 @@ def build_state_payload(
         "dircolors": dict(effective.dircolor_roles),
         "dircolorOverrides": dict(effective.dircolor_overrides),
         "terminalBgShift": effective.terminal_bg_shift,
+        "terminalLook": active_look,
+        "looks": visible_looks,
     }
 
 
@@ -466,18 +488,18 @@ def set_prompt_action(
         _assert_writable(ctx, local)
 
         if reset:
-            new_local = with_updated_selection(local, reset_prompt=True)
+            new_local = with_updated_selection(local, reset_prompt=True, terminal_look=None)
             lbl = f"{label_prefix} reset"
             desc = "Prompt colors → Palette Default"
         else:
             assert updates is not None
             base_local = materialize_local(seed, local) if (preset != "default" or cur_eff.local_exists) else local
             if preset is not None:
-                new_local = with_updated_selection(base_local, reset_prompt=True, prompt_updates=updates)
+                new_local = with_updated_selection(base_local, reset_prompt=True, prompt_updates=updates, terminal_look=None)
                 lbl = f"{label_prefix} {preset.strip().lower()}"
                 desc = f"Prompt colors → {preset.strip().lower()}"
             else:
-                new_local = with_updated_selection(base_local, prompt_updates=updates)
+                new_local = with_updated_selection(base_local, prompt_updates=updates, terminal_look=None)
                 lbl = f"{label_prefix} custom"
                 n = len(updates)
                 desc = f"Updated {n} prompt segment" + ("" if n == 1 else "s")
@@ -573,18 +595,18 @@ def set_dircolors_action(
         _assert_writable(ctx, local)
 
         if reset:
-            new_local = with_updated_selection(local, reset_dircolors=True)
+            new_local = with_updated_selection(local, reset_dircolors=True, terminal_look=None)
             lbl = f"{label_prefix} reset"
             desc = "File colors → Classic"
         else:
             assert updates is not None
             base_local = materialize_local(seed, local) if (preset != "default" or cur_eff.local_exists) else local
             if preset is not None:
-                new_local = with_updated_selection(base_local, reset_dircolors=True, dircolor_updates=updates)
+                new_local = with_updated_selection(base_local, reset_dircolors=True, dircolor_updates=updates, terminal_look=None)
                 lbl = f"{label_prefix} {preset.strip().lower()}"
                 desc = f"File colors → {preset.strip().lower()}"
             else:
-                new_local = with_updated_selection(base_local, dircolor_updates=updates)
+                new_local = with_updated_selection(base_local, dircolor_updates=updates, terminal_look=None)
                 lbl = f"{label_prefix} custom"
                 n = len(updates)
                 desc = f"Updated {n} file color" + ("" if n == 1 else "s")
@@ -658,12 +680,12 @@ def set_terminal_bg_action(
         _assert_writable(ctx, local)
 
         if val == 0:
-            new_local = with_updated_selection(local, terminal_bg_shift=0)
+            new_local = with_updated_selection(local, terminal_bg_shift=0, terminal_look=None)
             desc = "Terminal background → Palette default (0%)"
             lbl = f"{label_prefix} reset"
         else:
             base_local = materialize_local(seed, local)
-            new_local = with_updated_selection(base_local, terminal_bg_shift=val)
+            new_local = with_updated_selection(base_local, terminal_bg_shift=val, terminal_look=None)
             sign_lbl = f"{val}% darker" if val < 0 else f"+{val}% lighter"
             desc = f"Terminal background → {sign_lbl}"
             lbl = f"{label_prefix} {val:+d}%"
@@ -694,4 +716,278 @@ def set_terminal_bg_action(
                 else (f"{desc}" if changed else f"{desc} (already up to date)")
             ),
             public_only=public_only,
+        )
+
+
+def apply_terminal_action(
+    ctx: TargetContext,
+    *,
+    palette_id: Optional[str] = None,
+    bg_shift: Optional[int] = None,
+    prompt_roles: Optional[Mapping[str, str]] = None,
+    dircolor_roles: Optional[Mapping[str, str]] = None,
+    look_id: Optional[str] = None,
+    follow_main: bool = False,
+    label_prefix: str = "terminal",
+    public_only: bool = False,
+) -> ActionOutcome:
+    """Atomically apply an entire Terminal Look (palette + bg_shift + prompt + dircolors) in one transaction."""
+    affected_apps: Tuple[str, ...] = ("ghostty", "shell", "zed", "vscode", "t3")
+
+    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
+        catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
+        _assert_writable(ctx, local)
+        look_cat = load_looks(ctx.repo_root, ctx.xdg_config_home, catalog)
+
+        resolved_look_id: Optional[str] = None
+        resolved_look_name: Optional[str] = None
+        if look_id is not None and palette_id is None and not follow_main:
+            lk = look_cat.get(look_id)
+            if lk is None:
+                raise ConfigError(f"unknown terminal look {look_id!r} (run 'theme look' to list saved looks)")
+            if public_only and (lk.source != "repo" or catalog.palettes[lk.palette].source != "repo"):
+                raise ConfigError(f"terminal look {look_id!r} is private and hidden in --public mode")
+            palette_id = lk.palette
+            bg_shift = lk.bg_shift
+            prompt_roles = lk.resolved_prompt()
+            dircolor_roles = lk.resolved_dircolors()
+            resolved_look_id = lk.id
+            resolved_look_name = lk.name
+        elif look_id is not None:
+            lk = look_cat.get(look_id)
+            if lk is not None:
+                if public_only and lk.source != "repo":
+                    raise ConfigError(f"terminal look {look_id!r} is private and hidden in --public mode")
+                resolved_look_id = lk.id
+                resolved_look_name = lk.name
+
+        shift_val = validate_terminal_bg_shift(
+            cur_eff.terminal_bg_shift if bg_shift is None else bg_shift,
+            label="bg_shift",
+        )
+
+        clean_prompt: Optional[Dict[str, str]] = None
+        if prompt_roles is not None:
+            clean_prompt = {}
+            for seg, spec in prompt_roles.items():
+                sk = str(seg).strip().lower()
+                if sk not in PROMPT_SEGMENT_SET:
+                    raise ConfigError(f"unknown prompt segment {seg!r}")
+                clean_prompt[sk] = normalize_prompt_style(spec, label=f"prompt.{sk}")
+
+        clean_dc: Optional[Dict[str, str]] = None
+        if dircolor_roles is not None:
+            clean_dc = {}
+            for seg, spec in dircolor_roles.items():
+                sk = str(seg).strip().lower()
+                if sk not in DIRCOLOR_SEGMENT_SET:
+                    raise ConfigError(f"unknown dircolors category {seg!r}")
+                clean_dc[sk] = normalize_prompt_style(spec, label=f"dircolors.{sk}")
+
+        base_local = materialize_local(seed, local)
+        if follow_main:
+            new_local = with_updated_selection(
+                base_local,
+                apps=("ghostty", "shell"),
+                unset=True,
+                terminal_look=None,
+                terminal_bg_shift=shift_val,
+                reset_prompt=clean_prompt is not None,
+                prompt_updates=clean_prompt,
+                reset_dircolors=clean_dc is not None,
+                dircolor_updates=clean_dc,
+            )
+            desc = f"Terminal → follow Main ({_redact_id(cur_eff.main_palette, catalog, public_only=public_only)})"
+            lbl = f"{label_prefix} follow"
+        else:
+            if not palette_id:
+                raise ConfigError("missing 'palette' or 'lookId'")
+            pal = validate_palette_for_save(palette_id, catalog, shared=False)
+            if public_only and pal.source != "repo":
+                raise ConfigError(f"palette '{palette_id}' is private and hidden in --public mode")
+            new_local = with_updated_selection(
+                base_local,
+                palette_id=palette_id,
+                apps=("ghostty", "shell"),
+                terminal_look=resolved_look_id,
+                terminal_bg_shift=shift_val,
+                reset_prompt=clean_prompt is not None,
+                prompt_updates=clean_prompt,
+                reset_dircolors=clean_dc is not None,
+                dircolor_updates=clean_dc,
+            )
+            if resolved_look_name:
+                desc = f"Terminal → {resolved_look_name}"
+                lbl = f"{label_prefix} look {resolved_look_id}"
+            else:
+                safe_pid = _redact_id(palette_id, catalog, public_only=public_only)
+                desc = f"Terminal → {safe_pid}"
+                lbl = f"{label_prefix} {palette_id}"
+
+        push_history(
+            ctx.xdg_state_home,
+            ctx.repo_root,
+            local,
+            local_existed=cur_eff.local_exists,
+            label=lbl,
+        )
+        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
+        effective = resolve_effective(
+            seed,
+            new_local,
+            catalog,
+            local_exists=local_config_path(ctx.xdg_config_home).exists(),
+        )
+        results = apply_effective(ctx, effective, catalog, apps=affected_apps)
+
+        return _build_outcome(
+            effective=effective,
+            catalog=catalog,
+            results=results,
+            message_fn=lambda errs, _a, changed: (
+                f"Saved {desc}, but {len(errs)} app(s) failed"
+                if errs
+                else (f"Applied {desc}" if changed else f"{desc} (already up to date)")
+            ),
+            public_only=public_only,
+        )
+
+
+def save_look_action(
+    ctx: TargetContext,
+    *,
+    name: str,
+    look_id: Optional[str] = None,
+    palette_id: Optional[str] = None,
+    bg_shift: Optional[int] = None,
+    prompt_roles: Optional[Mapping[str, str]] = None,
+    dircolor_roles: Optional[Mapping[str, str]] = None,
+    description: str = "",
+    apply_now: bool = True,
+    public_only: bool = False,
+) -> ActionOutcome:
+    """Save a private Terminal Look to `~/.config/dot/looks/<id>.toml` and optionally apply it."""
+    if not isinstance(name, str) or not name.strip():
+        raise ConfigError("look name is required")
+    lid = look_id.strip().lower() if isinstance(look_id, str) and look_id.strip() else slugify_look_name(name)
+
+    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
+        catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
+        _assert_writable(ctx, local)
+
+        use_pal = palette_id
+        if not use_pal:
+            gh = cur_eff.per_app["ghostty"]
+            use_pal = gh if gh in catalog.palettes else cur_eff.main_palette
+        pal = validate_palette_for_save(use_pal, catalog, shared=False)
+        if public_only and pal.source != "repo":
+            raise ConfigError(f"palette '{use_pal}' is private and hidden in --public mode")
+
+        use_shift = cur_eff.terminal_bg_shift if bg_shift is None else validate_terminal_bg_shift(bg_shift)
+        use_prompt = dict(cur_eff.prompt_roles) if prompt_roles is None else dict(prompt_roles)
+        use_dc = dict(cur_eff.dircolor_roles) if dircolor_roles is None else dict(dircolor_roles)
+
+        saved = save_private_look(
+            ctx.xdg_config_home,
+            ctx.repo_root,
+            catalog,
+            look_id=lid,
+            name=name.strip(),
+            palette_id=use_pal,
+            bg_shift=use_shift,
+            prompt_roles=use_prompt,
+            dircolor_roles=use_dc,
+            description=description,
+        )
+
+        if not apply_now:
+            return ActionOutcome(
+                ok=True,
+                message=f"Saved look '{saved.name}' ({saved.id})",
+                effective=cur_eff,
+                catalog=catalog,
+                results=(),
+                errors=(),
+                warnings=cur_eff.warnings,
+                hints=(),
+                attention=(),
+                failed_apps=(),
+                changed_apps=(),
+            )
+
+        base_local = materialize_local(seed, local)
+        new_local = with_updated_selection(
+            base_local,
+            palette_id=saved.palette,
+            apps=("ghostty", "shell"),
+            terminal_look=saved.id,
+            terminal_bg_shift=saved.bg_shift,
+            reset_prompt=True,
+            prompt_updates=saved.resolved_prompt(),
+            reset_dircolors=True,
+            dircolor_updates=saved.resolved_dircolors(),
+        )
+        push_history(
+            ctx.xdg_state_home,
+            ctx.repo_root,
+            local,
+            local_existed=cur_eff.local_exists,
+            label=f"save look {saved.id}",
+        )
+        save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
+        effective = resolve_effective(
+            seed,
+            new_local,
+            catalog,
+            local_exists=local_config_path(ctx.xdg_config_home).exists(),
+        )
+        results = apply_effective(ctx, effective, catalog, apps=("ghostty", "shell", "zed", "vscode", "t3"))
+
+        return _build_outcome(
+            effective=effective,
+            catalog=catalog,
+            results=results,
+            message_fn=lambda errs, _a, _c: (
+                f"Saved look '{saved.name}', but {len(errs)} app(s) failed"
+                if errs
+                else f"Saved & applied look '{saved.name}'"
+            ),
+            public_only=public_only,
+        )
+
+
+def delete_look_action(
+    ctx: TargetContext,
+    look_id: str,
+    *,
+    public_only: bool = False,
+) -> ActionOutcome:
+    """Delete a private Terminal Look from `~/.config/dot/looks/<id>.toml`."""
+    with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
+        catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
+        delete_private_look(ctx.xdg_config_home, ctx.repo_root, look_id)
+        if local.terminal_look == look_id and not local.malformed:
+            new_local = with_updated_selection(local, terminal_look=None)
+            save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
+            effective = resolve_effective(
+                seed,
+                new_local,
+                catalog,
+                local_exists=local_config_path(ctx.xdg_config_home).exists(),
+            )
+        else:
+            effective = cur_eff
+
+        return ActionOutcome(
+            ok=True,
+            message=f"Deleted look '{look_id}'",
+            effective=effective,
+            catalog=catalog,
+            results=(),
+            errors=(),
+            warnings=tuple(_redact_text(w, catalog, public_only=public_only) for w in effective.warnings),
+            hints=(),
+            attention=(),
+            failed_apps=(),
+            changed_apps=(),
         )

@@ -2914,6 +2914,166 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 thread.join(timeout=2.0)
                 srv.server_close()
 
+    def test_terminal_looks_bundle_actions_undo_privacy_api_and_cli(self) -> None:
+        import contextlib
+        import threading
+        import urllib.error
+        import urllib.request
+        from theme.actions import (
+            apply_terminal_action,
+            build_state_payload,
+            delete_look_action,
+            save_look_action,
+            undo_theme_action,
+        )
+        from theme.config import load_state
+        from theme.looks import load_looks, private_looks_dir
+        from theme.studio import StudioHTTPServer
+
+        # Built-in starter looks load cleanly against real repo catalog
+        real_cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
+        real_looks = load_looks(REPO_ROOT, Path("/nonexistent-xdg"), real_cat)
+        self.assertIn("classic", real_looks.looks)
+        self.assertIn("monokai-calm", real_looks.looks)
+        self.assertEqual(real_looks.warnings, ())
+
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            (repo / "themes" / "looks").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / "themes" / "looks" / "classic.toml", repo / "themes" / "looks" / "classic.toml")
+            shutil.copy2(REPO_ROOT / "themes" / "looks" / "monokai-calm.toml", repo / "themes" / "looks" / "monokai-calm.toml")
+            (repo / "starship").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / "starship" / "starship.toml", repo / "starship" / "starship.toml")
+            (repo / "shell").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / "shell" / ".dircolors", repo / "shell" / ".dircolors")
+            ctx.which = lambda name, _dirs=(): "/usr/bin/ghostty" if name == "ghostty" else None
+
+            # 1) Save a custom private look + apply atomically
+            out_save = save_look_action(
+                ctx,
+                name="Dracula Deep",
+                palette_id="dracula",
+                bg_shift=-50,
+                prompt_roles={"directory": "bold cyan", "git_branch": "yellow"},
+                dircolor_roles={"dir": "bold cyan", "code": "fg"},
+                apply_now=True,
+            )
+            self.assertTrue(out_save.ok)
+            self.assertEqual(out_save.effective.terminal_look, "dracula-deep")
+            self.assertEqual(out_save.effective.per_app["ghostty"], "dracula")
+            self.assertEqual(out_save.effective.per_app["shell"], "dracula")
+            self.assertEqual(out_save.effective.terminal_bg_shift, -50)
+            self.assertEqual(out_save.effective.prompt_roles["directory"], "bold cyan")
+            self.assertEqual(out_save.effective.dircolor_roles["dir"], "bold cyan")
+            self.assertTrue((private_looks_dir(ctx.xdg_config_home) / "dracula-deep.toml").is_file())
+
+            # Public mode redacts private looks and active private terminalLook
+            pub_state = build_state_payload(ctx, out_save.effective, out_save.catalog, public_only=True)
+            self.assertEqual(pub_state["terminalLook"], "(private)")
+            self.assertNotIn("dracula-deep", [l["id"] for l in pub_state["looks"]])
+
+            # 2) Switch to built-in look in 1 atomic call, then Undo restores dracula-deep completely
+            out_use = apply_terminal_action(ctx, look_id="classic")
+            self.assertTrue(out_use.ok)
+            self.assertEqual(out_use.effective.terminal_look, "classic")
+            self.assertEqual(out_use.effective.per_app["ghostty"], "classic")
+            self.assertEqual(out_use.effective.terminal_bg_shift, 0)
+
+            undone = undo_theme_action(ctx)
+            self.assertTrue(undone.ok)
+            self.assertEqual(undone.effective.terminal_look, "dracula-deep")
+            self.assertEqual(undone.effective.per_app["ghostty"], "dracula")
+            self.assertEqual(undone.effective.terminal_bg_shift, -50)
+            self.assertEqual(undone.effective.prompt_roles["directory"], "bold cyan")
+
+            # 3) CLI: theme look list / save / use / delete
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(theme_main(["look"], ctx=ctx), 0)
+            self.assertIn("dracula-deep", buf.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(theme_main(["look", "use", "monokai-calm"], ctx=ctx), 0)
+            _, _, _, eff_mc = load_state(ctx.repo_root, ctx.xdg_config_home)
+            self.assertEqual(eff_mc.terminal_look, "monokai-calm")
+            self.assertEqual(eff_mc.terminal_bg_shift, -40)
+
+            # 4) Studio API: /api/terminal, /api/looks/save, /api/looks/delete
+            srv = StudioHTTPServer(ctx, port=0, idle_timeout_s=0)
+            thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            thread.start()
+            base = srv.url
+            token = srv.token
+
+            def _post(path: str, payload: dict, tok: Optional[str]) -> Tuple[int, dict]:
+                req = urllib.request.Request(
+                    base + path.lstrip("/"),
+                    data=json.dumps(payload).encode("utf-8"),
+                    method="POST",
+                )
+                req.add_header("Content-Type", "application/json")
+                if tok is not None:
+                    req.add_header("X-Dot-Token", tok)
+                try:
+                    with urllib.request.urlopen(req, timeout=3) as resp:
+                        return resp.status, json.loads(resp.read().decode("utf-8"))
+                except urllib.error.HTTPError as e:
+                    with e:
+                        return e.code, json.loads(e.read().decode("utf-8"))
+
+            try:
+                st_csrf, _ = _post("/api/terminal", {"palette": "classic"}, None)
+                self.assertEqual(st_csrf, 403)
+
+                st_t, j_t = _post(
+                    "/api/terminal",
+                    {
+                        "palette": "classic",
+                        "bgShift": 15,
+                        "prompt": {"directory": "bold green"},
+                        "dircolors": {"dir": "bold green"},
+                    },
+                    token,
+                )
+                self.assertEqual(st_t, 200)
+                self.assertTrue(j_t["ok"])
+                self.assertEqual(j_t["state"]["terminalBgShift"], 15)
+                self.assertEqual(j_t["state"]["prompt"]["directory"], "bold green")
+                self.assertEqual(j_t["state"]["dircolors"]["dir"], "bold green")
+                self.assertIsNone(j_t["state"]["terminalLook"])
+
+                st_s, j_s = _post(
+                    "/api/looks/save",
+                    {
+                        "name": "Green Classic",
+                        "palette": "classic",
+                        "bgShift": 15,
+                        "prompt": {"directory": "bold green"},
+                        "dircolors": {"dir": "bold green"},
+                    },
+                    token,
+                )
+                self.assertEqual(st_s, 200)
+                self.assertEqual(j_s["state"]["terminalLook"], "green-classic")
+                self.assertIn("green-classic", [l["id"] for l in j_s["state"]["looks"]])
+
+                # Refusing to delete built-in repo look
+                st_del_repo, _ = _post("/api/looks/delete", {"id": "classic"}, token)
+                self.assertEqual(st_del_repo, 400)
+
+                # Deleting private look succeeds and clears active terminalLook
+                st_del, j_del = _post("/api/looks/delete", {"id": "green-classic"}, token)
+                self.assertEqual(st_del, 200)
+                self.assertIsNone(j_del["state"]["terminalLook"])
+                self.assertNotIn("green-classic", [l["id"] for l in j_del["state"]["looks"]])
+            finally:
+                srv.request_shutdown()
+                thread.join(timeout=2.0)
+                srv.server_close()
+
+            # Deleting via direct action also works cleanly
+            del_out = delete_look_action(ctx, "dracula-deep")
+            self.assertTrue(del_out.ok)
+
 
 if __name__ == "__main__":
     unittest.main()
