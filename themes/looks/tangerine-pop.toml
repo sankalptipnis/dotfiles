@@ -1,0 +1,30 @@
+[meta]
+id = "tangerine-pop"
+name = "Tangerine Pop"
+description = "Near-native Monokai Pro Spectrum (#1F1F1F) terminal with sky dirs, tangerine docs, violet host, and gold cursor"
+palette = "monokai-pro-spectrum"
+bg_shift = -10
+
+[surface]
+cursor = "accent"
+
+[prompt]
+directory = "bold cyan"
+git_branch = "yellow"
+git_status = "bold red"
+python = "green"
+username = "bold bright_black"
+hostname = "magenta"
+jobs = "cyan"
+
+[dircolors]
+dir = "bold cyan"
+executable = "bold green"
+link = "cyan"
+orphan = "bold red"
+code = "green"
+data = "magenta"
+doc = "blue"
+archive = "bold yellow"
+media = "fg"
+log = "bright_black"

@@ -2930,7 +2930,7 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         real_cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
         real_looks = load_looks(REPO_ROOT, Path("/nonexistent-xdg"), real_cat)
         self.assertIn("velvet-dream", real_looks.looks)
-        self.assertIn("monokai-pro-spectrum-deep", real_looks.looks)
+        self.assertIn("tangerine-pop", real_looks.looks)
         self.assertIn("ember-dread", real_looks.looks)
         self.assertEqual(real_looks.warnings, ())
 
