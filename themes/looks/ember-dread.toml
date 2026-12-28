@@ -7,11 +7,11 @@ bg_shift = -15
 
 [prompt]
 directory = "bold bright_blue"
-git_branch = "bright_magenta"
-git_status = "bold yellow"
+git_branch = "yellow"
+git_status = "bold bright_red"
 python = "green"
 username = "bold bright_black"
-hostname = "bright_red"
+hostname = "bright_magenta"
 jobs = "cyan"
 
 [dircolors]
