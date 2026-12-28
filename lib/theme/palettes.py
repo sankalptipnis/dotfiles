@@ -293,6 +293,7 @@ def _resolve_raw_docs(
     raw_docs: Mapping[str, _RawPaletteDoc],
     *,
     strict_ids: frozenset[str],
+    target_ids: frozenset[str] | None = None,
 ) -> tuple[dict[str, Palette], list[str]]:
     resolved: dict[str, Palette] = {}
     warnings: list[str] = []
@@ -352,7 +353,7 @@ def _resolve_raw_docs(
         resolved[pid] = pal
         return pal
 
-    for pid in sorted(raw_docs.keys()):
+    for pid in sorted(target_ids if target_ids is not None else raw_docs.keys()):
         try:
             _resolve_one(pid, [])
         except PaletteError as exc:
@@ -375,6 +376,8 @@ def load_catalog(repo_root: Path, xdg_config_home: Path) -> PaletteCatalog:
     warnings: list[str] = []
 
     for path in sorted(repo_dir.glob("*.toml")):
+        if path.is_symlink() or not path.is_file():
+            raise PaletteError(f"refusing symlink or non-regular repo palette file: {path}")
         doc = _parse_raw_palette_file(path, source="repo")
         raw_docs[doc.id] = doc
         repo_ids.add(doc.id)
@@ -382,34 +385,44 @@ def load_catalog(repo_root: Path, xdg_config_home: Path) -> PaletteCatalog:
     if not repo_ids:
         raise PaletteError(f"no palettes found in {repo_dir}")
 
-    # Resolve repo palettes first so broken private shadows cannot corrupt repo validation
+    # Resolve repo palettes in complete isolation so private shadows can never break repo extends chains
     repo_resolved, _ = _resolve_raw_docs(raw_docs, strict_ids=frozenset(repo_ids))
 
     priv_dir = xdg_config_home / "dot" / "palettes"
     priv_raw: dict[str, _RawPaletteDoc] = dict(raw_docs)
+    priv_docs: dict[str, _RawPaletteDoc] = {}
     if priv_dir.is_dir():
         for path in sorted(priv_dir.glob("*.toml")):
+            if path.is_symlink() or not path.is_file():
+                warnings.append(f"skipping symlink or non-regular private palette {path.name}")
+                continue
             try:
                 doc = _parse_raw_palette_file(path, source="private")
             except PaletteError as exc:
                 warnings.append(f"skipping invalid private palette {path.name}: {exc}")
                 continue
-            if doc.id in repo_ids:
-                shadowed_ids.add(doc.id)
-                warnings.append(
-                    f"private palette '{doc.id}' ({path}) shadows repo palette of the same ID"
-                )
             priv_raw[doc.id] = doc
+            priv_docs[doc.id] = doc
             private_ids.add(doc.id)
 
-    all_resolved, res_warnings = _resolve_raw_docs(priv_raw, strict_ids=frozenset(repo_ids - shadowed_ids))
-    warnings.extend(res_warnings)
-    # Restore any shadowed repo palette whose private replacement failed to resolve
-    for pid in sorted(shadowed_ids):
-        if pid not in all_resolved and pid in repo_resolved:
-            all_resolved[pid] = repo_resolved[pid]
-            private_ids.discard(pid)
-            shadowed_ids.discard(pid)
+    all_resolved: dict[str, Palette] = dict(repo_resolved)
+    if priv_docs:
+        priv_resolved, res_warnings = _resolve_raw_docs(
+            priv_raw,
+            strict_ids=frozenset(),
+            target_ids=frozenset(priv_docs.keys()),
+        )
+        warnings.extend(res_warnings)
+        for pid, doc in sorted(priv_docs.items()):
+            if pid in priv_resolved:
+                all_resolved[pid] = priv_resolved[pid]
+                if pid in repo_ids:
+                    shadowed_ids.add(pid)
+                    warnings.append(
+                        f"private palette '{pid}' ({doc.path}) shadows repo palette of the same ID"
+                    )
+            else:
+                private_ids.discard(pid)
 
     return PaletteCatalog(
         palettes=MappingProxyType(all_resolved),

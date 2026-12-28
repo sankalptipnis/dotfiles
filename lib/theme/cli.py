@@ -202,6 +202,12 @@ def _cmd_status(ctx: TargetContext) -> int:
             f"  Files   {t3_pad}{_style(f'{len(effective.dircolor_overrides)} custom category(s)', _YELLOW)}  "
             f"{_style(f'({dc_keys})', _DIM)}"
         )
+    if effective.surface_overrides:
+        sf_keys = ", ".join(effective.surface_overrides.keys())
+        print(
+            f"  Surface {t3_pad}{_style(f'{len(effective.surface_overrides)} custom slot(s)', _YELLOW)}  "
+            f"{_style(f'({sf_keys})', _DIM)}"
+        )
     if effective.terminal_bg_shift != 0:
         sh = effective.terminal_bg_shift
         sh_lbl = f"{sh}% darker" if sh < 0 else f"+{sh}% lighter"
@@ -269,7 +275,12 @@ def _emit_live_osc_if_tty(
     pal_id = effective.per_app["ghostty"] if mode == "ghostty" else effective.per_app["shell"]
     if pal_id not in catalog.palettes:
         return
-    seq = build_osc_palette_seq(catalog.palettes[pal_id], mode)
+    seq = build_osc_palette_seq(
+        catalog.palettes[pal_id],
+        mode,
+        terminal_bg_shift=effective.terminal_bg_shift,
+        surface_roles=effective.surface_roles,
+    )
     if not seq:
         return
     try:
@@ -437,6 +448,7 @@ def _cmd_prompt(
         outcome = set_prompt_action(ctx, reset=True, label_prefix="prompt")
         print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
         _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
     if action == "preset":
@@ -446,6 +458,7 @@ def _cmd_prompt(
         outcome = set_prompt_action(ctx, preset=rest[0], label_prefix="prompt")
         print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
         _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
     if action == "set":
@@ -458,6 +471,7 @@ def _cmd_prompt(
         outcome = set_prompt_action(ctx, {seg: style_spec}, label_prefix="prompt")
         print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
         _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
     raise ConfigError(f"unknown prompt subcommand {action!r} (valid: show, set, preset, reset)")
@@ -501,6 +515,7 @@ def _cmd_dircolors(
         outcome = set_dircolors_action(ctx, reset=True, label_prefix="dircolors")
         print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
         _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
     if action == "preset":
@@ -510,6 +525,7 @@ def _cmd_dircolors(
         outcome = set_dircolors_action(ctx, preset=rest[0], label_prefix="dircolors")
         print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
         _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
     if action == "set":
@@ -522,6 +538,7 @@ def _cmd_dircolors(
         outcome = set_dircolors_action(ctx, {seg: style_spec}, label_prefix="dircolors")
         print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
         _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
     raise ConfigError(f"unknown dircolors subcommand {action!r} (valid: show, set, preset, reset)")
@@ -559,6 +576,7 @@ def _cmd_terminal_bg(ctx: TargetContext, value: str | None) -> int:
     outcome = set_terminal_bg_action(ctx, shift, label_prefix="terminal-bg")
     print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
     _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+    _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
     return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
 
@@ -615,6 +633,7 @@ def _cmd_look(
         )
         print(f"{_style('✓', _GREEN, _BOLD)} {outcome.message}")
         _print_warnings(outcome.warnings, indent="  ", home=ctx.home)
+        _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
         return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
 
     if action == "delete":
@@ -646,7 +665,13 @@ def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
         if res_id != base_id or resolve_warns:
             detail = resolve_warns[0] if resolve_warns else f"t3_base '{base_id}' could not be loaded"
             raise ConfigError(detail)
-        render_t3(t3_pal, base_data, base_id)
+        render_t3(
+            t3_pal,
+            base_data,
+            base_id,
+            terminal_bg_shift=effective_cur.terminal_bg_shift,
+            surface_roles=effective_cur.surface_roles,
+        )
 
         push_history(
             ctx.xdg_state_home,
@@ -655,7 +680,7 @@ def _cmd_t3_base(ctx: TargetContext, base_id: str) -> int:
             local_existed=effective_cur.local_exists,
             label=f"t3-base {base_id}",
         )
-        base_local = materialize_local(seed, local)
+        base_local = materialize_local(seed, local, effective=effective_cur)
         new_local = with_updated_selection(base_local, t3_base=base_id)
         save_local_config(ctx.xdg_config_home, ctx.repo_root, new_local)
 
@@ -747,9 +772,10 @@ def _cmd_lint(
                 if host_pid == shell_pid or host_pid not in catalog.palettes:
                     continue
                 host_pal = catalog.palettes[host_pid]
+                eff_host_bg = adjust_terminal_bg(host_pal.ui["bg"], effective.terminal_bg_shift)
                 p_issues = lint_palette(
                     shell_pal,
-                    bg_override=host_pal.ui["bg"],
+                    bg_override=eff_host_bg,
                     use_terminal=not raw_ansi,
                 )
                 pair_issues.append((host_app, host_pid, shell_pid, p_issues))
@@ -791,7 +817,7 @@ def _cmd_undo(ctx: TargetContext) -> int:
         return 0
     pal = outcome.catalog.palettes[outcome.effective.main_palette]
     sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
-    print(f"{_style(outcome.message, _BOLD)} ({sw}{outcome.effective.main_palette})")
+    print(f"{_style(outcome.message, _BOLD)}" + (f"  {sw}" if sw else ""))
     _print_warnings(outcome.effective.warnings, indent="  ", home=ctx.home)
     _emit_live_osc_if_tty(outcome.effective, outcome.catalog, outcome.results)
     return _print_results(outcome.results, home=ctx.home, catalog=outcome.catalog, effective=outcome.effective)
@@ -850,7 +876,7 @@ def _cmd_explain(ctx: TargetContext, apps: tuple[str, ...] | None) -> int:
         sw = (_format_palette_swatches(pal, compact=True) + " ") if (pal and _use_color()) else ""
         src_lbl = _friendly_source(ex.source)
         term_tag = _style(" [terminal]", _CYAN) if ex.uses_terminal_overrides else ""
-        print(f"  {_style(ex.app, _BOLD):<16} {sw}{_style(ex.palette_id, _BOLD)}  ({_style(src_lbl, _DIM)}, {ex.state}){term_tag}")
+        print(f"  {_style(f'{ex.app:<8}', _BOLD)} {sw}{_style(ex.palette_id, _BOLD)}  ({_style(src_lbl, _DIM)}, {ex.state}){term_tag}")
         if ex.paths:
             joined = ", ".join(_short_path(p, ctx.home) for p in ex.paths)
             print(f"      {_style('files:', _DIM)} {joined}")

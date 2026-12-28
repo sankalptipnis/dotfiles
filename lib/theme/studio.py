@@ -120,6 +120,7 @@ def _outcome_json(ctx: TargetContext, outcome: ActionOutcome, *, public_only: bo
 
 class _StudioRequestHandler(BaseHTTPRequestHandler):
     server: StudioHTTPServer  # type: ignore[assignment]
+    timeout = 10
 
     def log_message(self, format: str, *args: Any) -> None:
         return
@@ -138,16 +139,43 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
             if parsed.scheme != "http" or (parsed.netloc or "").lower() not in self._allowed_hosts():
                 return "cross-origin request denied"
         if require_token:
+            sec_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sec_site == "cross-site":
+                return "cross-site request denied"
             tok = self.headers.get("X-Dot-Token") or ""
             if not hmac.compare_digest(tok, self.server.token):
                 return "missing or invalid X-Dot-Token"
         return None
+
+    def _safe_error(self, exc: BaseException) -> str:
+        msg = str(exc)
+        if not self.server.public_only:
+            return msg
+        from theme.actions import _redact_text
+
+        try:
+            catalog, _seed, _local, _eff = load_state(
+                self.server.ctx.repo_root, self.server.ctx.xdg_config_home
+            )
+            msg = _redact_text(msg, catalog, public_only=True)
+        except (OSError, ValueError):
+            pass
+        home_s = str(self.server.ctx.home)
+        if home_s and home_s in msg:
+            msg = msg.replace(home_s, "~")
+        return msg
+
+    def _send_security_headers(self) -> None:
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
 
     def _send_json(self, status: int, data: dict[str, Any]) -> None:
         raw = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        self._send_security_headers()
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
@@ -166,47 +194,52 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
         return parsed
 
     def do_GET(self) -> None:
-        self.server.touch()
         err = self._check_host_and_origin(require_token=False)
         if err:
             self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": err})
             return
+        self.server.touch()
 
         path = urlparse(self.path).path
         ctx = self.server.ctx
 
         if path == "/":
-            try:
-                catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
-                tokens_doc = load_gallery_tokens(ctx.repo_root)
-                live_scheme = load_live_shell_scheme(ctx.repo_root)
-                studio_cfg = {
-                    "live": True,
-                    "token": self.server.token,
-                    "state": build_state_payload(
-                        ctx,
-                        effective,
+            with self.server._mutation_lock:
+                try:
+                    catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
+                    tokens_doc = load_gallery_tokens(ctx.repo_root)
+                    live_scheme = load_live_shell_scheme(ctx.repo_root)
+                    studio_cfg = {
+                        "live": True,
+                        "token": self.server.token,
+                        "publicOnly": self.server.public_only,
+                        "state": build_state_payload(
+                            ctx,
+                            effective,
+                            catalog,
+                            public_only=self.server.public_only,
+                        ),
+                        "apps": list(VALID_APPS),
+                    }
+                    page = render_gallery_html(
                         catalog,
+                        effective,
+                        tokens_doc,
+                        initial_theme=self.server.initial_theme,
                         public_only=self.server.public_only,
-                    ),
-                    "apps": list(VALID_APPS),
-                }
-                page = render_gallery_html(
-                    catalog,
-                    effective,
-                    tokens_doc,
-                    initial_theme=self.server.initial_theme,
-                    public_only=self.server.public_only,
-                    shell_schemes=[live_scheme, CALM_SCHEME, BALANCED_SCHEME],
-                    studio_config=studio_cfg,
-                )
-            except (OSError, ValueError, RuntimeError, LookupError) as exc:
-                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
-                return
+                        shell_schemes=[live_scheme, CALM_SCHEME, BALANCED_SCHEME],
+                        studio_config=studio_cfg,
+                    )
+                except (OSError, ValueError, RuntimeError, LookupError) as exc:
+                    self._send_json(
+                        HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": self._safe_error(exc)}
+                    )
+                    return
             raw = page.encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
+            self._send_security_headers()
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
@@ -217,32 +250,35 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
             if err_tok:
                 self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": err_tok})
                 return
-            try:
-                catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
-                self._send_json(
-                    HTTPStatus.OK,
-                    {
-                        "ok": True,
-                        "state": build_state_payload(
-                            ctx,
-                            effective,
-                            catalog,
-                            public_only=self.server.public_only,
-                        ),
-                    },
-                )
-            except (OSError, ValueError, RuntimeError, LookupError) as exc:
-                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
+            with self.server._mutation_lock:
+                try:
+                    catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "state": build_state_payload(
+                                ctx,
+                                effective,
+                                catalog,
+                                public_only=self.server.public_only,
+                            ),
+                        },
+                    )
+                except (OSError, ValueError, RuntimeError, LookupError) as exc:
+                    self._send_json(
+                        HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": self._safe_error(exc)}
+                    )
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
 
     def do_POST(self) -> None:
-        self.server.touch()
         err = self._check_host_and_origin(require_token=True)
         if err:
             self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": err})
             return
+        self.server.touch()
 
         path = urlparse(self.path).path
         ctx = self.server.ctx
@@ -268,7 +304,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
                 except (ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
             return
 
         if path == "/api/retry":
@@ -288,7 +324,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
                 except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
             return
 
         if path == "/api/prompt":
@@ -329,7 +365,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
                 except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
             return
 
         if path == "/api/dircolors":
@@ -370,7 +406,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
                 except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
             return
 
         if path == "/api/terminal-bg":
@@ -397,7 +433,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
                 except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
             return
 
         if path == "/api/terminal":
@@ -437,10 +473,16 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
                 except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
             return
 
         if path == "/api/looks/save":
+            if self.server.public_only:
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"ok": False, "error": "saving private looks is disabled in --public mode"},
+                )
+                return
             with self.server._mutation_lock:
                 if self.server._shutdown_requested:
                     self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
@@ -480,10 +522,16 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         resp_payload["savedLookId"] = saved_id
                     self._send_json(HTTPStatus.OK, resp_payload)
                 except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
             return
 
         if path == "/api/looks/delete":
+            if self.server.public_only:
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"ok": False, "error": "deleting private looks is disabled in --public mode"},
+                )
+                return
             with self.server._mutation_lock:
                 if self.server._shutdown_requested:
                     self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Theme Studio is closing"})
@@ -499,7 +547,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
                 except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
             return
 
         if path == "/api/apply":
@@ -543,7 +591,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         _outcome_json(ctx, outcome, public_only=self.server.public_only),
                     )
                 except (ValueError, TypeError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": self._safe_error(exc)})
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
@@ -561,8 +609,13 @@ def run_studio(
     """Launch ephemeral localhost Theme Studio server until Ctrl+C, Done click, or idle timeout."""
     catalog, _seed, _local, effective = load_state(ctx.repo_root, ctx.xdg_config_home)
     print_warnings(effective.warnings, home=ctx.home)
-    if theme_id and theme_id not in catalog.palettes:
-        raise PaletteError(f"unknown palette '{theme_id}' (run 'theme list' to see available palettes)")
+    if theme_id:
+        if theme_id not in catalog.palettes:
+            raise PaletteError(f"unknown palette '{theme_id}' (run 'theme list' to see available palettes)")
+        if public_only and catalog.palettes[theme_id].source != "repo":
+            raise PaletteError(
+                f"palette '{theme_id}' is private and excluded under --public (choose a repo palette)"
+            )
 
     server = StudioHTTPServer(
         ctx,

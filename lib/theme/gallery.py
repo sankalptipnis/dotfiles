@@ -49,6 +49,7 @@ from theme.palettes import (
     lint_palette,
     relative_luminance,
 )
+from theme.renderers import VSCODE_CHROME_DARK_MODERN
 from theme.shell_specimen import (
     BALANCED_SCHEME,
     CALM_SCHEME,
@@ -241,6 +242,10 @@ def render_gallery_html(
     active_look = effective.terminal_look
     if studio_config and isinstance(studio_config.get("state"), dict) and "terminalLook" in studio_config["state"]:
         active_look = studio_config["state"]["terminalLook"]
+    elif active_look and public_only:
+        visible_look_ids = {str(lk.get("id")) for lk in looks_list if isinstance(lk, dict)}
+        if active_look not in visible_look_ids:
+            active_look = "(private)"
 
     payload = {
         "roles": roles,
@@ -249,6 +254,7 @@ def render_gallery_html(
         "tokens": tokens_doc["tokens"],
         "initialTheme": selected,
         "shellSchemes": [s.to_payload() for s in schemes],
+        "vscodeChrome": dict(VSCODE_CHROME_DARK_MODERN),
         "surface": surface_meta,
         "prompt": prompt_meta,
         "dircolors": dircolors_meta,
@@ -261,7 +267,11 @@ def render_gallery_html(
     lang_count = len(tokens_doc["langs"])
     mode_prefix = "Theme Studio" if (studio_config and studio_config.get("live")) else "Theme Index"
     title = f"{mode_prefix} — {count} Themes × {lang_count} Languages + Shell"
-    payload_json = json.dumps(payload, separators=(",", ":")).replace("</", "<\\/")
+    payload_json = (
+        json.dumps(payload, separators=(",", ":"))
+        .replace("</", "<\\/")
+        .replace("<!--", "\\u003c!--")
+    )
 
     tpl, css, js = _load_web_assets()
     replacements = {

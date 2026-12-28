@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import plistlib
 import re
+import xml.parsers.expat
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -33,16 +34,31 @@ class ImportError_(ValueError):
     """Raised when an external theme file cannot be parsed or imported."""
 
 
-_HEX_ANY_RE = re.compile(r"^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$")
+_HEX_ANY_RE = re.compile(r"^#?([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
 
-def _norm_hex(val: Any) -> str | None:
+def _norm_hex(val: Any, *, bg: str | None = None) -> str | None:
     if not isinstance(val, str):
         return None
     m = _HEX_ANY_RE.fullmatch(val.strip())
     if not m:
         return None
-    return "#" + m.group(1).upper()
+    raw = m.group(1).upper()
+    alpha_hex: str | None = None
+    if len(raw) == 3:
+        rgb = "".join(ch * 2 for ch in raw)
+    elif len(raw) == 4:
+        rgb = "".join(ch * 2 for ch in raw[:3])
+        alpha_hex = raw[3] * 2
+    elif len(raw) == 6:
+        rgb = raw
+    else:
+        rgb = raw[:6]
+        alpha_hex = raw[6:]
+    hx = "#" + rgb
+    if alpha_hex is not None and alpha_hex != "FF" and bg is not None:
+        return _blend(bg, hx, int(alpha_hex, 16) / 255.0)
+    return hx
 
 
 def _blend(hex_a: str, hex_b: str, weight_b: float) -> str:
@@ -142,8 +158,11 @@ def _complete_palette_tables(
 
 
 def _parse_itermcolors(path: Path) -> tuple[str, dict[str, str], dict[str, str], dict[str, str]]:
-    with path.open("rb") as fh:
-        plist = plistlib.load(fh)
+    try:
+        with path.open("rb") as fh:
+            plist = plistlib.load(fh)
+    except (OSError, plistlib.InvalidFileException, xml.parsers.expat.ExpatError, ValueError) as exc:
+        raise ImportError_(f"{path}: invalid .itermcolors plist: {exc}") from exc
     if not isinstance(plist, dict):
         raise ImportError_(f"{path}: .itermcolors must be a plist dictionary")
 
@@ -175,7 +194,11 @@ def _parse_ghostty(path: Path) -> tuple[str, dict[str, str], dict[str, str], dic
     ansi_in: dict[str, str | None] = {}
     ui_in: dict[str, str | None] = {}
     found_any = False
-    for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise ImportError_(f"{path}: could not read Ghostty theme: {exc}") from exc
+    for raw_line in text.splitlines():
         if "=" not in raw_line or raw_line.strip().startswith("#"):
             continue
         k, v = raw_line.split("=", 1)
@@ -226,25 +249,26 @@ def _parse_zed_json(doc: Mapping[str, Any], path: Path) -> tuple[str, dict[str, 
         raise ImportError_(f"{path}: malformed Zed theme entry")
     st = theme["style"]
     syn_map = st.get("syntax") if isinstance(st.get("syntax"), dict) else {}
+    base_bg = _norm_hex(st.get("editor.background")) or _norm_hex(st.get("background")) or "#1E1E1E"
 
-    def _s(k: str) -> str | None:
-        return _norm_hex(st.get(k))
+    def _s(k: str, *, composite: bool = True) -> str | None:
+        return _norm_hex(st.get(k), bg=base_bg if composite else None)
 
     def _syn(k: str) -> str | None:
         entry = syn_map.get(k)
         if isinstance(entry, dict):
-            return _norm_hex(entry.get("color"))
+            return _norm_hex(entry.get("color"), bg=base_bg)
         return None
 
     players = st.get("players")
     cursor = None
     selection = None
     if isinstance(players, list) and players and isinstance(players[0], dict):
-        cursor = _norm_hex(players[0].get("cursor"))
-        selection = _norm_hex(players[0].get("selection"))
+        cursor = _norm_hex(players[0].get("cursor"), bg=base_bg)
+        selection = _norm_hex(players[0].get("selection"), bg=base_bg)
 
     ui_in = {
-        "bg": _s("editor.background") or _s("background"),
+        "bg": _s("editor.background", composite=False) or _s("background", composite=False),
         "bg_chrome": _s("panel.background") or _s("title_bar.background"),
         "bg_surface": _s("surface.background") or _s("elevated_surface.background"),
         "bg_hover": _s("element.hover"),
@@ -289,10 +313,14 @@ def _parse_zed_json(doc: Mapping[str, Any], path: Path) -> tuple[str, dict[str, 
 def _parse_vscode_json(doc: Mapping[str, Any], path: Path) -> tuple[str, dict[str, str], dict[str, str], dict[str, str]]:
     colors = doc.get("colors") if isinstance(doc.get("colors"), dict) else {}
     tokens = doc.get("tokenColors") if isinstance(doc.get("tokenColors"), list) else []
+    if not colors and not tokens:
+        raise ImportError_(f"{path}: VS Code theme JSON must define 'colors' or 'tokenColors'")
 
-    def _c(*keys: str) -> str | None:
+    base_bg = _norm_hex(colors.get("editor.background")) or _norm_hex(colors.get("terminal.background")) or "#1E1E1E"
+
+    def _c(*keys: str, composite: bool = True) -> str | None:
         for k in keys:
-            hx = _norm_hex(colors.get(k))
+            hx = _norm_hex(colors.get(k), bg=base_bg if composite else None)
             if hx:
                 return hx
         return None
@@ -304,7 +332,7 @@ def _parse_vscode_json(doc: Mapping[str, Any], path: Path) -> tuple[str, dict[st
         settings = rule.get("settings")
         if not isinstance(settings, dict):
             continue
-        fg = _norm_hex(settings.get("foreground"))
+        fg = _norm_hex(settings.get("foreground"), bg=base_bg)
         if not fg:
             continue
         scopes = rule.get("scope")
@@ -315,7 +343,8 @@ def _parse_vscode_json(doc: Mapping[str, Any], path: Path) -> tuple[str, dict[st
         else:
             scope_list = []
         for sc in scope_list:
-            scope_fg.setdefault(sc, fg)
+            if sc:
+                scope_fg[sc] = fg
 
     def _tok(*prefixes: str) -> str | None:
         for pref in prefixes:
@@ -327,7 +356,7 @@ def _parse_vscode_json(doc: Mapping[str, Any], path: Path) -> tuple[str, dict[st
         return None
 
     ui_in = {
-        "bg": _c("editor.background", "terminal.background"),
+        "bg": _c("editor.background", "terminal.background", composite=False),
         "bg_chrome": _c("sideBar.background", "activityBar.background", "titleBar.activeBackground"),
         "bg_surface": _c("editorWidget.background", "tab.activeBackground"),
         "bg_hover": _c("list.hoverBackground", "editor.lineHighlightBackground"),

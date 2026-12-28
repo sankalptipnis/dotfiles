@@ -1569,7 +1569,7 @@ class TabbedPickerTests(unittest.TestCase):
                     read_key_fn=lambda _fd, _to: next(keys_t3, "cancel"),
                 )
             self.assertEqual(rc_t3, 0)
-            self.assertIn("Shell (apply_palette)", out_t3.getvalue())
+            self.assertIn("Shell (auto-syncs on next prompt or apply_palette)", out_t3.getvalue())
 
 
 class VerifyCommandTests(unittest.TestCase):
@@ -3244,6 +3244,149 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             _, _, _, eff_u = load_state(ctx.repo_root, ctx.xdg_config_home)
             self.assertEqual(eff_u.surface_roles["cursor"], "red")
             self.assertEqual(eff_u.surface_roles["fg"], "bright_white")
+
+    def test_milestone1_correctness_security_and_parity_regressions(self) -> None:
+        import threading
+        import urllib.error
+        import urllib.request
+
+        from theme.config import resolve_surface_colors, snapshot_to_doc
+        from theme.gallery import load_gallery_tokens, render_gallery_html
+        from theme.importer import (
+            ImportError_,
+            _norm_hex,
+            _parse_itermcolors,
+            _parse_vscode_json,
+        )
+        from theme.io_safety import ensure_not_under_repo
+        from theme.looks import load_looks
+        from theme.renderers import (
+            VSCODE_CHROME_DARK_MODERN,
+            render_vscode_theme,
+            render_zed,
+        )
+        from theme.studio import StudioHTTPServer
+        from theme.targets import _unmanage_vscode, plan_target_diffs
+
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+
+            # 1) Symlinked subdir into repo root is blocked by ensure_not_under_repo
+            sneaky_link = Path(td) / "sub_link"
+            sneaky_link.symlink_to(repo / "themes")
+            with self.assertRaises(ThemeIOError):
+                ensure_not_under_repo(sneaky_link / "newfile.toml", repo)
+
+            # Double FileLock.acquire() is idempotent and does not leak fd
+            with FileLock(ctx.lock_path, repo_root=repo) as lk:
+                fd0 = lk._fd
+                lk.acquire()
+                self.assertEqual(lk._fd, fd0)
+
+            # 2) Private shadow of repo palette preserves built-in looks & repo extends chains
+            (repo / "themes" / "looks").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(
+                REPO_ROOT / "themes" / "looks" / "tangerine-pop.toml",
+                repo / "themes" / "looks" / "tangerine-pop.toml",
+            )
+            priv_dir = ctx.xdg_config_home / "dot" / "palettes"
+            _write_fake_palette(priv_dir, "monokai-pro-spectrum", bg="#111111")
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            self.assertIn("monokai-pro-spectrum", cat.shadowed_ids)
+            looks = load_looks(repo, ctx.xdg_config_home, cat)
+            self.assertIn("tangerine-pop", looks.looks)
+
+            # 3) snapshot_to_doc sanitizes corrupt default/t3_base so undo never wedges
+            bad_doc, _ = snapshot_to_doc({"default": "BAD SLUG!", "t3_base": "global-theme"})
+            self.assertIsNone(bad_doc.default)
+            self.assertIsNone(bad_doc.t3_base)
+
+            # 4) Importer composites #RRGGBBAA over bg, rejects empty JSON, wraps corrupt plist
+            self.assertEqual(_norm_hex("#FFFFFF10", bg="#000000"), "#101010")
+            self.assertEqual(_norm_hex("#ABC"), "#AABBCC")
+            with self.assertRaises(ImportError_):
+                _parse_vscode_json({"name": "not-a-theme"}, Path("pkg.json"))
+            bad_plist = Path(td) / "corrupt.itermcolors"
+            bad_plist.write_text("not xml at all", encoding="utf-8")
+            with self.assertRaises(ImportError_):
+                _parse_itermcolors(bad_plist)
+
+            # 5) render_zed / render_vscode_theme use terminal_ansi; Ghostty OSC honors bg_shift + surface
+            _write_fake_palette(priv_dir, "term-ovr", bg="#202020")
+            ovr_path = priv_dir / "term-ovr.toml"
+            ovr_path.write_text(
+                ovr_path.read_text(encoding="utf-8") + '\n[terminal]\nc1 = "#ABCDEF"\n',
+                encoding="utf-8",
+            )
+            cat2 = load_catalog(repo, ctx.xdg_config_home)
+            pal_ovr = cat2.palettes["term-ovr"]
+            zd = json.loads(render_zed(pal_ovr))
+            self.assertEqual(zd["themes"][0]["style"]["terminal.ansi.red"], "#ABCDEF")
+            vs = json.loads(render_vscode_theme(pal_ovr))
+            self.assertEqual(vs["colors"]["terminal.ansiRed"], "#ABCDEF")
+            sf = resolve_surface_colors(pal_ovr, bg_shift=-50, surface_roles={"cursor": "accent"})
+            osc = build_osc_palette_seq(
+                pal_ovr, "ghostty", terminal_bg_shift=-50, surface_roles={"cursor": "accent"}
+            )
+            self.assertIn(f"\x1b]11;{sf['bg']}\x07", osc)
+            self.assertIn(f"\x1b]12;{sf['cursor']}\x07", osc)
+
+            # 6) Unmanaged VS Code plans unchanged (no bogus remove) and sets changed=False
+            eff_unm = resolve_effective(
+                SelectionDoc(default="panda-syntax"),
+                SelectionDoc(apps=(("vscode", "default"),)),
+                cat2,
+                local_exists=True,
+            )
+            diffs = plan_target_diffs(ctx, eff_unm, cat2, apps=("vscode",))
+            self.assertEqual(len(diffs), 1)
+            self.assertEqual(diffs[0].action, "unchanged")
+            self.assertFalse(_unmanage_vscode(ctx).changed)
+
+            # 7) --public redacts static terminalLook, embeds vscodeChrome, blocks look writes with 403 & sends security headers
+            eff_priv_look = resolve_effective(
+                SelectionDoc(default="panda-syntax"),
+                SelectionDoc(default="panda-syntax", terminal_look="secret-look"),
+                cat2,
+                local_exists=True,
+            )
+            pub_html = render_gallery_html(
+                cat2, eff_priv_look, load_gallery_tokens(REPO_ROOT), public_only=True
+            )
+            m = re.search(
+                r'<script id="gallery-data" type="application/json">(.*?)</script>', pub_html, re.DOTALL
+            )
+            self.assertIsNotNone(m)
+            gdata = json.loads(m.group(1))
+            self.assertEqual(gdata["terminalLook"], "(private)")
+            self.assertEqual(gdata["vscodeChrome"]["accent"], VSCODE_CHROME_DARK_MODERN["accent"])
+
+            srv = StudioHTTPServer(ctx, port=0, public_only=True, idle_timeout_s=0)
+            thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            thread.start()
+            try:
+                with urllib.request.urlopen(srv.url, timeout=3) as resp:
+                    self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
+                    self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+                    self.assertIn("frame-ancestors 'none'", resp.headers.get("Content-Security-Policy") or "")
+
+                req = urllib.request.Request(
+                    srv.url + "api/looks/save",
+                    data=json.dumps({"name": "Nope", "palette": "panda-syntax"}).encode("utf-8"),
+                    method="POST",
+                )
+                req.add_header("Content-Type", "application/json")
+                req.add_header("X-Dot-Token", srv.token)
+                with self.assertRaises(urllib.error.HTTPError) as cm:
+                    urllib.request.urlopen(req, timeout=3)
+                try:
+                    self.assertEqual(cm.exception.code, 403)
+                finally:
+                    cm.exception.close()
+            finally:
+                srv.request_shutdown()
+                thread.join(timeout=2.0)
+                srv.server_close()
 
 
 if __name__ == "__main__":

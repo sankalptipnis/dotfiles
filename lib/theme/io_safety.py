@@ -30,24 +30,35 @@ class ThemeLockError(ThemeIOError):
 def _is_same_or_under_repo(path: Path, real_repo: Path) -> bool:
     """Return True if `path` or any existing ancestor resolves to/under `real_repo`.
 
-    Uses both lexical `Path.is_relative_to` and `os.path.samefile` so case-insensitive
-    filesystems (macOS APFS) cannot bypass the guard via alternate casing.
+    Checks both lexical ancestors of `path` and resolved ancestors of `realpath(path)`
+    via `Path.is_relative_to` and `os.path.samefile` so case-insensitive filesystems
+    (macOS APFS), symlinked subdirs, and relative paths cannot bypass the guard.
     """
-    cand = Path(os.path.realpath(str(path)))
-    if cand == real_repo or cand.is_relative_to(real_repo):
-        return True
+    real_repo_exists = real_repo.exists()
 
-    cur = path
-    while True:
-        if cur.exists() or cur.is_symlink():
-            real_cur = Path(os.path.realpath(str(cur)))
-            if real_cur == real_repo or real_cur.is_relative_to(real_repo):
-                return True
+    def _matches_repo(candidate: Path) -> bool:
+        if candidate == real_repo or candidate.is_relative_to(real_repo):
+            return True
+        if real_repo_exists and candidate.exists():
             try:
-                if real_cur.exists() and real_repo.exists() and os.path.samefile(str(real_cur), str(real_repo)):
+                if os.path.samefile(str(candidate), str(real_repo)):
                     return True
             except OSError:
                 pass
+        return False
+
+    cand = Path(os.path.realpath(str(path)))
+    for anc in (cand, *cand.parents):
+        if _matches_repo(anc):
+            return True
+
+    cur = path if path.is_absolute() else (Path.cwd() / path)
+    while True:
+        if cur.exists() or cur.is_symlink():
+            real_cur = Path(os.path.realpath(str(cur)))
+            for anc in (real_cur, *real_cur.parents):
+                if _matches_repo(anc):
+                    return True
         nxt = cur.parent
         if nxt == cur:
             break
@@ -164,6 +175,8 @@ class FileLock:
         self._fd: int | None = None
 
     def acquire(self) -> None:
+        if self._fd is not None:
+            return
         ensure_not_under_repo(self.lock_path, self.repo_root)
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         ensure_not_under_repo(self.lock_path, self.repo_root)

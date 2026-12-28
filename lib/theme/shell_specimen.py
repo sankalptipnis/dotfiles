@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from theme.config import (
+    DEFAULT_DIRCOLOR_ROLES,
     DEFAULT_PROMPT_ROLES,
     parse_prompt_style,
     resolve_prompt_token_hex,
@@ -494,6 +495,7 @@ def render_picker_shell_lines(
     bg_esc: str,
     fg_esc: str,
     prompt_roles: Mapping[str, str] | None = None,
+    dircolor_roles: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Render compact, accurate shell preview lines for `picker_view.py` using one shared ShellScheme."""
     rst = f"\x1b[0m{bg_esc}{fg_esc}"
@@ -502,12 +504,20 @@ def render_picker_shell_lines(
         for k, v in prompt_roles.items():
             if k in roles:
                 roles[k] = v
+    dc_roles = dict(DEFAULT_DIRCOLOR_ROLES)
+    if dircolor_roles:
+        for k, v in dircolor_roles.items():
+            if k in dc_roles:
+                dc_roles[k] = v
 
     def _s(st: SlotStyle, text: str) -> str:
         return f"{st.to_ansi_escape(palette)}{text}{rst}"
 
     def _p(seg: str, text: str) -> str:
         return f"{_prompt_role_escape(palette, roles[seg])}{text}{rst}"
+
+    def _d(cat: str, text: str) -> str:
+        return f"{_prompt_role_escape(palette, dc_roles[cat])}{text}{rst}"
 
     return [
         (
@@ -517,15 +527,15 @@ def render_picker_shell_lines(
             f"via {_p('python', 'py 3.13')}"
         ),
         f"{_p('character_ok', '$')} eza -la",
-        f"{_s(scheme.meta, 'drwxr-xr-x  -  27 Dec')} {_s(scheme.dir, 'src/')}",
-        f"{_s(scheme.meta, '-rwxr-xr-x 2k  27 Dec')} {_s(scheme.executable, 'dot')}",
+        f"{_s(scheme.meta, 'drwxr-xr-x  -  27 Dec')} {_d('dir', 'src/')}",
+        f"{_s(scheme.meta, '-rwxr-xr-x 2k  27 Dec')} {_d('executable', 'dot')}",
         (
-            f"{_s(scheme.meta, '-rw-r--r-- 4k  27 Dec')} {_s(scheme.code, 'main.py')}  "
-            f"{_s(scheme.data, 'manifest.toml')}  {_s(scheme.doc, 'paper.pdf')}"
+            f"{_s(scheme.meta, '-rw-r--r-- 4k  27 Dec')} {_d('code', 'main.py')}  "
+            f"{_d('data', 'manifest.toml')}  {_d('doc', 'paper.pdf')}"
         ),
         (
-            f"{_s(scheme.meta, 'lrwxr-xr-x 18  27 Dec')} {_s(scheme.link, '.bashrc')}  "
-            f"{_s(scheme.orphan, 'stale.link')}  {_s(scheme.archive, 'backup.tar.gz')}"
+            f"{_s(scheme.meta, 'lrwxr-xr-x 18  27 Dec')} {_d('link', '.bashrc')}  "
+            f"{_d('orphan', 'stale.link')}  {_d('archive', 'backup.tar.gz')}"
         ),
         (
             f"{_s(scheme.git_added, 'A  theme.py')}  {_s(scheme.git_changed, 'M  config')}  "

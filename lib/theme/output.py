@@ -149,6 +149,14 @@ def print_results(
                 counts["error"] += 1
                 icon, tag = style("✗", RED, BOLD), style("error    ", RED, BOLD)
                 detail_txt = why
+            elif r.status == "skipped":
+                counts["unchanged"] += 1
+                icon, tag = style("·", DIM), style("skipped  ", DIM)
+                detail_txt = why
+            elif r.status == "unmanaged":
+                counts["unchanged"] += 1
+                icon, tag = style("○", DIM), style("unmanaged", DIM)
+                detail_txt = why
             else:
                 counts["unchanged"] += 1
                 icon, tag = style("●", YELLOW, BOLD), style("unchanged", YELLOW)

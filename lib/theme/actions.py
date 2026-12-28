@@ -77,21 +77,32 @@ class ActionOutcome:
 
 
 def _redact_id(pid: str, catalog: PaletteCatalog, *, public_only: bool) -> str:
-    if not public_only or pid == UNMANAGED_VALUE:
+    if not public_only or pid == UNMANAGED_VALUE or not pid:
         return pid
+    if pid not in catalog.repo_ids:
+        return "(private)"
     pal = catalog.get(pid)
     if pal is not None and pal.source != "repo":
         return "(private)"
     return pid
 
 
-def _redact_text(text: str, catalog: PaletteCatalog, *, public_only: bool) -> str:
+def _redact_text(
+    text: str,
+    catalog: PaletteCatalog,
+    *,
+    public_only: bool,
+    extra_secrets: Sequence[str] = (),
+) -> str:
     if not public_only or not text:
         return text
-    out = text
-    for pid in sorted(catalog.private_ids, key=len, reverse=True):
-        if pid in out:
-            out = out.replace(pid, "(private)")
+    import re as _re
+
+    out = _re.sub(r"[^\s'\"]*/dot/(?:palettes|looks)/[^\s'\"]+", "(private-path)", text)
+    tokens = list(catalog.private_ids) + [s for s in extra_secrets if s]
+    for tok in sorted(set(tokens), key=len, reverse=True):
+        if tok in out:
+            out = out.replace(tok, "(private)")
     return out
 
 
@@ -104,7 +115,7 @@ def build_state_payload(
 ) -> dict[str, Any]:
     """Build a JSON-serializable state snapshot respecting public-mode privacy."""
     installed = detect_installed_apps(ctx)
-    inactive = detect_inactive_apps(
+    raw_inactive = detect_inactive_apps(
         ctx,
         installed=installed,
         unmanaged=effective.unmanaged_apps(),
@@ -118,6 +129,20 @@ def build_state_payload(
     }
 
     look_cat = load_looks(ctx.repo_root, ctx.xdg_config_home, catalog)
+    priv_look_secrets = [
+        tok
+        for lid in look_cat.private_ids
+        for tok in (lid, look_cat.looks[lid].name)
+        if lid in look_cat.looks
+    ]
+    inactive = (
+        {
+            a: _redact_text(msg, catalog, public_only=True, extra_secrets=priv_look_secrets)
+            for a, msg in raw_inactive.items()
+        }
+        if public_only
+        else raw_inactive
+    )
     visible_looks = []
     for lid in look_cat.ordered_ids():
         lk = look_cat.looks[lid]
@@ -128,7 +153,7 @@ def build_state_payload(
     active_look = effective.terminal_look
     if active_look and public_only:
         lk_obj = look_cat.get(active_look)
-        if lk_obj is None or lk_obj.source != "repo":
+        if lk_obj is None or lk_obj.source != "repo" or catalog.palettes[lk_obj.palette].source != "repo":
             active_look = "(private)"
 
     hist_entries = peek_history(ctx.xdg_state_home)
@@ -181,7 +206,7 @@ def _summarize_results(
     changed: list[str] = []
 
     for r in results:
-        if r.status in ("applied", "unmanaged"):
+        if r.changed:
             changed.append(r.app)
         if r.status == "error":
             detail = _redact_text(r.detail, catalog, public_only=public_only)
@@ -302,7 +327,13 @@ def set_theme_action(
             safe_id = _redact_id(palette_id, catalog, public_only=public_only)
             desc = f"Main → {safe_id}" + (" (all apps)" if clear_all_exceptions else "")
         else:
-            new_local = with_updated_selection(base_local, palette_id=palette_id, apps=apps)
+            touches_terminal = any(a in APP_GROUPS["terminal"] for a in apps)
+            new_local = with_updated_selection(
+                base_local,
+                palette_id=palette_id,
+                apps=apps,
+                terminal_look=None if touches_terminal else base_local.terminal_look,
+            )
             target_lbl = "Terminal" if apps == APP_GROUPS.get("terminal") else ", ".join(apps)
             safe_id = _redact_id(palette_id, catalog, public_only=public_only)
             desc = f"{target_lbl} → App default" if is_unmanaged else f"{target_lbl} → {safe_id}"
@@ -351,13 +382,20 @@ def follow_theme_action(
         catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
         _assert_writable(ctx, local)
 
+        base_local = materialize_local(seed, local, effective=cur_eff) if (not cur_eff.local_exists and cur_eff.terminal_look) else local
         if follow_all:
-            new_local = with_updated_selection(local, clear_apps=True)
+            new_local = with_updated_selection(base_local, clear_apps=True, terminal_look=None)
             apply_apps: tuple[str, ...] | None = None
             label = "all apps"
         else:
             assert apps is not None
-            new_local = with_updated_selection(local, apps=apps, unset=True)
+            touches_terminal = any(a in APP_GROUPS["terminal"] for a in apps)
+            new_local = with_updated_selection(
+                base_local,
+                apps=apps,
+                unset=True,
+                terminal_look=None if touches_terminal else base_local.terminal_look,
+            )
             apply_apps = apps
             label = "Terminal" if apps == APP_GROUPS.get("terminal") else ", ".join(apps)
 
@@ -501,12 +539,13 @@ def set_prompt_action(
         _assert_writable(ctx, local)
 
         if reset:
-            new_local = with_updated_selection(local, reset_prompt=True, terminal_look=None)
+            base_local = materialize_local(seed, local, effective=cur_eff) if (not cur_eff.local_exists and cur_eff.terminal_look) else local
+            new_local = with_updated_selection(base_local, reset_prompt=True, terminal_look=None)
             lbl = f"{label_prefix} reset"
             desc = "Prompt colors → Palette Default"
         else:
             assert updates is not None
-            base_local = materialize_local(seed, local) if (preset != "default" or cur_eff.local_exists) else local
+            base_local = materialize_local(seed, local, effective=cur_eff) if (preset != "default" or cur_eff.local_exists or cur_eff.terminal_look) else local
             if preset is not None:
                 new_local = with_updated_selection(base_local, reset_prompt=True, prompt_updates=updates, terminal_look=None)
                 lbl = f"{label_prefix} {preset.strip().lower()}"
@@ -611,12 +650,13 @@ def set_dircolors_action(
         _assert_writable(ctx, local)
 
         if reset:
-            new_local = with_updated_selection(local, reset_dircolors=True, terminal_look=None)
+            base_local = materialize_local(seed, local, effective=cur_eff) if (not cur_eff.local_exists and cur_eff.terminal_look) else local
+            new_local = with_updated_selection(base_local, reset_dircolors=True, terminal_look=None)
             lbl = f"{label_prefix} reset"
             desc = "File colors → Classic"
         else:
             assert updates is not None
-            base_local = materialize_local(seed, local) if (preset != "default" or cur_eff.local_exists) else local
+            base_local = materialize_local(seed, local, effective=cur_eff) if (preset != "default" or cur_eff.local_exists or cur_eff.terminal_look) else local
             if preset is not None:
                 new_local = with_updated_selection(base_local, reset_dircolors=True, dircolor_updates=updates, terminal_look=None)
                 lbl = f"{label_prefix} {preset.strip().lower()}"
@@ -699,11 +739,12 @@ def set_terminal_bg_action(
         _assert_writable(ctx, local)
 
         if val == 0:
-            new_local = with_updated_selection(local, terminal_bg_shift=0, terminal_look=None)
+            base_local = materialize_local(seed, local, effective=cur_eff) if (not cur_eff.local_exists and cur_eff.terminal_look) else local
+            new_local = with_updated_selection(base_local, terminal_bg_shift=0, terminal_look=None)
             desc = "Terminal background → Palette default (0%)"
             lbl = f"{label_prefix} reset"
         else:
-            base_local = materialize_local(seed, local)
+            base_local = materialize_local(seed, local, effective=cur_eff)
             new_local = with_updated_selection(base_local, terminal_bg_shift=val, terminal_look=None)
             sign_lbl = f"{val}% darker" if val < 0 else f"+{val}% lighter"
             desc = f"Terminal background → {sign_lbl}"
@@ -777,7 +818,7 @@ def apply_terminal_action(
         elif look_id is not None:
             lk = look_cat.get(look_id)
             if lk is not None:
-                if public_only and lk.source != "repo":
+                if public_only and (lk.source != "repo" or catalog.palettes[lk.palette].source != "repo"):
                     raise ConfigError(f"terminal look {look_id!r} is private and hidden in --public mode")
                 resolved_look_id = lk.id
                 resolved_look_name = lk.name
@@ -814,7 +855,7 @@ def apply_terminal_action(
                     raise ConfigError(f"unknown dircolors category {seg!r}")
                 clean_dc[sk] = normalize_prompt_style(spec, label=f"dircolors.{sk}")
 
-        base_local = materialize_local(seed, local)
+        base_local = materialize_local(seed, local, effective=cur_eff)
         if follow_main:
             new_local = with_updated_selection(
                 base_local,
@@ -902,6 +943,8 @@ def save_look_action(
     public_only: bool = False,
 ) -> ActionOutcome:
     """Save a private Terminal Look to `~/.config/dot/looks/<id>.toml` and optionally apply it."""
+    if public_only:
+        raise ConfigError("saving private looks is disabled in --public mode")
     if not isinstance(name, str) or not name.strip():
         raise ConfigError("look name is required")
     lid = look_id.strip().lower() if isinstance(look_id, str) and look_id.strip() else slugify_look_name(name)
@@ -945,14 +988,14 @@ def save_look_action(
                 catalog=catalog,
                 results=(),
                 errors=(),
-                warnings=cur_eff.warnings,
+                warnings=tuple(_redact_text(w, catalog, public_only=public_only) for w in cur_eff.warnings),
                 hints=(),
                 attention=(),
                 failed_apps=(),
                 changed_apps=(),
             )
 
-        base_local = materialize_local(seed, local)
+        base_local = materialize_local(seed, local, effective=cur_eff)
         new_local = with_updated_selection(
             base_local,
             palette_id=saved.palette,
@@ -1002,6 +1045,8 @@ def delete_look_action(
     public_only: bool = False,
 ) -> ActionOutcome:
     """Delete a private Terminal Look from `~/.config/dot/looks/<id>.toml`."""
+    if public_only:
+        raise ConfigError("deleting private looks is disabled in --public mode")
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, seed, local, cur_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
         delete_private_look(ctx.xdg_config_home, ctx.repo_root, look_id)

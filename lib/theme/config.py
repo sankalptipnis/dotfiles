@@ -221,16 +221,15 @@ def normalize_prompt_style(spec: str, label: str = "prompt style") -> str:
 
 def resolve_prompt_token_hex(palette: Palette, token: str) -> str:
     """Resolve a prompt paint pot token to its #RRGGBB hex color in `palette`."""
-    norm = _PROMPT_TOKEN_ALIASES.get(token.replace("-", "_"), token.replace("-", "_"))
+    cleaned = token.strip().lower().replace("-", "_")
+    norm = _PROMPT_TOKEN_ALIASES.get(cleaned, cleaned)
     src = PROMPT_TOKEN_SOURCES.get(norm)
     if src is None:
         raise ConfigError(f"unknown prompt color token: {token!r}")
     table, key = src.split(":", 1)
     if table == "ansi":
         return palette.terminal_ansi[key]
-    if table == "ui":
-        return palette.ui[key]
-    return palette.syntax[key]
+    return palette.ui[key]
 
 
 # ─── Terminal Surface Overrides (`[surface]` in theme.toml / looks/*.toml) ──
@@ -277,7 +276,8 @@ def resolve_surface_colors(
     bg = adjust_terminal_bg(palette.ui["bg"], bg_shift)
 
     def _pick(slot: str) -> str:
-        tok = roles.get(slot, "default")
+        raw_tok = roles.get(slot, "default")
+        tok = raw_tok.strip().lower().replace("-", "_") if isinstance(raw_tok, str) else "default"
         if not tok or tok == "default":
             return palette.ui[slot]
         return resolve_prompt_token_hex(palette, tok)
@@ -581,10 +581,15 @@ def load_state(
         from theme.looks import load_looks
 
         look_cat = load_looks(repo_root, xdg_config_home, catalog)
+        extra_warns.extend(look_cat.warnings)
         cand = look_cat.get(seed.terminal_look)
         if cand is not None and cand.source == "repo":
             seed_look = cand
-        elif cand is None:
+        elif cand is not None:
+            extra_warns.append(
+                f"seed terminal_look '{seed.terminal_look}' is shadowed by a private look; ignoring"
+            )
+        else:
             extra_warns.append(
                 f"seed terminal_look '{seed.terminal_look}' not found; ignoring"
             )
@@ -638,9 +643,14 @@ def resolve_effective(
     else:
         main_palette = raw_main
 
-    use_seed_look = (not local_exists) and local.is_empty() and seed_look is not None
+    use_seed_look = (
+        (not local_exists)
+        and local.is_empty()
+        and seed_look is not None
+        and seed_look.palette in catalog.palettes
+    )
     local_apps = local.apps_dict()
-    if use_seed_look and seed_look.palette in catalog.palettes:
+    if use_seed_look and seed_look.palette != main_palette:
         for term_app in APP_GROUPS["terminal"]:
             if term_app not in local_apps:
                 local_apps[term_app] = seed_look.palette
@@ -943,11 +953,14 @@ def with_updated_selection(
         target_list.extend(apps)
     if app is not None and app not in target_list:
         target_list.append(app)
+    for a in target_list:
+        if a not in VALID_APP_SET:
+            raise ConfigError(f"unknown app {a!r} (valid: {', '.join(VALID_APPS)})")
 
     if t3_base is not None:
         validate_t3_base_id(t3_base, "t3_base")
         new_t3_base = t3_base
-    elif unset:
+    if unset:
         if target_list:
             for a in target_list:
                 apps_map.pop(a, None)
@@ -1154,9 +1167,19 @@ def snapshot_to_doc(entry: Mapping[str, Any]) -> tuple[SelectionDoc, bool]:
     look_val = entry.get("terminal_look")
     if not (isinstance(look_val, str) and SLUG_RE.fullmatch(look_val)):
         look_val = None
+    default_val = entry.get("default")
+    if not (isinstance(default_val, str) and SLUG_RE.fullmatch(default_val)):
+        default_val = None
+    t3_base_val = entry.get("t3_base")
+    if not (
+        isinstance(t3_base_val, str)
+        and T3_ID_RE.fullmatch(t3_base_val)
+        and t3_base_val not in RESERVED_T3_BASE_IDS
+    ):
+        t3_base_val = None
     doc = SelectionDoc(
-        default=entry.get("default") if isinstance(entry.get("default"), str) else None,
-        t3_base=entry.get("t3_base") if isinstance(entry.get("t3_base"), str) else None,
+        default=default_val,
+        t3_base=t3_base_val,
         terminal_look=look_val,
         terminal_bg_shift=shift_val,
         apps=tuple(apps),

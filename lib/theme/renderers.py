@@ -426,7 +426,7 @@ def render_zed(
 ) -> str:
     u = palette.ui
     s = palette.syntax
-    a = palette.ansi
+    a = palette.terminal_ansi
     sf = resolve_surface_colors(palette, bg_shift=terminal_bg_shift, surface_roles=surface_roles)
 
     def _syn(color: str, *, italic: bool = False, bold: bool = False) -> dict[str, Any]:
@@ -722,7 +722,7 @@ def render_vscode_theme(
     c = VSCODE_CHROME_DARK_MODERN
     u = palette.ui
     s = palette.syntax
-    a = palette.ansi
+    a = palette.terminal_ansi
     sf = resolve_surface_colors(palette, bg_shift=terminal_bg_shift, surface_roles=surface_roles)
 
     def _tc(name: str, scope: list[str], fg: str, font_style: str | None = None) -> dict[str, Any]:

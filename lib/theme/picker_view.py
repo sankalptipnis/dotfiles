@@ -6,7 +6,7 @@ import re
 import shutil
 from collections.abc import Mapping, Sequence
 
-from theme.config import VALID_APPS
+from theme.config import VALID_APPS, resolve_surface_colors
 from theme.palettes import Palette, PaletteCatalog, hex_to_rgb
 from theme.shell_specimen import CALM_SCHEME, ShellScheme, render_picker_shell_lines
 from theme.targets import LIVE_PREVIEW_APPS
@@ -216,14 +216,19 @@ def _build_terminal_preview(
     pal: Palette,
     shell_scheme: ShellScheme | None = None,
     prompt_roles: Mapping[str, str] | None = None,
+    dircolor_roles: Mapping[str, str] | None = None,
+    surface_roles: Mapping[str, str] | None = None,
+    terminal_bg_shift: int = 0,
 ) -> list[str]:
     scheme = shell_scheme or CALM_SCHEME
+    sf = resolve_surface_colors(pal, bg_shift=terminal_bg_shift, surface_roles=surface_roles)
     lines = render_picker_shell_lines(
         pal,
         scheme,
-        bg_esc=_bg(pal.ui["bg"]),
-        fg_esc=_fg(pal.ui["fg"]),
+        bg_esc=_bg(sf["bg"]),
+        fg_esc=_fg(sf["fg"]),
         prompt_roles=prompt_roles,
+        dircolor_roles=dircolor_roles,
     )
     return [f" {ln}" for ln in lines]
 
@@ -468,6 +473,9 @@ def _build_right_preview(
     height: int,
     shell_scheme: ShellScheme | None = None,
     prompt_roles: Mapping[str, str] | None = None,
+    dircolor_roles: Mapping[str, str] | None = None,
+    surface_roles: Mapping[str, str] | None = None,
+    terminal_bg_shift: int = 0,
 ) -> list[str]:
     u = pal.ui
     s = pal.syntax
@@ -478,7 +486,14 @@ def _build_right_preview(
 
     py_lines = _build_python_preview(pal, inner_w)
     diff_lines = _build_diff_preview(pal, inner_w)
-    term_lines = _build_terminal_preview(pal, shell_scheme, prompt_roles)
+    term_lines = _build_terminal_preview(
+        pal,
+        shell_scheme,
+        prompt_roles,
+        dircolor_roles=dircolor_roles,
+        surface_roles=surface_roles,
+        terminal_bg_shift=terminal_bg_shift,
+    )
 
     include_term = height >= 26
     include_diff = height >= 16
@@ -723,6 +738,9 @@ def render_picker_frame(
     size: tuple[int, int] | None = None,
     shell_scheme: ShellScheme | None = None,
     prompt_roles: Mapping[str, str] | None = None,
+    dircolor_roles: Mapping[str, str] | None = None,
+    surface_roles: Mapping[str, str] | None = None,
+    terminal_bg_shift: int = 0,
 ) -> str:
     tab_app = TABS[tab_idx]
     staged = staged_tabs or {}
@@ -797,6 +815,9 @@ def render_picker_frame(
             height=body_h,
             shell_scheme=shell_scheme,
             prompt_roles=prompt_roles,
+            dircolor_roles=dircolor_roles,
+            surface_roles=surface_roles,
+            terminal_bg_shift=terminal_bg_shift,
         )
         sep = f"{_bg(u['bg_chrome'])}{_fg(u['border'])}│{_RESET}"
         for lr, rr in zip(left_rows, right_rows):
@@ -825,6 +846,9 @@ def render_picker_frame(
                 height=bot_h,
                 shell_scheme=shell_scheme,
                 prompt_roles=prompt_roles,
+                dircolor_roles=dircolor_roles,
+                surface_roles=surface_roles,
+                terminal_bg_shift=terminal_bg_shift,
             )
         )
     else:

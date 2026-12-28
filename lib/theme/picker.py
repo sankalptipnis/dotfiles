@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from theme.config import (
+    APP_GROUPS,
     UNMANAGED_VALUE,
     VALID_APPS,
     ConfigError,
@@ -26,6 +27,7 @@ from theme.config import (
     materialize_local,
     push_history,
     resolve_effective,
+    resolve_surface_colors,
     save_local_config,
     with_updated_selection,
 )
@@ -105,15 +107,22 @@ def detect_osc_mode(env: Mapping[str, str], targeted_apps: Iterable[str]) -> str
     return "shell" if "shell" in app_set else "none"
 
 
-def build_osc_palette_seq(palette: Palette, mode: str) -> str:
+def build_osc_palette_seq(
+    palette: Palette,
+    mode: str,
+    *,
+    terminal_bg_shift: int = 0,
+    surface_roles: Mapping[str, str] | None = None,
+) -> str:
     if mode == "none":
         return ""
     ansi = palette.terminal_ansi
     parts = [f"\x1b]4;{i};{ansi[f'c{i}']}\x07" for i in range(16)]
     if mode == "ghostty":
-        parts.append(f"\x1b]10;{palette.ui['fg']}\x07")
-        parts.append(f"\x1b]11;{palette.ui['bg']}\x07")
-        parts.append(f"\x1b]12;{palette.ui['cursor']}\x07")
+        sf = resolve_surface_colors(palette, bg_shift=terminal_bg_shift, surface_roles=surface_roles)
+        parts.append(f"\x1b]10;{sf['fg']}\x07")
+        parts.append(f"\x1b]11;{sf['bg']}\x07")
+        parts.append(f"\x1b]12;{sf['cursor']}\x07")
     return "".join(parts)
 
 
@@ -250,7 +259,12 @@ class PreviewTransaction:
             pal = catalog.palettes[pid]
             try:
                 artifacts, _detail, _warns = render_preview_artifacts(
-                    self.ctx, app, pal, effective.t3_base, terminal_bg_shift=effective.terminal_bg_shift
+                    self.ctx,
+                    app,
+                    pal,
+                    effective.t3_base,
+                    terminal_bg_shift=effective.terminal_bg_shift,
+                    surface_roles=effective.surface_roles,
                 )
             except (RenderError, ThemeIOError, ValueError, OSError) as exc:
                 errors.append(f"{app} preview unavailable: {exc}")
@@ -512,7 +526,10 @@ def run_picker(
         error_msg: str | None = None
         notice_msg: str | None = None
         live_shell_scheme = load_live_shell_scheme(ctx.repo_root)
-        cur_tab_unmanaged = False
+        init_tab_app = TABS[tab_idx]
+        cur_tab_unmanaged = bool(
+            init_tab_app is not None and initial_eff.exceptions.get(init_tab_app) == UNMANAGED_VALUE
+        )
         pending_preview_at: float | None = None
         osc_touched = False
         last_osc_mode = "none"
@@ -527,13 +544,31 @@ def run_picker(
             t_app = TABS[t_idx]
             chosen = _items_for_tab(ordered_ids, t_app)[cur_pos]
             if t_app is None:
-                cand_local = with_updated_selection(base_local, palette_id=chosen)
-                target_apps = base_eff.following_apps()
+                following = base_eff.following_apps()
+                clear_look = any(a in APP_GROUPS["terminal"] for a in following) and chosen != base_eff.main_palette
+                cand_local = with_updated_selection(
+                    base_local,
+                    palette_id=chosen,
+                    terminal_look=None if clear_look else base_local.terminal_look,
+                )
+                target_apps = following
             elif chosen == FOLLOW_MAIN_ROW:
-                cand_local = with_updated_selection(base_local, app=t_app, unset=True)
+                clear_look = t_app in APP_GROUPS["terminal"] and t_app in base_eff.exceptions
+                cand_local = with_updated_selection(
+                    base_local,
+                    app=t_app,
+                    unset=True,
+                    terminal_look=None if clear_look else base_local.terminal_look,
+                )
                 target_apps = (t_app,)
             else:
-                cand_local = with_updated_selection(base_local, palette_id=chosen, app=t_app)
+                clear_look = t_app in APP_GROUPS["terminal"] and chosen != base_eff.per_app[t_app]
+                cand_local = with_updated_selection(
+                    base_local,
+                    palette_id=chosen,
+                    app=t_app,
+                    terminal_look=None if clear_look else base_local.terminal_look,
+                )
                 target_apps = (t_app,)
             return cand_local, target_apps
 
@@ -562,7 +597,15 @@ def run_picker(
                 draft_pid = draft_eff.per_app[term_mode]
                 if draft_pid != initial_eff.per_app[term_mode] and draft_pid in catalog.palettes:
                     osc_pal = catalog.palettes[draft_pid]
-                    _safe_write_tty(out_stream, build_osc_palette_seq(osc_pal, term_mode))
+                    _safe_write_tty(
+                        out_stream,
+                        build_osc_palette_seq(
+                            osc_pal,
+                            term_mode,
+                            terminal_bg_shift=draft_eff.terminal_bg_shift,
+                            surface_roles=draft_eff.surface_roles,
+                        ),
+                    )
                     osc_touched = True
                     last_osc_mode = term_mode
                 elif osc_touched and last_osc_mode != "none":
@@ -588,7 +631,15 @@ def run_picker(
             cur_osc = detect_osc_mode(env_map, target_apps)
             if cur_osc != "none" and cand_eff.per_app[cur_osc] in catalog.palettes:
                 osc_pal = catalog.palettes[cand_eff.per_app[cur_osc]]
-                _safe_write_tty(out_stream, build_osc_palette_seq(osc_pal, cur_osc))
+                _safe_write_tty(
+                    out_stream,
+                    build_osc_palette_seq(
+                        osc_pal,
+                        cur_osc,
+                        terminal_bg_shift=cand_eff.terminal_bg_shift,
+                        surface_roles=cand_eff.surface_roles,
+                    ),
+                )
                 osc_touched = True
                 last_osc_mode = cur_osc
 
@@ -673,6 +724,9 @@ def run_picker(
                     error_msg=error_msg or malformed_msg,
                     shell_scheme=live_shell_scheme,
                     prompt_roles=draft_eff.prompt_roles,
+                    dircolor_roles=draft_eff.dircolor_roles,
+                    surface_roles=draft_eff.surface_roles,
+                    terminal_bg_shift=draft_eff.terminal_bg_shift,
                 )
                 _safe_write_tty(out_stream, frame)
 
@@ -905,10 +959,13 @@ def run_picker(
             and sh_res.status == "applied"
             and t3_res is not None
             and t3_res.status == "applied"
-            and "Shell (apply_palette)" not in sh_res.hints
+            and "Shell (auto-syncs on next prompt or apply_palette)" not in sh_res.hints
         ):
             idx = results.index(sh_res)
-            results[idx] = replace(sh_res, hints=sh_res.hints + ("Shell (apply_palette)",))
+            results[idx] = replace(
+                sh_res,
+                hints=sh_res.hints + ("Shell (auto-syncs on next prompt or apply_palette)",),
+            )
 
         # Reconcile terminal OSC to the effective committed terminal palette
         final_osc = detect_osc_mode(env_map, apply_apps)
@@ -918,7 +975,15 @@ def run_picker(
             if ghostty_res is not None and not ghostty_res.hints:
                 _safe_write_tty(out_stream, build_osc_reset_seq("ghostty"))
             elif osc_touched:
-                _safe_write_tty(out_stream, build_osc_palette_seq(eff_ghostty, "ghostty"))
+                _safe_write_tty(
+                    out_stream,
+                    build_osc_palette_seq(
+                        eff_ghostty,
+                        "ghostty",
+                        terminal_bg_shift=final_eff.terminal_bg_shift,
+                        surface_roles=final_eff.surface_roles,
+                    ),
+                )
         elif final_osc == "shell" and final_eff.per_app["shell"] in catalog.palettes:
             eff_shell = catalog.palettes[final_eff.per_app["shell"]]
             _safe_write_tty(out_stream, build_osc_palette_seq(eff_shell, "shell"))

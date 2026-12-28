@@ -224,11 +224,16 @@ class TargetContext:
 class TargetResult:
     app: str
     palette_id: str
-    status: str  # "applied" | "unchanged" | "skipped" | "error"
+    status: str  # "applied" | "unchanged" | "unmanaged" | "skipped" | "error"
     detail: str = ""
     warnings: tuple[str, ...] = ()
     hints: tuple[str, ...] = ()
     inactive_reason: str = ""
+    changed: bool = False
+
+    def __post_init__(self) -> None:
+        if self.status == "applied":
+            self.changed = True
 
 
 # ─── T3 Base Theme Resolution ────────────────────────────────────────────────
@@ -925,7 +930,9 @@ def _unlink_if_regular(path: Path, *, repo_root: Path) -> bool:
 def _unmanage_ghostty(ctx: TargetContext) -> TargetResult:
     removed = _unlink_if_regular(ctx.ghostty_theme_path, repo_root=ctx.repo_root)
     detail = f"removed {ctx.ghostty_theme_path}" if removed else "app default (unmanaged)"
-    return TargetResult(app="ghostty", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+    return TargetResult(
+        app="ghostty", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail, changed=removed
+    )
 
 
 def _unmanage_shell(ctx: TargetContext) -> TargetResult:
@@ -942,26 +949,34 @@ def _unmanage_shell(ctx: TargetContext) -> TargetResult:
         if ok
     ]
     detail = f"removed {', '.join(removed)}" if removed else "app default (unmanaged)"
-    return TargetResult(app="shell", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+    return TargetResult(
+        app="shell", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail, changed=bool(removed)
+    )
 
 
 def _unmanage_zed(ctx: TargetContext) -> TargetResult:
     removed = _unlink_if_regular(ctx.zed_theme_path, repo_root=ctx.repo_root)
     detail = f"removed {ctx.zed_theme_path}" if removed else "app default (unmanaged)"
-    return TargetResult(app="zed", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+    return TargetResult(
+        app="zed", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail, changed=removed
+    )
 
 
 def _unmanage_sublime(ctx: TargetContext) -> TargetResult:
     r1 = _unlink_if_regular(ctx.sublime_scheme_path, repo_root=ctx.repo_root)
     r2 = _unlink_if_regular(ctx.sublime_prefs_path, repo_root=ctx.repo_root)
     detail = f"removed {ctx.sublime_dot_dir} artifacts" if (r1 or r2) else "app default (unmanaged)"
-    return TargetResult(app="sublime", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+    return TargetResult(
+        app="sublime", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail, changed=bool(r1 or r2)
+    )
 
 
 def _unmanage_t3(ctx: TargetContext) -> TargetResult:
     removed = _unlink_if_regular(ctx.t3_active_path, repo_root=ctx.repo_root)
     detail = f"removed {ctx.t3_active_path}" if removed else "app default (unmanaged)"
-    return TargetResult(app="t3", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+    return TargetResult(
+        app="t3", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail, changed=removed
+    )
 
 
 def _unmanage_vscode(ctx: TargetContext) -> TargetResult:
@@ -970,6 +985,7 @@ def _unmanage_vscode(ctx: TargetContext) -> TargetResult:
         palette_id=UNMANAGED_VALUE,
         status="unmanaged",
         detail="app default (unmanaged; VS Code keeps its chosen workbench.colorTheme)",
+        changed=False,
     )
 
 
@@ -988,6 +1004,8 @@ def _unmanage_bat(ctx: TargetContext) -> TargetResult:
             ):
                 removed_any = safe_unlink(bat_paths.config_file, repo_root=ctx.repo_root) or removed_any
             if tm_removed:
+                if bat_paths.cache_dir is not None:
+                    ensure_not_under_repo(bat_paths.cache_dir, ctx.repo_root)
                 ctx.run_cmd([bat_bin, "cache", "--build"])
     if (
         ctx.delta_gitconfig_path.is_file()
@@ -996,7 +1014,9 @@ def _unmanage_bat(ctx: TargetContext) -> TargetResult:
     ):
         removed_any = safe_unlink(ctx.delta_gitconfig_path, repo_root=ctx.repo_root) or removed_any
     detail = "removed managed bat/delta theme files" if removed_any else "app default (unmanaged)"
-    return TargetResult(app="bat", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail)
+    return TargetResult(
+        app="bat", palette_id=UNMANAGED_VALUE, status="unmanaged", detail=detail, changed=removed_any
+    )
 
 
 def _bat_managed_paths(ctx: TargetContext) -> list[Path]:
@@ -1037,17 +1057,21 @@ def _probe_shell(
     prompt_roles: Mapping[str, str] | None = None,
     dircolor_roles: Mapping[str, str] | None = None,
 ) -> str:
-    st = _bytes_state(ctx.shell_palette_path, render_shell(palette).encode("utf-8"))
-    if st != "synced":
-        return st
-    ss_bytes = _render_starship_bytes(ctx, palette, prompt_roles)
-    if ss_bytes is not None:
-        st_ss = _bytes_state(ctx.starship_config_path, ss_bytes)
-        if st_ss != "synced":
-            return st_ss
-    dc_bytes = _render_dircolors_bytes(ctx, palette, dircolor_roles)
-    if dc_bytes is not None:
-        return _bytes_state(ctx.dircolors_sh_path, dc_bytes)
+    try:
+        st = _bytes_state(ctx.shell_palette_path, render_shell(palette).encode("utf-8"))
+        if st != "synced":
+            return st
+        ss_bytes = _render_starship_bytes(ctx, palette, prompt_roles)
+        if ss_bytes is not None:
+            st_ss = _bytes_state(ctx.starship_config_path, ss_bytes)
+            if st_ss != "synced":
+                return st_ss
+        dc_bytes = _render_dircolors_bytes(ctx, palette, dircolor_roles)
+        if dc_bytes is not None:
+            return _bytes_state(ctx.dircolors_sh_path, dc_bytes)
+        return "synced"
+    except (RenderError, ThemeIOError, ValueError, OSError) as exc:
+        return f"error ({exc})"
     return "synced"
 
 
@@ -1127,22 +1151,45 @@ def _probe_bat(ctx: TargetContext, palette: Palette, _t3b: str, _warns: list[str
     st = _bytes_state(bat_paths.tmtheme_path, render_tmtheme(palette))
     if st != "synced":
         return st
+    themes_bin = (bat_paths.cache_dir / "themes.bin") if bat_paths.cache_dir is not None else None
+    if themes_bin is not None:
+        try:
+            if not themes_bin.is_file() or bat_paths.tmtheme_path.stat().st_mtime > themes_bin.stat().st_mtime:
+                return "drifted (cache rebuild needed; run 'theme apply --app bat')"
+        except OSError:
+            return "drifted (cache rebuild needed; run 'theme apply --app bat')"
     bat_themes = _bat_list_themes(ctx, bat_bin)
     if bat_themes is None or "global-theme" not in bat_themes:
         return "drifted (cache rebuild needed; run 'theme apply --app bat')"
     if not bat_paths.config_file.exists() and not bat_paths.config_file.is_symlink():
         return "missing (bat config; run 'theme apply --app bat')"
+    if bat_paths.config_file.is_file() and not bat_paths.config_file.is_symlink():
+        expected_cfg = f'{BAT_MANAGED_HEADER}\n--theme="global-theme"\n'
+        cur_cfg = bat_paths.config_file.read_text(encoding="utf-8", errors="replace")
+        if cur_cfg.startswith(BAT_MANAGED_HEADER) and cur_cfg != expected_cfg:
+            return "drifted (bat config; run 'theme apply --app bat')"
+    delta_bin = _find_delta(ctx)
+    if delta_bin:
+        delta_themes = _delta_list_themes(ctx, delta_bin)
+        if delta_themes is not None and "global-theme" in delta_themes:
+            expected_delta = (
+                f"{BAT_MANAGED_HEADER}\n"
+                "[delta]\n"
+                "\tsyntax-theme = global-theme\n"
+                "\tdark = true\n"
+            )
+            if not ctx.delta_gitconfig_path.exists() and not ctx.delta_gitconfig_path.is_symlink():
+                return "missing (delta.gitconfig; run 'theme apply --app bat')"
+            if ctx.delta_gitconfig_path.is_file() and not ctx.delta_gitconfig_path.is_symlink():
+                cur_delta = ctx.delta_gitconfig_path.read_text(encoding="utf-8", errors="replace")
+                if cur_delta.startswith(BAT_MANAGED_HEADER) and cur_delta != expected_delta:
+                    return "drifted (delta.gitconfig; run 'theme apply --app bat')"
     return "synced"
 
 
-def _vscode_managed_paths(ctx: TargetContext) -> list[Path]:
-    code_bin = _find_vscode(ctx)
-    if not code_bin:
-        return []
-    ext_dir = _locate_vscode_ext_dir(ctx, code_bin)
-    if ext_dir is None:
-        return [ctx.home / ".vscode" / "extensions" / f"{VSCODE_EXTENSION_ID}-<vsix>" / "themes" / "global-theme.json"]
-    return [ext_dir / "themes" / "global-theme.json"]
+def _vscode_managed_paths(_ctx: TargetContext) -> list[Path]:
+    # `_unmanage_vscode` leaves the local VSIX extension intact so VS Code keeps its chosen workbench.colorTheme.
+    return []
 
 
 TARGET_REGISTRY: dict[str, TargetAdapter] = {
@@ -1330,7 +1377,7 @@ def apply_effective(
             )
         )
 
-    if any(r.app in ("shell", "ghostty", "t3") and r.status in ("applied", "unmanaged") for r in results):
+    if any(r.app in ("shell", "ghostty", "t3") and r.changed for r in results):
         bump_theme_generation(ctx)
 
     # T3's live reload of global-theme.json resets its embedded terminal ANSI colors ~100ms later
@@ -1393,16 +1440,24 @@ def plan_target_diffs(
         pid = effective.per_app[app]
         if pid == UNMANAGED_VALUE:
             existing = [p for p in adapter.managed_paths(ctx) if p.is_file() and not p.is_symlink()]
-            if not existing:
+            bat_header_gated: set[Path] = set()
+            if app == "bat":
+                bat_header_gated.add(ctx.delta_gitconfig_path)
+                bat_bin = _find_bat(ctx)
+                if bat_bin:
+                    bp, _e = resolve_bat_paths(ctx, bat_bin)
+                    if bp is not None:
+                        bat_header_gated.add(bp.config_file)
+            removable = [
+                p
+                for p in existing
+                if p not in bat_header_gated
+                or p.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER)
+            ]
+            if not removable:
                 items.append(DiffItem(app=app, palette_id=pid, action="unchanged", detail="already unmanaged"))
             else:
-                for p in existing:
-                    if (
-                        app == "bat"
-                        and p.name in ("config", "delta.gitconfig")
-                        and not p.read_text(encoding="utf-8", errors="replace").startswith(BAT_MANAGED_HEADER)
-                    ):
-                        continue
+                for p in removable:
                     items.append(DiffItem(app=app, palette_id=pid, action="remove", path=p, detail="unmanage"))
             continue
 
@@ -1424,13 +1479,17 @@ def plan_target_diffs(
                 )
             ]
         elif app == "shell":
-            pairs = [(ctx.shell_palette_path, render_shell(pal).encode("utf-8"))]
-            ss_bytes = _render_starship_bytes(ctx, pal, effective.prompt_roles)
-            if ss_bytes is not None:
-                pairs.append((ctx.starship_config_path, ss_bytes))
-            dc_bytes = _render_dircolors_bytes(ctx, pal, effective.dircolor_roles)
-            if dc_bytes is not None:
-                pairs.append((ctx.dircolors_sh_path, dc_bytes))
+            try:
+                pairs = [(ctx.shell_palette_path, render_shell(pal).encode("utf-8"))]
+                ss_bytes = _render_starship_bytes(ctx, pal, effective.prompt_roles)
+                if ss_bytes is not None:
+                    pairs.append((ctx.starship_config_path, ss_bytes))
+                dc_bytes = _render_dircolors_bytes(ctx, pal, effective.dircolor_roles)
+                if dc_bytes is not None:
+                    pairs.append((ctx.dircolors_sh_path, dc_bytes))
+            except (OSError, ThemeIOError, RenderError, ValueError, TypeError) as exc:
+                items.append(DiffItem(app=app, palette_id=pid, action="error", detail=str(exc)))
+                continue
         elif app in ("zed", "sublime", "t3"):
             try:
                 pairs, _det, _w = render_preview_artifacts(

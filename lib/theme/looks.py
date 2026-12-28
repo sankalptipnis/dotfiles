@@ -178,7 +178,7 @@ def _parse_look_file(
         raise ConfigError(f"{path}: [meta].description must be a string")
     if not isinstance(palette_id, str) or palette_id not in palette_catalog.palettes:
         raise ConfigError(f"{path}: [meta].palette {palette_id!r} not found in catalog")
-    if source == "repo" and palette_catalog.palettes[palette_id].source != "repo":
+    if source == "repo" and not palette_catalog.is_repo_shared_eligible(palette_id):
         raise ConfigError(f"{path}: built-in look cannot reference private palette {palette_id!r}")
     bg_shift = validate_terminal_bg_shift(bg_shift_raw, label=f"{path}: [meta].bg_shift")
 
