@@ -470,13 +470,21 @@ class TargetsAndCLITests(unittest.TestCase):
             self.assertNotIn("players", zed)
             self.assertIn("players", zed["themes"][0]["style"])
 
+            from theme.renderers import VSCODE_CHROME_DARK_MODERN
+
             vsc = json.loads(render_vscode_theme(pal))
             self.assertTrue(vsc["semanticHighlighting"])
             self.assertEqual(vsc["semanticTokenColors"]["function"], pal.syntax["function"])
             self.assertEqual(vsc["semanticTokenColors"]["variable"], pal.syntax["variable"])
-            self.assertEqual(vsc["colors"]["statusBar.noFolderBackground"], pal.ui["bg_chrome"])
-            self.assertEqual(vsc["colors"]["statusBar.debuggingBackground"], pal.ui["accent"])
-            self.assertEqual(vsc["colors"]["titleBar.inactiveBackground"], pal.ui["bg_chrome"])
+            # Workbench chrome + accent stay locked to Dark Modern; editor + active tab follow palette
+            self.assertEqual(vsc["colors"]["editor.background"], pal.ui["bg"])
+            self.assertEqual(vsc["colors"]["tab.activeBackground"], pal.ui["bg"])
+            self.assertEqual(vsc["colors"]["sideBar.background"], VSCODE_CHROME_DARK_MODERN["bg_chrome"])
+            self.assertEqual(vsc["colors"]["statusBar.noFolderBackground"], VSCODE_CHROME_DARK_MODERN["bg_chrome"])
+            self.assertEqual(vsc["colors"]["statusBar.debuggingBackground"], VSCODE_CHROME_DARK_MODERN["accent"])
+            self.assertEqual(vsc["colors"]["focusBorder"], VSCODE_CHROME_DARK_MODERN["accent"])
+            self.assertEqual(vsc["colors"]["button.background"], VSCODE_CHROME_DARK_MODERN["accent"])
+            self.assertEqual(vsc["colors"]["titleBar.inactiveBackground"], VSCODE_CHROME_DARK_MODERN["bg_chrome"])
             self.assertEqual(zed["themes"][0]["name"], "Global Theme")
 
             sub_scheme = json.loads(render_sublime_scheme(pal))
