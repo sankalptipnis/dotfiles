@@ -36,6 +36,7 @@ from theme.actions import (
 )
 from theme.config import VALID_APPS, ConfigError, load_state
 from theme.gallery import _open_in_browser, load_gallery_tokens, render_gallery_html
+from theme.looks import slugify_look_name
 from theme.io_safety import ThemeIOError, ThemeLockError
 from theme.output import BOLD, CYAN, DIM, GREEN, YELLOW, print_warnings, style
 from theme.palettes import PaletteError
@@ -459,10 +460,12 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         raise ConfigError("'prompt' must be an object of strings")
                     if dc_raw is not None and (not isinstance(dc_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in dc_raw.items())):
                         raise ConfigError("'dircolors' must be an object of strings")
+                    raw_id = body.get("id") if isinstance(body.get("id"), str) and body.get("id").strip() else None
+                    saved_id = raw_id.strip().lower() if raw_id else slugify_look_name(name)
                     outcome = save_look_action(
                         ctx,
                         name=name,
-                        look_id=body.get("id") if isinstance(body.get("id"), str) else None,
+                        look_id=raw_id,
                         palette_id=str(pal_raw).strip() if isinstance(pal_raw, str) and pal_raw.strip() else None,
                         bg_shift=body.get("bgShift") if body.get("bgShift") is not None else None,
                         surface_roles=sf_raw,
@@ -472,10 +475,10 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         apply_now=body.get("apply", True) is not False,
                         public_only=self.server.public_only,
                     )
-                    self._send_json(
-                        HTTPStatus.OK,
-                        _outcome_json(ctx, outcome, public_only=self.server.public_only),
-                    )
+                    resp_payload = _outcome_json(ctx, outcome, public_only=self.server.public_only)
+                    if not self.server.public_only:
+                        resp_payload["savedLookId"] = saved_id
+                    self._send_json(HTTPStatus.OK, resp_payload)
                 except (ValueError, ConfigError, PaletteError, ThemeIOError, ThemeLockError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return

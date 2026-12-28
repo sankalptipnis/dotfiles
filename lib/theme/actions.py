@@ -130,6 +130,12 @@ def build_state_payload(
         if lk_obj is None or lk_obj.source != "repo":
             active_look = "(private)"
 
+    hist_entries = peek_history(ctx.xdg_state_home)
+    last_undo = ""
+    if hist_entries and not public_only:
+        raw_lbl = str(hist_entries[-1].get("label") or "").strip()
+        last_undo = _redact_text(raw_lbl, catalog, public_only=public_only)
+
     return {
         "main": _redact_id(effective.main_palette, catalog, public_only=public_only),
         "exceptions": exceptions_safe,
@@ -138,7 +144,8 @@ def build_state_payload(
         "installed": installed,
         "inactive": inactive,
         "osName": ctx.os_name,
-        "historyCount": len(peek_history(ctx.xdg_state_home)),
+        "historyCount": len(hist_entries),
+        "lastUndoLabel": last_undo,
         "localMalformed": effective.local_malformed,
         "surface": dict(effective.surface_roles),
         "surfaceOverrides": dict(effective.surface_overrides),

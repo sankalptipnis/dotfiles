@@ -3048,8 +3048,26 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                     token,
                 )
                 self.assertEqual(st_s, 200)
+                self.assertEqual(j_s["savedLookId"], "green-classic")
                 self.assertEqual(j_s["state"]["terminalLook"], "green-classic")
                 self.assertIn("green-classic", [l["id"] for l in j_s["state"]["looks"]])
+
+                # Save-only (apply: false) saves the Look without changing active live terminal
+                st_so, j_so = _post(
+                    "/api/looks/save",
+                    {
+                        "name": "Draft Only",
+                        "palette": "dracula",
+                        "bgShift": -25,
+                        "apply": False,
+                    },
+                    token,
+                )
+                self.assertEqual(st_so, 200)
+                self.assertEqual(j_so["savedLookId"], "draft-only")
+                self.assertIn("draft-only", [l["id"] for l in j_so["state"]["looks"]])
+                self.assertEqual(j_so["state"]["terminalLook"], "green-classic")
+                self.assertEqual(j_so["state"]["terminalBgShift"], 15)
 
                 # Refusing to delete built-in repo look
                 st_del_repo, _ = _post("/api/looks/delete", {"id": "classic"}, token)
