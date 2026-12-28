@@ -3089,14 +3089,87 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             for cat, spec in roles.items():
                 self.assertEqual(normalize_prompt_style(spec, f"{pid}.{cat}"), spec)
 
-        # Rendered gallery HTML carries the expandable Look tree & Overview/Import contracts
+        # Rendered gallery HTML carries the expandable Look tree & Overview/Import/Surface contracts
         from theme.config import load_state
         from theme.gallery import load_gallery_tokens
 
         cat, _seed, _local, eff = load_state(REPO_ROOT, Path("/nonexistent-xdg"))
         html = render_gallery_html(cat, eff, load_gallery_tokens(REPO_ROOT), initial_theme="classic")
-        for marker in ("btn-new-look", "look-tree-children", "overview-grid", "import-btn"):
+        for marker in ("btn-new-look", "look-tree-children", "overview-grid", "import-btn", "surface-slots-grid"):
             self.assertIn(marker, html)
+
+    def test_terminal_surface_overrides_across_renderers_looks_and_undo(self) -> None:
+        from theme.actions import apply_terminal_action, save_look_action, undo_theme_action
+        from theme.config import load_state, resolve_surface_colors
+        from theme.renderers import render_ghostty, render_t3, render_vscode_theme, render_zed
+
+        cat = load_catalog(REPO_ROOT, Path("/nonexistent-xdg"))
+        pal = cat.palettes["dracula"]
+        surf = {"fg": "bright_white", "cursor": "red", "selection": "magenta"}
+        sf = resolve_surface_colors(pal, bg_shift=-50, surface_roles=surf)
+        self.assertEqual(sf["fg"], pal.terminal_ansi["c15"])
+        self.assertEqual(sf["cursor"], pal.terminal_ansi["c1"])
+        self.assertEqual(sf["selection"], pal.terminal_ansi["c5"])
+
+        # Ghostty applies all 4 surface slots
+        gh = render_ghostty(pal, terminal_bg_shift=-50, surface_roles=surf)
+        self.assertIn(f"background = {sf['bg']}", gh)
+        self.assertIn(f"foreground = {sf['fg']}", gh)
+        self.assertIn(f"cursor-color = {sf['cursor']}", gh)
+        self.assertIn(f"selection-background = {sf['selection']}", gh)
+
+        # VS Code applies terminal surface slots without mutating editor slots
+        vs = json.loads(render_vscode_theme(pal, terminal_bg_shift=-50, surface_roles=surf))
+        self.assertEqual(vs["colors"]["terminal.background"], sf["bg"])
+        self.assertEqual(vs["colors"]["terminal.foreground"], sf["fg"])
+        self.assertEqual(vs["colors"]["terminalCursor.foreground"], sf["cursor"])
+        self.assertEqual(vs["colors"]["terminal.selectionBackground"], sf["selection"])
+        self.assertEqual(vs["colors"]["editor.background"], pal.ui["bg"])
+        self.assertEqual(vs["colors"]["editorCursor.foreground"], pal.ui["cursor"])
+
+        # Zed applies terminal bg & fg without mutating editor bg
+        zd = json.loads(render_zed(pal, terminal_bg_shift=-50, surface_roles=surf))
+        zstyle = zd["themes"][0]["style"]
+        self.assertEqual(zstyle["terminal.background"], sf["bg"])
+        self.assertEqual(zstyle["terminal.foreground"], sf["fg"])
+        self.assertEqual(zstyle["editor.background"], pal.ui["bg"])
+
+        # T3 applies terminal surface slots without mutating codeBackground
+        t3_str, _w = render_t3(pal, {"appearance": "dark", "colors": {"canvas": "#191919"}}, "base1", terminal_bg_shift=-50, surface_roles=surf)
+        t3 = json.loads(t3_str)
+        self.assertEqual(t3["colors"]["terminalBackground"], sf["bg"])
+        self.assertEqual(t3["colors"]["terminalForeground"], sf["fg"])
+        self.assertEqual(t3["colors"]["terminalCursor"], sf["cursor"])
+        self.assertEqual(t3["colors"]["terminalSelection"], sf["selection"])
+        self.assertEqual(t3["colors"]["codeBackground"], pal.ui["bg"])
+
+        # Round-trip save look -> switch look -> undo restores [surface]
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            (repo / "themes" / "looks").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / "themes" / "looks" / "classic.toml", repo / "themes" / "looks" / "classic.toml")
+            ctx.which = lambda name, _dirs=(): "/usr/bin/ghostty" if name == "ghostty" else None
+
+            out = save_look_action(
+                ctx,
+                name="Dracula Crimson",
+                palette_id="dracula",
+                bg_shift=-50,
+                surface_roles=surf,
+                apply_now=True,
+            )
+            self.assertTrue(out.ok)
+            self.assertEqual(out.effective.surface_roles["cursor"], "red")
+            self.assertEqual(out.effective.surface_roles["selection"], "magenta")
+
+            apply_terminal_action(ctx, look_id="classic")
+            _, _, _, eff_c = load_state(ctx.repo_root, ctx.xdg_config_home)
+            self.assertEqual(eff_c.surface_roles["cursor"], "default")
+
+            undo_theme_action(ctx)
+            _, _, _, eff_u = load_state(ctx.repo_root, ctx.xdg_config_home)
+            self.assertEqual(eff_u.surface_roles["cursor"], "red")
+            self.assertEqual(eff_u.surface_roles["fg"], "bright_white")
 
 
 if __name__ == "__main__":

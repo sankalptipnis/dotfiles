@@ -979,10 +979,37 @@ details.prompt-card > summary.prompt-summary:hover .prompt-chevron { color: var(
 }
 .overview-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
-@media (max-width: 900px) { .overview-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1180px) { .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .overview-grid { grid-template-columns: 1fr; } }
+.surface-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 960px) { .surface-slots-grid { grid-template-columns: 1fr; } }
+.surface-slot-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--chrome);
+  border: 1px solid var(--border);
+}
+.surface-slot-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.surface-slot-sub {
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+}
 .ov-card {
   display: flex;
   flex-direction: column;

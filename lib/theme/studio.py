@@ -410,8 +410,11 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                     pal_raw = body.get("palette")
                     look_raw = body.get("lookId")
                     bg_raw = body.get("bgShift")
+                    sf_raw = body.get("surface")
                     pr_raw = body.get("prompt")
                     dc_raw = body.get("dircolors")
+                    if sf_raw is not None and (not isinstance(sf_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in sf_raw.items())):
+                        raise ConfigError("'surface' must be an object mapping slot to color token")
                     if pr_raw is not None and (not isinstance(pr_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in pr_raw.items())):
                         raise ConfigError("'prompt' must be an object mapping segment to style string")
                     if dc_raw is not None and (not isinstance(dc_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in dc_raw.items())):
@@ -420,6 +423,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         ctx,
                         palette_id=str(pal_raw).strip() if isinstance(pal_raw, str) and pal_raw.strip() else None,
                         bg_shift=bg_raw if bg_raw is not None else None,
+                        surface_roles=sf_raw,
                         prompt_roles=pr_raw,
                         dircolor_roles=dc_raw,
                         look_id=str(look_raw).strip() if isinstance(look_raw, str) and look_raw.strip() else None,
@@ -446,8 +450,11 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                     if not isinstance(name, str) or not name.strip():
                         raise ConfigError("missing look 'name'")
                     pal_raw = body.get("palette")
+                    sf_raw = body.get("surface")
                     pr_raw = body.get("prompt")
                     dc_raw = body.get("dircolors")
+                    if sf_raw is not None and (not isinstance(sf_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in sf_raw.items())):
+                        raise ConfigError("'surface' must be an object of strings")
                     if pr_raw is not None and (not isinstance(pr_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in pr_raw.items())):
                         raise ConfigError("'prompt' must be an object of strings")
                     if dc_raw is not None and (not isinstance(dc_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in dc_raw.items())):
@@ -458,6 +465,7 @@ class _StudioRequestHandler(BaseHTTPRequestHandler):
                         look_id=body.get("id") if isinstance(body.get("id"), str) else None,
                         palette_id=str(pal_raw).strip() if isinstance(pal_raw, str) and pal_raw.strip() else None,
                         bg_shift=body.get("bgShift") if body.get("bgShift") is not None else None,
+                        surface_roles=sf_raw,
                         prompt_roles=pr_raw,
                         dircolor_roles=dc_raw,
                         description=str(body.get("description") or ""),

@@ -17,11 +17,14 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from theme.config import (
     DEFAULT_DIRCOLOR_ROLES,
     DEFAULT_PROMPT_ROLES,
+    DEFAULT_SURFACE_ROLES,
     DIRCOLOR_PRESETS,
     DIRCOLOR_SEGMENTS,
     PROMPT_PRESETS,
     PROMPT_SEGMENTS,
     PROMPT_TOKENS,
+    SURFACE_PRESETS,
+    SURFACE_SEGMENTS,
     EffectiveSelection,
     load_state,
     resolve_prompt_token_hex,
@@ -173,6 +176,18 @@ def render_gallery_html(
         selected = palettes_data[0]["id"] if palettes_data else selected
 
     schemes = list(shell_schemes) if shell_schemes is not None else [CALM_SCHEME, BALANCED_SCHEME]
+    surface_meta = {
+        "segments": [{"id": seg_id, "label": label, "description": desc} for seg_id, label, desc in SURFACE_SEGMENTS],
+        "tokens": [{"id": "default", "label": "Theme default"}]
+        + [{"id": tid, "label": label} for tid, label, _tbl in PROMPT_TOKENS],
+        "defaults": dict(DEFAULT_SURFACE_ROLES),
+        "presets": [
+            {"id": pid, "label": label, "description": desc, "bgShift": shift, "roles": dict(roles)}
+            for pid, label, desc, shift, roles in SURFACE_PRESETS
+        ],
+        "roles": dict(effective.surface_roles),
+        "overrides": dict(effective.surface_overrides),
+    }
     prompt_meta = {
         "segments": [{"id": seg_id, "label": label} for seg_id, label in PROMPT_SEGMENTS],
         "tokens": [{"id": tid, "label": label} for tid, label, _tbl in PROMPT_TOKENS],
@@ -213,6 +228,7 @@ def render_gallery_html(
         "tokens": tokens_doc["tokens"],
         "initialTheme": selected,
         "shellSchemes": [s.to_payload() for s in schemes],
+        "surface": surface_meta,
         "prompt": prompt_meta,
         "dircolors": dircolors_meta,
         "terminalBgShift": effective.terminal_bg_shift,

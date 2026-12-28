@@ -33,7 +33,7 @@ DEFAULT_T3_BASE = "t3-clawd-custom"
 RESERVED_T3_BASE_IDS = frozenset({"global-theme", "dot-active", "system", "light", "dark"})
 
 SEED_TOP_KEYS = frozenset({"default", "t3_base"})
-LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "terminal_look", "terminal_bg_shift", "apps", "prompt", "dircolors"})
+LOCAL_TOP_KEYS = frozenset({"default", "t3_base", "terminal_look", "terminal_bg_shift", "apps", "surface", "prompt", "dircolors"})
 
 TERMINAL_BG_SHIFT_MIN = -100
 TERMINAL_BG_SHIFT_MAX = 100
@@ -307,6 +307,67 @@ def resolve_prompt_token_hex(palette: Palette, token: str) -> str:
     return palette.syntax[key]
 
 
+# ─── Terminal Surface Overrides (`[surface]` in theme.toml / looks/*.toml) ──
+
+SURFACE_SEGMENTS: Tuple[Tuple[str, str, str], ...] = (
+    ("fg", "Foreground (text)", "Plain terminal text in Ghostty, Zed, VS Code, T3"),
+    ("cursor", "Cursor", "Block/bar cursor color in Ghostty, VS Code, T3"),
+    ("selection", "Selection", "Text selection highlight in Ghostty, VS Code, T3"),
+)
+SURFACE_SEGMENT_IDS: Tuple[str, ...] = tuple(s[0] for s in SURFACE_SEGMENTS)
+SURFACE_SEGMENT_SET: FrozenSet[str] = frozenset(SURFACE_SEGMENT_IDS)
+DEFAULT_SURFACE_ROLES: Mapping[str, str] = MappingProxyType(
+    {
+        "fg": "default",
+        "cursor": "default",
+        "selection": "default",
+    }
+)
+SURFACE_PRESETS: Tuple[Tuple[str, str, str, int, Mapping[str, str]], ...] = (
+    ("default", "Default", "Theme's native background, text, cursor, and selection", 0, dict(DEFAULT_SURFACE_ROLES)),
+    ("deep", "Deep (-35%)", "35% darker background with theme's native text, cursor, and selection", -35, dict(DEFAULT_SURFACE_ROLES)),
+    ("black", "Pure Black (-100%)", "True #000000 background with theme's native text, cursor, and selection", -100, dict(DEFAULT_SURFACE_ROLES)),
+)
+
+
+def normalize_surface_token(spec: str, label: str = "surface color") -> str:
+    """Validate a terminal surface color token ('default' or any palette paint pot)."""
+    if not isinstance(spec, str) or not spec.strip():
+        raise ConfigError(f"{label} must be a non-empty string (e.g. 'default', 'accent', 'bright_white')")
+    raw = spec.strip().lower().replace("-", "_")
+    if raw == "default":
+        return "default"
+    raw = _PROMPT_TOKEN_ALIASES.get(raw, raw)
+    if raw in PROMPT_TOKEN_SOURCES:
+        return raw
+    valid = ", ".join(("default",) + tuple(PROMPT_TOKEN_SOURCES.keys()))
+    raise ConfigError(f"{label} contains unknown color {spec!r} (valid: {valid})")
+
+
+def resolve_surface_colors(
+    palette: Palette,
+    *,
+    bg_shift: int = 0,
+    surface_roles: Optional[Mapping[str, str]] = None,
+) -> Dict[str, str]:
+    """Resolve effective terminal bg, fg, cursor, and selection #RRGGBB hexes."""
+    roles = surface_roles or DEFAULT_SURFACE_ROLES
+    bg = adjust_terminal_bg(palette.ui["bg"], bg_shift)
+
+    def _pick(slot: str) -> str:
+        tok = roles.get(slot, "default")
+        if not tok or tok == "default":
+            return palette.ui[slot]
+        return resolve_prompt_token_hex(palette, tok)
+
+    return {
+        "bg": bg,
+        "fg": _pick("fg"),
+        "cursor": _pick("cursor"),
+        "selection": _pick("selection"),
+    }
+
+
 class ConfigError(ValueError):
     """Raised when theme configuration or user input is invalid."""
 
@@ -318,12 +379,16 @@ class SelectionDoc:
     terminal_look: Optional[str] = None
     terminal_bg_shift: int = 0
     apps: Tuple[Tuple[str, str], ...] = ()
+    surface: Tuple[Tuple[str, str], ...] = ()
     prompt: Tuple[Tuple[str, str], ...] = ()
     dircolors: Tuple[Tuple[str, str], ...] = ()
     malformed: bool = False
 
     def apps_dict(self) -> Dict[str, str]:
         return dict(self.apps)
+
+    def surface_dict(self) -> Dict[str, str]:
+        return dict(self.surface)
 
     def prompt_dict(self) -> Dict[str, str]:
         return dict(self.prompt)
@@ -338,6 +403,7 @@ class SelectionDoc:
             and self.terminal_look is None
             and self.terminal_bg_shift == 0
             and not self.apps
+            and not self.surface
             and not self.prompt
             and not self.dircolors
         )
@@ -357,6 +423,8 @@ class EffectiveSelection:
     local_exists: bool
     local_malformed: bool
     warnings: Tuple[str, ...]
+    surface_roles: Mapping[str, str] = DEFAULT_SURFACE_ROLES
+    surface_overrides: Mapping[str, str] = MappingProxyType({})
     prompt_roles: Mapping[str, str] = DEFAULT_PROMPT_ROLES
     prompt_overrides: Mapping[str, str] = MappingProxyType({})
     dircolor_roles: Mapping[str, str] = DEFAULT_DIRCOLOR_ROLES
@@ -494,6 +562,26 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
                 else:
                     warnings.append(f"{path}: ignoring unknown [apps] key {k!r}")
 
+    surface_entries: List[Tuple[str, str]] = []
+    if "surface" in raw:
+        sf_raw = raw["surface"]
+        if not isinstance(sf_raw, dict):
+            warnings.append(f"{path}: ignoring non-table [surface]")
+        else:
+            for k in SURFACE_SEGMENT_IDS:
+                if k not in sf_raw:
+                    continue
+                v = sf_raw[k]
+                try:
+                    norm = normalize_surface_token(v, label=f"[surface].{k}")
+                except ConfigError as exc:
+                    warnings.append(f"{path}: ignoring invalid {exc}")
+                    continue
+                if norm != DEFAULT_SURFACE_ROLES[k]:
+                    surface_entries.append((k, norm))
+            for k in sorted(set(sf_raw.keys()) - SURFACE_SEGMENT_SET):
+                warnings.append(f"{path}: ignoring unknown [surface] key {k!r}")
+
     prompt_entries: List[Tuple[str, str]] = []
     if "prompt" in raw:
         prompt_raw = raw["prompt"]
@@ -541,6 +629,7 @@ def load_local_config(path: Path) -> Tuple[SelectionDoc, List[str]]:
             terminal_look=term_look_val,
             terminal_bg_shift=term_bg_shift,
             apps=tuple(apps),
+            surface=tuple(surface_entries),
             prompt=tuple(prompt_entries),
             dircolors=tuple(dircolor_entries),
         ),
@@ -640,6 +729,14 @@ def resolve_effective(
     else:
         t3_base, t3_base_src = DEFAULT_T3_BASE, "builtin"
 
+    surface_roles = dict(DEFAULT_SURFACE_ROLES)
+    surface_overrides: Dict[str, str] = {}
+    for seg, tok_str in local.surface:
+        if seg in SURFACE_SEGMENT_SET:
+            surface_roles[seg] = tok_str
+            if tok_str != DEFAULT_SURFACE_ROLES[seg]:
+                surface_overrides[seg] = tok_str
+
     prompt_roles = dict(DEFAULT_PROMPT_ROLES)
     prompt_overrides: Dict[str, str] = {}
     for seg, style_str in local.prompt:
@@ -669,6 +766,8 @@ def resolve_effective(
         local_exists=local_exists or not local.is_empty(),
         local_malformed=local.malformed,
         warnings=tuple(warnings),
+        surface_roles=surface_roles,
+        surface_overrides=surface_overrides,
         prompt_roles=prompt_roles,
         prompt_overrides=prompt_overrides,
         dircolor_roles=dircolor_roles,
@@ -688,6 +787,7 @@ def materialize_local(seed: SelectionDoc, local: SelectionDoc) -> SelectionDoc:
         terminal_look=local.terminal_look,
         terminal_bg_shift=local.terminal_bg_shift,
         apps=local.apps,
+        surface=local.surface,
         prompt=local.prompt,
         dircolors=local.dircolors,
         malformed=local.malformed,
@@ -738,6 +838,19 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
             lines.append("")
             lines.append("[apps]")
             for k, v in all_apps:
+                lines.append(f'{k} = "{v}"')
+
+        surface_known = doc.surface_dict()
+        surface_rows: List[Tuple[str, str]] = []
+        for seg in SURFACE_SEGMENT_IDS:
+            if seg in surface_known:
+                norm = normalize_surface_token(surface_known[seg], label=f"surface.{seg}")
+                if norm != DEFAULT_SURFACE_ROLES[seg]:
+                    surface_rows.append((seg, norm))
+        if surface_rows:
+            lines.append("")
+            lines.append("[surface]")
+            for k, v in surface_rows:
                 lines.append(f'{k} = "{v}"')
 
         prompt_known = doc.prompt_dict()
@@ -816,12 +929,15 @@ def with_updated_selection(
     t3_base: Optional[str] = None,
     terminal_look: Any = _UNSET_LOOK,
     terminal_bg_shift: Optional[int] = None,
+    surface_updates: Optional[Mapping[str, str]] = None,
+    reset_surface: bool = False,
     prompt_updates: Optional[Mapping[str, str]] = None,
     reset_prompt: bool = False,
     dircolor_updates: Optional[Mapping[str, str]] = None,
     reset_dircolors: bool = False,
 ) -> SelectionDoc:
     apps_map = {} if clear_apps else doc.apps_dict()
+    surface_map = {} if reset_surface else doc.surface_dict()
     prompt_map = {} if reset_prompt else doc.prompt_dict()
     dc_map = {} if reset_dircolors else doc.dircolors_dict()
     new_default = doc.default
@@ -860,6 +976,18 @@ def with_updated_selection(
         else:
             new_default = palette_id
 
+    if surface_updates is not None:
+        for seg, raw_tok in surface_updates.items():
+            if seg not in SURFACE_SEGMENT_SET:
+                raise ConfigError(
+                    f"unknown surface key {seg!r} (valid: {', '.join(SURFACE_SEGMENT_IDS)})"
+                )
+            norm = normalize_surface_token(raw_tok, label=f"surface.{seg}")
+            if norm == DEFAULT_SURFACE_ROLES[seg]:
+                surface_map.pop(seg, None)
+            else:
+                surface_map[seg] = norm
+
     if prompt_updates is not None:
         for seg, raw_style in prompt_updates.items():
             if seg not in PROMPT_SEGMENT_SET:
@@ -885,6 +1013,11 @@ def with_updated_selection(
                 dc_map[seg] = norm
 
     ordered_apps = tuple((a, apps_map[a]) for a in VALID_APPS if a in apps_map)
+    ordered_surface = tuple(
+        (seg, surface_map[seg])
+        for seg in SURFACE_SEGMENT_IDS
+        if seg in surface_map and surface_map[seg] != DEFAULT_SURFACE_ROLES[seg]
+    )
     ordered_prompt = tuple(
         (seg, prompt_map[seg])
         for seg in PROMPT_SEGMENT_IDS
@@ -901,6 +1034,7 @@ def with_updated_selection(
         terminal_look=new_look,
         terminal_bg_shift=new_shift,
         apps=ordered_apps,
+        surface=ordered_surface,
         prompt=ordered_prompt,
         dircolors=ordered_dc,
     )
@@ -955,6 +1089,7 @@ def _doc_to_snapshot(doc: SelectionDoc, *, local_existed: bool, label: str = "")
         "terminal_look": doc.terminal_look,
         "terminal_bg_shift": doc.terminal_bg_shift,
         "apps": [[k, v] for k, v in doc.apps],
+        "surface": [[k, v] for k, v in doc.surface],
         "prompt": [[k, v] for k, v in doc.prompt],
         "dircolors": [[k, v] for k, v in doc.dircolors],
     }
@@ -974,6 +1109,23 @@ def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
                 and SLUG_RE.fullmatch(pair[1])
             ):
                 apps.append((pair[0], pair[1]))
+    surface_raw = entry.get("surface") or []
+    surface_items: List[Tuple[str, str]] = []
+    if isinstance(surface_raw, list):
+        for pair in surface_raw:
+            if (
+                isinstance(pair, (list, tuple))
+                and len(pair) == 2
+                and isinstance(pair[0], str)
+                and isinstance(pair[1], str)
+                and pair[0] in SURFACE_SEGMENT_SET
+            ):
+                try:
+                    norm = normalize_surface_token(pair[1], label=f"history.surface.{pair[0]}")
+                except ConfigError:
+                    continue
+                if norm != DEFAULT_SURFACE_ROLES[pair[0]]:
+                    surface_items.append((pair[0], norm))
     prompt_raw = entry.get("prompt") or []
     prompt_items: List[Tuple[str, str]] = []
     if isinstance(prompt_raw, list):
@@ -1023,6 +1175,7 @@ def snapshot_to_doc(entry: Mapping[str, Any]) -> Tuple[SelectionDoc, bool]:
         terminal_look=look_val,
         terminal_bg_shift=shift_val,
         apps=tuple(apps),
+        surface=tuple(surface_items),
         prompt=tuple(prompt_items),
         dircolors=tuple(dc_items),
     )
@@ -1063,6 +1216,7 @@ def push_history(
             and top.get("terminal_look") == snap["terminal_look"]
             and (top.get("terminal_bg_shift") or 0) == snap["terminal_bg_shift"]
             and top.get("apps") == snap["apps"]
+            and (top.get("surface") or []) == snap["surface"]
             and (top.get("prompt") or []) == snap["prompt"]
             and (top.get("dircolors") or []) == snap["dircolors"]
         ):

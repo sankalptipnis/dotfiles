@@ -425,10 +425,13 @@ def render_preview_artifacts(
     t3_base: str = DEFAULT_T3_BASE,
     *,
     terminal_bg_shift: int = 0,
+    surface_roles: Optional[Mapping[str, str]] = None,
 ) -> Tuple[List[Tuple[Path, bytes]], str, List[str]]:
     """Return `(file_writes, detail_str, warnings)` for live-preview targets (`zed`, `sublime`, `t3`)."""
     if app == "zed":
-        data = render_zed(palette, terminal_bg_shift=terminal_bg_shift).encode("utf-8")
+        data = render_zed(
+            palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
+        ).encode("utf-8")
         return [(ctx.zed_theme_path, data)], str(ctx.zed_theme_path), []
     if app == "sublime":
         # Write color scheme first, then package Preferences referencing it
@@ -440,7 +443,13 @@ def render_preview_artifacts(
         ], str(ctx.sublime_scheme_path), []
     if app == "t3":
         resolved_id, base_data, _origin, warns = resolve_t3_base(ctx, t3_base, palette)
-        rendered, rwarns = render_t3(palette, base_data, resolved_id, terminal_bg_shift=terminal_bg_shift)
+        rendered, rwarns = render_t3(
+            palette,
+            base_data,
+            resolved_id,
+            terminal_bg_shift=terminal_bg_shift,
+            surface_roles=surface_roles,
+        )
         warns.extend(rwarns)
         return [(ctx.t3_active_path, rendered.encode("utf-8"))], f"{ctx.t3_active_path} (base: {resolved_id})", warns
     raise ValueError(f"unsupported preview artifact target: {app!r}")
@@ -455,10 +464,13 @@ def _apply_ghostty(
     *,
     reload_app: bool = True,
     terminal_bg_shift: int = 0,
+    surface_roles: Optional[Mapping[str, str]] = None,
 ) -> TargetResult:
     if not _is_ghostty_installed(ctx):
         return TargetResult(app="ghostty", palette_id=palette.id, status="skipped", detail="not installed")
-    content = render_ghostty(palette, terminal_bg_shift=terminal_bg_shift).encode("utf-8")
+    content = render_ghostty(
+        palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
+    ).encode("utf-8")
     changed = safe_atomic_write(ctx.ghostty_theme_path, content, repo_root=ctx.repo_root)
     hints: List[str] = []
     if reload_app and changed:
@@ -572,6 +584,7 @@ def _apply_artifact_target(
     *,
     t3_base: str = DEFAULT_T3_BASE,
     terminal_bg_shift: int = 0,
+    surface_roles: Optional[Mapping[str, str]] = None,
     include_hints: bool = True,
 ) -> TargetResult:
     installed_map = {
@@ -583,7 +596,12 @@ def _apply_artifact_target(
         return TargetResult(app=app, palette_id=palette.id, status="skipped", detail="not installed")
 
     artifacts, detail, warnings = render_preview_artifacts(
-        ctx, app, palette, t3_base, terminal_bg_shift=terminal_bg_shift
+        ctx,
+        app,
+        palette,
+        t3_base,
+        terminal_bg_shift=terminal_bg_shift,
+        surface_roles=surface_roles,
     )
     any_changed = False
     for path, data in artifacts:
@@ -662,6 +680,7 @@ def _apply_vscode(
     palette: Palette,
     *,
     terminal_bg_shift: int = 0,
+    surface_roles: Optional[Mapping[str, str]] = None,
     include_hints: bool = True,
 ) -> TargetResult:
     code_bin = _find_vscode(ctx)
@@ -674,7 +693,9 @@ def _apply_vscode(
     installed_now = False
 
     if ext_dir is None or not _vscode_manifest_matches(ext_dir, expected_pkg):
-        vsix_bytes = build_vscode_vsix(palette, terminal_bg_shift=terminal_bg_shift)
+        vsix_bytes = build_vscode_vsix(
+            palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
+        )
         fd, tmp_vsix = tempfile.mkstemp(prefix="dot-theme-", suffix=".vsix")
         try:
             with os.fdopen(fd, "wb") as fh:
@@ -714,7 +735,9 @@ def _apply_vscode(
     theme_path = ext_dir / "themes" / "global-theme.json"
     changed = safe_atomic_write(
         theme_path,
-        render_vscode_theme(palette, terminal_bg_shift=terminal_bg_shift).encode("utf-8"),
+        render_vscode_theme(
+            palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
+        ).encode("utf-8"),
         repo_root=ctx.repo_root,
     )
     inactive_reason, warnings = _detect_app_inactive(ctx, "vscode") if include_hints else ("", [])
@@ -986,12 +1009,15 @@ def _probe_ghostty(
     _t3b: str,
     _warns: List[str],
     terminal_bg_shift: int = 0,
+    surface_roles: Optional[Mapping[str, str]] = None,
 ) -> str:
     if not _is_ghostty_installed(ctx):
         return "skipped (not installed)"
     return _bytes_state(
         ctx.ghostty_theme_path,
-        render_ghostty(palette, terminal_bg_shift=terminal_bg_shift).encode("utf-8"),
+        render_ghostty(
+            palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
+        ).encode("utf-8"),
     )
 
 
@@ -1034,12 +1060,18 @@ def _probe_artifact_target(
     t3_base: str,
     warnings: List[str],
     terminal_bg_shift: int = 0,
+    surface_roles: Optional[Mapping[str, str]] = None,
 ) -> str:
     if not installed_fn(ctx):
         return "skipped (not installed)"
     try:
         artifacts, _detail, bwarns = render_preview_artifacts(
-            ctx, app, palette, t3_base, terminal_bg_shift=terminal_bg_shift
+            ctx,
+            app,
+            palette,
+            t3_base,
+            terminal_bg_shift=terminal_bg_shift,
+            surface_roles=surface_roles,
         )
         warnings.extend(bwarns)
     except (RenderError, ThemeIOError, ValueError, OSError) as exc:
@@ -1057,6 +1089,7 @@ def _probe_vscode(
     _t3b: str,
     _warns: List[str],
     terminal_bg_shift: int = 0,
+    surface_roles: Optional[Mapping[str, str]] = None,
 ) -> str:
     code_bin = _find_vscode(ctx)
     if not code_bin:
@@ -1070,7 +1103,9 @@ def _probe_vscode(
         return "drifted (manifest)"
     return _bytes_state(
         ext_dir / "themes" / "global-theme.json",
-        render_vscode_theme(palette, terminal_bg_shift=terminal_bg_shift).encode("utf-8"),
+        render_vscode_theme(
+            palette, terminal_bg_shift=terminal_bg_shift, surface_roles=surface_roles
+        ).encode("utf-8"),
     )
 
 
@@ -1192,6 +1227,7 @@ def apply_single_target(
     prompt_roles: Optional[Mapping[str, str]] = None,
     dircolor_roles: Optional[Mapping[str, str]] = None,
     terminal_bg_shift: int = 0,
+    surface_roles: Optional[Mapping[str, str]] = None,
     reload_apps: bool = True,
     include_hints: bool = True,
 ) -> TargetResult:
@@ -1200,7 +1236,13 @@ def apply_single_target(
         if adapter is None:
             raise ValueError(f"unknown app target: {app!r}")
         if app == "ghostty":
-            return _apply_ghostty(ctx, palette, reload_app=reload_apps, terminal_bg_shift=terminal_bg_shift)
+            return _apply_ghostty(
+                ctx,
+                palette,
+                reload_app=reload_apps,
+                terminal_bg_shift=terminal_bg_shift,
+                surface_roles=surface_roles,
+            )
         if app == "shell":
             return _apply_shell(
                 ctx,
@@ -1215,6 +1257,7 @@ def apply_single_target(
                 palette,
                 t3_base=t3_base,
                 terminal_bg_shift=terminal_bg_shift,
+                surface_roles=surface_roles,
                 include_hints=include_hints,
             )
         if app == "vscode":
@@ -1222,6 +1265,7 @@ def apply_single_target(
                 ctx,
                 palette,
                 terminal_bg_shift=terminal_bg_shift,
+                surface_roles=surface_roles,
                 include_hints=include_hints,
             )
         return adapter.apply_fn(ctx, palette, t3_base, reload_apps, include_hints)
@@ -1272,6 +1316,7 @@ def apply_effective(
                 prompt_roles=effective.prompt_roles,
                 dircolor_roles=effective.dircolor_roles,
                 terminal_bg_shift=effective.terminal_bg_shift,
+                surface_roles=effective.surface_roles,
                 reload_apps=reload_apps,
                 include_hints=include_hints,
             )
@@ -1360,7 +1405,11 @@ def plan_target_diffs(
             pairs = [
                 (
                     ctx.ghostty_theme_path,
-                    render_ghostty(pal, terminal_bg_shift=effective.terminal_bg_shift).encode("utf-8"),
+                    render_ghostty(
+                        pal,
+                        terminal_bg_shift=effective.terminal_bg_shift,
+                        surface_roles=effective.surface_roles,
+                    ).encode("utf-8"),
                 )
             ]
         elif app == "shell":
@@ -1374,14 +1423,26 @@ def plan_target_diffs(
         elif app in ("zed", "sublime", "t3"):
             try:
                 pairs, _det, _w = render_preview_artifacts(
-                    ctx, app, pal, effective.t3_base, terminal_bg_shift=effective.terminal_bg_shift
+                    ctx,
+                    app,
+                    pal,
+                    effective.t3_base,
+                    terminal_bg_shift=effective.terminal_bg_shift,
+                    surface_roles=effective.surface_roles,
                 )
             except Exception as exc:
                 items.append(DiffItem(app=app, palette_id=pid, action="error", detail=str(exc)))
                 continue
         else:
             st = (
-                _probe_vscode(ctx, pal, effective.t3_base, warns, terminal_bg_shift=effective.terminal_bg_shift)
+                _probe_vscode(
+                    ctx,
+                    pal,
+                    effective.t3_base,
+                    warns,
+                    terminal_bg_shift=effective.terminal_bg_shift,
+                    surface_roles=effective.surface_roles,
+                )
                 if app == "vscode"
                 else adapter.probe_state(ctx, pal, effective.t3_base, warns)
             )
@@ -1519,7 +1580,12 @@ def collect_status_diagnostics(
         pal = catalog.palettes[pid]
         if app == "ghostty":
             state = _probe_ghostty(
-                ctx, pal, effective.t3_base, warnings, terminal_bg_shift=effective.terminal_bg_shift
+                ctx,
+                pal,
+                effective.t3_base,
+                warnings,
+                terminal_bg_shift=effective.terminal_bg_shift,
+                surface_roles=effective.surface_roles,
             )
         elif app == "shell":
             state = _probe_shell(
@@ -1532,7 +1598,14 @@ def collect_status_diagnostics(
             )
         elif app == "zed":
             state = _probe_artifact_target(
-                ctx, "zed", _is_zed_installed, pal, effective.t3_base, warnings, terminal_bg_shift=effective.terminal_bg_shift
+                ctx,
+                "zed",
+                _is_zed_installed,
+                pal,
+                effective.t3_base,
+                warnings,
+                terminal_bg_shift=effective.terminal_bg_shift,
+                surface_roles=effective.surface_roles,
             )
         elif app == "t3":
             state = _probe_artifact_target(
@@ -1543,10 +1616,16 @@ def collect_status_diagnostics(
                 effective.t3_base,
                 warnings,
                 terminal_bg_shift=effective.terminal_bg_shift,
+                surface_roles=effective.surface_roles,
             )
         elif app == "vscode":
             state = _probe_vscode(
-                ctx, pal, effective.t3_base, warnings, terminal_bg_shift=effective.terminal_bg_shift
+                ctx,
+                pal,
+                effective.t3_base,
+                warnings,
+                terminal_bg_shift=effective.terminal_bg_shift,
+                surface_roles=effective.surface_roles,
             )
         else:
             state = TARGET_REGISTRY[app].probe_state(ctx, pal, effective.t3_base, warnings)

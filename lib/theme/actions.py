@@ -18,6 +18,7 @@ from theme.config import (
     PROMPT_PRESET_MAP,
     PROMPT_SEGMENT_IDS,
     PROMPT_SEGMENT_SET,
+    SURFACE_SEGMENT_SET,
     UNMANAGED_VALUE,
     VALID_APPS,
     VALID_APP_SET,
@@ -28,6 +29,7 @@ from theme.config import (
     local_config_path,
     materialize_local,
     normalize_prompt_style,
+    normalize_surface_token,
     peek_history,
     pop_history,
     push_history,
@@ -138,6 +140,8 @@ def build_state_payload(
         "osName": ctx.os_name,
         "historyCount": len(peek_history(ctx.xdg_state_home)),
         "localMalformed": effective.local_malformed,
+        "surface": dict(effective.surface_roles),
+        "surfaceOverrides": dict(effective.surface_overrides),
         "prompt": dict(effective.prompt_roles),
         "promptOverrides": dict(effective.prompt_overrides),
         "dircolors": dict(effective.dircolor_roles),
@@ -538,11 +542,14 @@ def set_prompt_action(
                 local_exists=effective.local_exists,
                 local_malformed=effective.local_malformed,
                 warnings=tuple(list(effective.warnings) + extra_warns),
+                surface_roles=effective.surface_roles,
+                surface_overrides=effective.surface_overrides,
                 prompt_roles=effective.prompt_roles,
                 prompt_overrides=effective.prompt_overrides,
                 dircolor_roles=effective.dircolor_roles,
                 dircolor_overrides=effective.dircolor_overrides,
                 terminal_bg_shift=effective.terminal_bg_shift,
+                terminal_look=effective.terminal_look,
             )
 
         return _build_outcome(
@@ -644,11 +651,14 @@ def set_dircolors_action(
                     list(effective.warnings)
                     + ["shell is currently unmanaged (App default) — re-enable shell to write ~/.config/dot/dircolors.sh"]
                 ),
+                surface_roles=effective.surface_roles,
+                surface_overrides=effective.surface_overrides,
                 prompt_roles=effective.prompt_roles,
                 prompt_overrides=effective.prompt_overrides,
                 dircolor_roles=effective.dircolor_roles,
                 dircolor_overrides=effective.dircolor_overrides,
                 terminal_bg_shift=effective.terminal_bg_shift,
+                terminal_look=effective.terminal_look,
             )
 
         return _build_outcome(
@@ -724,6 +734,7 @@ def apply_terminal_action(
     *,
     palette_id: Optional[str] = None,
     bg_shift: Optional[int] = None,
+    surface_roles: Optional[Mapping[str, str]] = None,
     prompt_roles: Optional[Mapping[str, str]] = None,
     dircolor_roles: Optional[Mapping[str, str]] = None,
     look_id: Optional[str] = None,
@@ -731,7 +742,7 @@ def apply_terminal_action(
     label_prefix: str = "terminal",
     public_only: bool = False,
 ) -> ActionOutcome:
-    """Atomically apply an entire Terminal Look (palette + bg_shift + prompt + dircolors) in one transaction."""
+    """Atomically apply an entire Terminal Look (palette + surface + prompt + dircolors) in one transaction."""
     affected_apps: Tuple[str, ...] = ("ghostty", "shell", "zed", "vscode", "t3")
 
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
@@ -749,6 +760,7 @@ def apply_terminal_action(
                 raise ConfigError(f"terminal look {look_id!r} is private and hidden in --public mode")
             palette_id = lk.palette
             bg_shift = lk.bg_shift
+            surface_roles = lk.resolved_surface()
             prompt_roles = lk.resolved_prompt()
             dircolor_roles = lk.resolved_dircolors()
             resolved_look_id = lk.id
@@ -765,6 +777,15 @@ def apply_terminal_action(
             cur_eff.terminal_bg_shift if bg_shift is None else bg_shift,
             label="bg_shift",
         )
+
+        clean_surface: Optional[Dict[str, str]] = None
+        if surface_roles is not None:
+            clean_surface = {}
+            for seg, tok in surface_roles.items():
+                sk = str(seg).strip().lower()
+                if sk not in SURFACE_SEGMENT_SET:
+                    raise ConfigError(f"unknown surface key {seg!r}")
+                clean_surface[sk] = normalize_surface_token(tok, label=f"surface.{sk}")
 
         clean_prompt: Optional[Dict[str, str]] = None
         if prompt_roles is not None:
@@ -792,6 +813,8 @@ def apply_terminal_action(
                 unset=True,
                 terminal_look=None,
                 terminal_bg_shift=shift_val,
+                reset_surface=clean_surface is not None,
+                surface_updates=clean_surface,
                 reset_prompt=clean_prompt is not None,
                 prompt_updates=clean_prompt,
                 reset_dircolors=clean_dc is not None,
@@ -811,6 +834,8 @@ def apply_terminal_action(
                 apps=("ghostty", "shell"),
                 terminal_look=resolved_look_id,
                 terminal_bg_shift=shift_val,
+                reset_surface=clean_surface is not None,
+                surface_updates=clean_surface,
                 reset_prompt=clean_prompt is not None,
                 prompt_updates=clean_prompt,
                 reset_dircolors=clean_dc is not None,
@@ -860,6 +885,7 @@ def save_look_action(
     look_id: Optional[str] = None,
     palette_id: Optional[str] = None,
     bg_shift: Optional[int] = None,
+    surface_roles: Optional[Mapping[str, str]] = None,
     prompt_roles: Optional[Mapping[str, str]] = None,
     dircolor_roles: Optional[Mapping[str, str]] = None,
     description: str = "",
@@ -884,6 +910,7 @@ def save_look_action(
             raise ConfigError(f"palette '{use_pal}' is private and hidden in --public mode")
 
         use_shift = cur_eff.terminal_bg_shift if bg_shift is None else validate_terminal_bg_shift(bg_shift)
+        use_surface = dict(cur_eff.surface_roles) if surface_roles is None else dict(surface_roles)
         use_prompt = dict(cur_eff.prompt_roles) if prompt_roles is None else dict(prompt_roles)
         use_dc = dict(cur_eff.dircolor_roles) if dircolor_roles is None else dict(dircolor_roles)
 
@@ -895,6 +922,7 @@ def save_look_action(
             name=name.strip(),
             palette_id=use_pal,
             bg_shift=use_shift,
+            surface_roles=use_surface,
             prompt_roles=use_prompt,
             dircolor_roles=use_dc,
             description=description,
@@ -922,6 +950,8 @@ def save_look_action(
             apps=("ghostty", "shell"),
             terminal_look=saved.id,
             terminal_bg_shift=saved.bg_shift,
+            reset_surface=True,
+            surface_updates=saved.resolved_surface(),
             reset_prompt=True,
             prompt_updates=saved.resolved_prompt(),
             reset_dircolors=True,
