@@ -102,6 +102,7 @@ def _box_card(
     width: int,
     palette: Palette,
     bg_outer: str,
+    bg_body: str | None = None,
 ) -> list[str]:
     u = palette.ui
     inner_w = max(4, width - 2)
@@ -109,6 +110,7 @@ def _box_card(
     rows: list[str] = []
 
     title_bg = u["bg_surface"]
+    body_bg = bg_body or u["bg"]
     gap = max(1, inner_w - _vis_len(title_left) - _vis_len(title_right) - 2)
     header_inner = f" {title_left}{' ' * gap}{title_right} "
     rows.append(_fill(f"{bdr}╭{'─' * inner_w}╮", width, bg_outer))
@@ -118,7 +120,7 @@ def _box_card(
 
     for line in body_lines:
         rows.append(
-            f"{_bg(bg_outer)}{bdr}│{_fill(line, inner_w, u['bg'])}{_bg(bg_outer)}{bdr}│{_RESET}"
+            f"{_bg(bg_outer)}{bdr}│{_fill(line, inner_w, body_bg)}{_bg(bg_outer)}{bdr}│{_RESET}"
         )
 
     rows.append(_fill(f"{bdr}╰{'─' * inner_w}╯", width, bg_outer))
@@ -533,6 +535,7 @@ def _build_right_preview(
     if include_term and len(rows) + 5 <= height:
         rows.append(_fill("", width, bg))
         term_budget = max(2, height - len(rows) - 3)
+        term_sf = resolve_surface_colors(pal, bg_shift=terminal_bg_shift, surface_roles=surface_roles)
         term_card = _box_card(
             f"{_fg(u['fg'])}{_BOLD}terminal & shell{_RESET}  {_fg(u['fg_muted'])}starship · eza · git",
             f"{_fg(u['fg_subtle'])}{(shell_scheme.label if shell_scheme else CALM_SCHEME.label)}",
@@ -540,6 +543,7 @@ def _build_right_preview(
             width=card_w,
             palette=pal,
             bg_outer=bg,
+            bg_body=term_sf["bg"],
         )
         for ln in term_card:
             rows.append(_fill(f" {ln}", width, bg))

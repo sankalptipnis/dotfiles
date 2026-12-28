@@ -101,8 +101,7 @@ def _redact_text(
     out = _re.sub(r"[^\s'\"]*/dot/(?:palettes|looks)/[^\s'\"]+", "(private-path)", text)
     tokens = list(catalog.private_ids) + [s for s in extra_secrets if s]
     for tok in sorted(set(tokens), key=len, reverse=True):
-        if tok in out:
-            out = out.replace(tok, "(private)")
+        out = _re.sub(rf"(?<![A-Za-z0-9_-]){_re.escape(tok)}(?![A-Za-z0-9_-])", "(private)", out)
     return out
 
 
@@ -318,11 +317,15 @@ def set_theme_action(
 
         base_local = materialize_local(seed, local, effective=cur_eff)
         if apps is None:
+            following = cur_eff.following_apps()
+            clears_look = clear_all_exceptions or (
+                any(a in APP_GROUPS["terminal"] for a in following) and palette_id != cur_eff.main_palette
+            )
             new_local = with_updated_selection(
                 base_local,
                 palette_id=palette_id,
                 clear_apps=clear_all_exceptions,
-                terminal_look=None if clear_all_exceptions else base_local.terminal_look,
+                terminal_look=None if clears_look else base_local.terminal_look,
             )
             safe_id = _redact_id(palette_id, catalog, public_only=public_only)
             desc = f"Main → {safe_id}" + (" (all apps)" if clear_all_exceptions else "")

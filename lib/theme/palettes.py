@@ -294,8 +294,9 @@ def _resolve_raw_docs(
     *,
     strict_ids: frozenset[str],
     target_ids: frozenset[str] | None = None,
+    pre_resolved: Mapping[str, Palette] | None = None,
 ) -> tuple[dict[str, Palette], list[str]]:
-    resolved: dict[str, Palette] = {}
+    resolved: dict[str, Palette] = dict(pre_resolved) if pre_resolved else {}
     warnings: list[str] = []
 
     def _resolve_one(pid: str, stack: list[str]) -> Palette:
@@ -359,7 +360,7 @@ def _resolve_raw_docs(
         except PaletteError as exc:
             if pid in strict_ids:
                 raise
-            warnings.append(f"skipping invalid private palette {raw_docs[pid].path.name}: {exc}")
+            warnings.append(f"skipping invalid private palette {raw_docs[pid].path}: {exc}")
 
     return resolved, warnings
 
@@ -394,12 +395,12 @@ def load_catalog(repo_root: Path, xdg_config_home: Path) -> PaletteCatalog:
     if priv_dir.is_dir():
         for path in sorted(priv_dir.glob("*.toml")):
             if path.is_symlink() or not path.is_file():
-                warnings.append(f"skipping symlink or non-regular private palette {path.name}")
+                warnings.append(f"skipping symlink or non-regular private palette {path}")
                 continue
             try:
                 doc = _parse_raw_palette_file(path, source="private")
             except PaletteError as exc:
-                warnings.append(f"skipping invalid private palette {path.name}: {exc}")
+                warnings.append(f"skipping invalid private palette {path}: {exc}")
                 continue
             priv_raw[doc.id] = doc
             priv_docs[doc.id] = doc
@@ -407,10 +408,14 @@ def load_catalog(repo_root: Path, xdg_config_home: Path) -> PaletteCatalog:
 
     all_resolved: dict[str, Palette] = dict(repo_resolved)
     if priv_docs:
+        non_shadowed_repo = {
+            pid: pal for pid, pal in repo_resolved.items() if pid not in priv_docs
+        }
         priv_resolved, res_warnings = _resolve_raw_docs(
             priv_raw,
             strict_ids=frozenset(),
             target_ids=frozenset(priv_docs.keys()),
+            pre_resolved=non_shadowed_repo,
         )
         warnings.extend(res_warnings)
         for pid, doc in sorted(priv_docs.items()):

@@ -792,14 +792,25 @@ def run_picker(
                     if cur_tab is None:
                         notice_msg = "Switch to an app tab (←/→ or 1–7) to set App default (unmanaged)"
                     else:
+                        clear_look = cur_tab in APP_GROUPS["terminal"]
                         if draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE:
-                            draft_local = with_updated_selection(draft_local, app=cur_tab, unset=True)
+                            draft_local = with_updated_selection(
+                                draft_local,
+                                app=cur_tab,
+                                unset=True,
+                                terminal_look=None if clear_look else draft_local.terminal_look,
+                            )
                             draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
                             cur_tab_unmanaged = False
                             _sync_preview_to_draft()
                             notice_msg = f"Staged {cur_tab} → follow main ({draft_eff.main_palette})"
                         else:
-                            draft_local = with_updated_selection(draft_local, palette_id=UNMANAGED_VALUE, app=cur_tab)
+                            draft_local = with_updated_selection(
+                                draft_local,
+                                palette_id=UNMANAGED_VALUE,
+                                app=cur_tab,
+                                terminal_look=None if clear_look else draft_local.terminal_look,
+                            )
                             draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
                             cur_tab_unmanaged = True
                             _sync_preview_to_draft()
@@ -819,7 +830,20 @@ def run_picker(
                                 draft_local = with_updated_selection(draft_local, palette_id=init_exc, app=cur_tab)
                             label = cur_tab
                         draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
+                        if (
+                            initial_eff.terminal_look is not None
+                            and draft_local.terminal_look is None
+                            and draft_eff.per_app["ghostty"] == initial_eff.per_app["ghostty"]
+                            and draft_eff.per_app["shell"] == initial_eff.per_app["shell"]
+                        ):
+                            draft_local = with_updated_selection(
+                                draft_local, terminal_look=initial_eff.terminal_look
+                            )
+                            draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
                         cursor = _default_cursor_for_tab(tab_idx)
+                        cur_tab_unmanaged = bool(
+                            cur_tab is not None and draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE
+                        )
                         _sync_preview_to_draft()
                         notice_msg = f"Unstaged {label} (reverted to saved choice)"
                 elif key == "tab_next":

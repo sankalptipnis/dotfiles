@@ -993,7 +993,7 @@ def _unmanage_bat(ctx: TargetContext) -> TargetResult:
     removed_any = False
     bat_bin = _find_bat(ctx)
     if bat_bin:
-        bat_paths, _err = resolve_bat_paths(ctx, bat_bin)
+        bat_paths, _err = resolve_bat_paths(ctx, bat_bin, need_cache=True)
         if bat_paths is not None:
             tm_removed = _unlink_if_regular(bat_paths.tmtheme_path, repo_root=ctx.repo_root)
             removed_any = removed_any or tm_removed
@@ -1145,7 +1145,7 @@ def _probe_bat(ctx: TargetContext, palette: Palette, _t3b: str, _warns: list[str
     bat_bin = _find_bat(ctx)
     if not bat_bin:
         return "skipped (not installed)"
-    bat_paths, _err = resolve_bat_paths(ctx, bat_bin)
+    bat_paths, _err = resolve_bat_paths(ctx, bat_bin, need_cache=True)
     if bat_paths is None:
         return "error (bat --config-dir)"
     st = _bytes_state(bat_paths.tmtheme_path, render_tmtheme(palette))

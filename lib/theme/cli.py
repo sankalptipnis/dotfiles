@@ -394,7 +394,9 @@ def _cmd_seed(
                     "(must exist in t3/themes/ or be 'default')"
                 )
 
-        new_seed = SelectionDoc(default=chosen_pal_id, t3_base=new_t3_base)
+        new_seed = SelectionDoc(
+            default=chosen_pal_id, t3_base=new_t3_base, terminal_look=seed.terminal_look
+        )
         save_seed_config(ctx.repo_root, new_seed)
 
         sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
