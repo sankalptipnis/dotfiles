@@ -65,7 +65,7 @@ summary:focus-visible {
 
 .shell {
   display: grid;
-  grid-template-columns: 252px 1fr;
+  grid-template-columns: 274px 1fr;
   height: 100vh;
 }
 @media (max-width: 840px) {
@@ -119,11 +119,30 @@ summary:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   padding: 0 4px;
   font-size: var(--t-sm);
   font-weight: 600;
   color: var(--fg-muted);
 }
+.rail-title-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rail-new-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  cursor: pointer;
+  font-family: var(--sans);
+  transition: background var(--ease), border-color var(--ease);
+}
+.rail-new-btn:hover { background: var(--hover); border-color: var(--accent); }
 .rail-count {
   font-family: var(--mono);
   font-size: var(--t-xs);
@@ -290,6 +309,74 @@ summary:focus-visible {
   opacity: 1 !important;
   background: var(--surface);
   color: var(--err);
+}
+.look-chevron {
+  font-size: 10px;
+  color: var(--fg-muted);
+  width: 10px;
+  flex: 0 0 10px;
+  text-align: center;
+}
+.look-tree-children {
+  margin: 2px 0 8px 15px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.look-child-btn {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-muted);
+  padding: 5px 8px;
+  border-radius: 7px;
+  font-size: var(--t-sm);
+  font-family: var(--sans);
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--ease), color var(--ease);
+}
+.look-child-btn:hover { background: var(--surface); color: var(--fg); }
+.look-child-btn.active {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--fg);
+  font-weight: 600;
+}
+.look-child-btn.active::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.look-child-lbl {
+  flex: 0 0 auto;
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+.look-child-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+}
+.look-child-val span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rail-foot {
@@ -862,6 +949,188 @@ details.prompt-card > summary.prompt-summary:hover .prompt-chevron { color: var(
   white-space: nowrap;
 }
 .tbg-readout strong { color: var(--fg); }
+
+/* Focused Terminal Look inspector panels (Overview / Palette / Prompt / Dircolors) */
+.inspector-card {
+  max-width: 1160px;
+  width: 100%;
+  margin: 0 auto;
+  flex: none;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow: visible;
+}
+.inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
+}
+.inspector-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.overview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 900px) { .overview-grid { grid-template-columns: 1fr; } }
+.ov-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--chrome);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--sans);
+  transition: border-color var(--ease), background var(--ease);
+}
+.ov-card:hover { border-color: var(--accent); background: var(--hover); }
+.ov-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ov-card-kicker {
+  font-size: var(--t-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fg-muted);
+}
+.ov-card-cta {
+  font-size: var(--t-xs);
+  color: var(--accent);
+  font-weight: 600;
+}
+.ov-card-title {
+  font-size: var(--t-md);
+  font-weight: 600;
+  color: var(--fg);
+}
+.ov-card-sub {
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+}
+.ov-swatches {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.ov-sw {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+.pal-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+@media (max-width: 960px) { .pal-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 620px) { .pal-pick-grid { grid-template-columns: 1fr; } }
+.pal-pick-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--chrome);
+  color: var(--fg-muted);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--sans);
+  transition: border-color var(--ease), background var(--ease), color var(--ease);
+}
+.pal-pick-btn:hover { background: var(--hover); color: var(--fg); }
+.pal-pick-btn.active {
+  border-color: var(--accent);
+  background: var(--hover);
+  color: var(--fg);
+  font-weight: 600;
+}
+.pal-pick-name {
+  font-size: var(--t-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Compact '+' Import from Look popover */
+.import-wrap { position: relative; display: inline-flex; }
+.import-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--chrome);
+  color: var(--fg);
+  font-size: var(--t-lg);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--ease), border-color var(--ease);
+}
+.import-btn:hover,
+.import-btn[aria-expanded="true"] { background: var(--hover); border-color: var(--accent); }
+.import-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 5px);
+  width: 224px;
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--chrome);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+  z-index: 65;
+}
+.import-menu-hdr {
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--fg-muted);
+  padding: 5px 7px 4px;
+}
+.import-opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font-size: var(--t-xs);
+  font-family: var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+.import-opt:hover { background: var(--surface); }
+.import-opt-sub { color: var(--fg-muted); font-size: var(--t-xs); }
 
 /* Collapsible Palette Details drawer in Shell view */
 details.audit-drawer {

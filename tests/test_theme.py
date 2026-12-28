@@ -3069,6 +3069,35 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             del_out = delete_look_action(ctx, "dracula-deep")
             self.assertTrue(del_out.ok)
 
+    def test_look_tree_presets_and_web_contracts(self) -> None:
+        from theme.config import (
+            DIRCOLOR_PRESET_MAP,
+            DIRCOLOR_PRESETS,
+            PROMPT_PRESET_MAP,
+            PROMPT_PRESETS,
+            normalize_prompt_style,
+        )
+        from theme.gallery import render_gallery_html
+
+        # Prompt & dircolor presets expose Default, Calm, Minimal with valid styles
+        self.assertEqual([p[0] for p in PROMPT_PRESETS], ["default", "calm", "minimal"])
+        self.assertEqual([p[0] for p in DIRCOLOR_PRESETS], ["default", "calm", "minimal"])
+        for pid, roles in PROMPT_PRESET_MAP.items():
+            for seg, spec in roles.items():
+                self.assertEqual(normalize_prompt_style(spec, f"{pid}.{seg}"), spec)
+        for pid, roles in DIRCOLOR_PRESET_MAP.items():
+            for cat, spec in roles.items():
+                self.assertEqual(normalize_prompt_style(spec, f"{pid}.{cat}"), spec)
+
+        # Rendered gallery HTML carries the expandable Look tree & Overview/Import contracts
+        from theme.config import load_state
+        from theme.gallery import load_gallery_tokens
+
+        cat, _seed, _local, eff = load_state(REPO_ROOT, Path("/nonexistent-xdg"))
+        html = render_gallery_html(cat, eff, load_gallery_tokens(REPO_ROOT), initial_theme="classic")
+        for marker in ("btn-new-look", "look-tree-children", "overview-grid", "import-btn"):
+            self.assertIn(marker, html)
+
 
 if __name__ == "__main__":
     unittest.main()

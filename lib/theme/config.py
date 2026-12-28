@@ -136,9 +136,43 @@ DEFAULT_PROMPT_ROLES: Mapping[str, str] = MappingProxyType(
 PROMPT_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
     (
         "default",
-        "Classic",
-        "Matches tracked starship.toml layout and ANSI paint pots",
+        "Default",
+        "Classic Starship ANSI paint pots",
         DEFAULT_PROMPT_ROLES,
+    ),
+    (
+        "calm",
+        "Calm",
+        "Softer hierarchy; bold only on directory and $",
+        {
+            "directory": "bold cyan",
+            "git_branch": "magenta",
+            "git_status": "yellow",
+            "python": "green",
+            "character_ok": "bold green",
+            "character_err": "bold red",
+            "username": "yellow",
+            "hostname": "cyan",
+            "jobs": "blue",
+            "cmd_duration": "bright_black",
+        },
+    ),
+    (
+        "minimal",
+        "Minimal",
+        "Mostly default foreground; color only on path, dirty git, and $",
+        {
+            "directory": "bold cyan",
+            "git_branch": "bright_black",
+            "git_status": "yellow",
+            "python": "bright_black",
+            "character_ok": "green",
+            "character_err": "bold red",
+            "username": "bright_black",
+            "hostname": "fg",
+            "jobs": "bright_black",
+            "cmd_duration": "bright_black",
+        },
     ),
 )
 PROMPT_PRESET_MAP: Mapping[str, Mapping[str, str]] = {pid: roles for pid, _lbl, _desc, roles in PROMPT_PRESETS}
@@ -177,9 +211,43 @@ DEFAULT_DIRCOLOR_ROLES: Mapping[str, str] = MappingProxyType(
 DIRCOLOR_PRESETS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
     (
         "default",
-        "Classic",
-        "Matches tracked shell/.dircolors categories",
+        "Default",
+        "Classic shell/.dircolors categories",
         DEFAULT_DIRCOLOR_ROLES,
+    ),
+    (
+        "calm",
+        "Calm",
+        "Softer non-bold hues; bold only on directories and broken links",
+        {
+            "dir": "bold cyan",
+            "executable": "green",
+            "link": "cyan",
+            "orphan": "bold red",
+            "code": "blue",
+            "data": "magenta",
+            "doc": "bright_cyan",
+            "archive": "yellow",
+            "media": "bright_blue",
+            "log": "bright_black",
+        },
+    ),
+    (
+        "minimal",
+        "Minimal",
+        "Plain default text for regular files; color only on dirs, execs, links, and errors",
+        {
+            "dir": "bold cyan",
+            "executable": "green",
+            "link": "cyan",
+            "orphan": "bold red",
+            "code": "fg",
+            "data": "fg",
+            "doc": "fg",
+            "archive": "fg",
+            "media": "fg",
+            "log": "bright_black",
+        },
     ),
 )
 DIRCOLOR_PRESET_MAP: Mapping[str, Mapping[str, str]] = {pid: roles for pid, _lbl, _desc, roles in DIRCOLOR_PRESETS}
