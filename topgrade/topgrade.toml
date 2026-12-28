@@ -2,18 +2,35 @@
 # Shared across macOS and Ubuntu.
 
 [misc]
+run_in_tmux = false
 assume_yes = false
 cleanup = true
 display_time = true
 ask_retry = true
 notify_end = "always"
-# Keep git repo pulls manual so dirty worktrees are not touched unexpectedly
-disable = ["git_repos", "vscode"]
+# Keep git repo pulls manual, avoid mutating Compose-managed Docker containers,
+# leave VS Code & T3-managed AI harnesses to their own updaters, and avoid
+# double self-updating topgrade (managed by Brew on macOS / update-linux-binaries on Linux).
+disable = [
+  "git_repos",
+  "vscode",
+  "containers",
+  "claude_code",
+  "claude_code_plugins",
+  "codex",
+  "antigravity",
+  "antigravity_cli",
+  "antigravity_ide",
+  "self_update",
+]
 
 [brew]
 greedy_cask = false
 autoremove = true
 
 [commands]
-# Updates standalone Linux user-space tools (safe no-op on macOS)
+# topgrade's built-in `uv` step only runs `uv self update`; upgrade uv tools too (no-op if uv absent)
+"uv tools" = "sh -c 'command -v uv >/dev/null 2>&1 && uv tool upgrade --all || true'"
+
+# Updates standalone Linux GitHub release binaries (safe no-op on macOS)
 "Linux standalone binaries" = "update-linux-binaries"

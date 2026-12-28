@@ -13,9 +13,10 @@ cd ~/dotfiles
 ./dot list              # Show modules, groups, and opt-in status
 ./dot diff              # Dry-run preview (read-only)
 ./dot apply             # Full apply (use --test for near-production VM rehearsal)
+./bin/theme apply       # Generate active "Global Theme" across Ghostty, shell, bat/delta, Zed, VS Code, Sublime & T3
 ./dot apply duti        # Opt-in (macOS): default file handlers (Finder prompts per file type)
 ./dot cleanup           # Opt-in: remove untracked Brew/VS Code items or old backups/logs
-./dot doctor            # Verify symlinks, binaries, and OS settings
+./dot doctor            # Audit CLT/license, FileVault, op CLI, stale ~/.gitconfig, and leftover sudoers
 ```
 
 ## 3. Machine-Local Overrides (Untracked)
@@ -30,7 +31,7 @@ Create these only on machines that need them:
 
 1. **Hostname (optional, per machine):**
    ```bash
-   sudo scutil --set ComputerName athena && sudo scutil --set HostName athena && sudo scutil --set LocalHostName athena
+   sudo scutil --set ComputerName <hostname> && sudo scutil --set HostName <hostname> && sudo scutil --set LocalHostName <hostname>
    ```
 2. **1Password:** Sign in, enable **Settings → Developer → Use the SSH Agent**, and enable **Integrate with 1Password CLI**. (`./dot` creates the `~/.1password/agent.sock` symlink pointing to `~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock`.)
 3. **Tailscale (standalone app):** Approve the one-time **Add VPN Configurations** and **Network Extension** prompts in **System Settings → Login Items & Extensions**, then sign in.
@@ -71,7 +72,7 @@ Create these only on machines that need them:
    ```
 3. **GNOME Extensions:** Verify `tilingshell@ferrarodomenico.com`, `clipboard-indicator@tudmotu.com`, and `focused-window-dbus@flexagoon.com` are enabled, and `tiling-assistant@ubuntu.com` is disabled.
 4. **Zed:** Close the first-run Welcome tab (`Ctrl+W`) without clicking a theme card so symlinked `zed/settings.json` stays on `"Global Theme"`.
-5. **Updates:** Run `topgrade` to update `apt`, Flatpak, `uv`, and standalone `~/.local/bin` binaries (`yq`, `yazi`/`ya`, `lazydocker`, `vicinae`) via `bin/update-linux-binaries`.
+5. **Updates:** Run `topgrade` to update `apt`, Flatpak, `uv`, and standalone `~/.local/bin` GitHub release binaries (`yq`, `yazi`/`ya`, `lazydocker`, `topgrade`) via `bin/update-linux-binaries` (`zed` and `vicinae` are updated via their own updaters).
 
 ## 6. Post-OS-Upgrade Checklist (macOS & Ubuntu)
 

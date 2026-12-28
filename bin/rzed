@@ -14,31 +14,41 @@ Usage (on local macOS):
   rzed --copy-to <ssh-host>             Copy standalone `rzed` to a remote host's ~/.local/bin/
 
 To enable `rzed` for any remote host, add it to ~/.ssh/config.local on your Mac:
-  Host atlas my-vps
+  Host my-server
       RemoteForward 127.0.0.1:52699 %d/.local/state/rzed/rzed.sock
+
+On multi-user Linux hosts, prefer a user-private Unix socket instead of loopback TCP:
+  Host shared-cluster
+      RemoteForward /run/user/<uid>/rzed.sock %d/.local/state/rzed/rzed.sock
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import plistlib
 import re
 import socket
+import stat
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any
 
 DEFAULT_PORT = 52699
+MAX_REPLY_BYTES = 4096
 AGENT_LABEL = "dev.dot.rzed"
 _LINE_COL_RE = re.compile(r"^(.*?)(:\d+(?::\d+)?)$")
+_HOST_RE = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,127}$")
 
 
-def split_path_and_position(arg: str) -> Tuple[str, str]:
+def split_path_and_position(arg: str, cwd: str | None = None) -> tuple[str, str]:
     """Split optional trailing :line or :line:col unless the literal path exists."""
-    if os.path.exists(arg):
+    expanded = os.path.expanduser(arg)
+    cand = expanded if os.path.isabs(expanded) else os.path.join(cwd or os.getcwd(), expanded)
+    if os.path.exists(cand):
         return arg, ""
     m = _LINE_COL_RE.match(arg)
     if m and m.group(1):
@@ -46,17 +56,22 @@ def split_path_and_position(arg: str) -> Tuple[str, str]:
     return arg, ""
 
 
-def resolve_remote_paths(raw_paths: List[str], cwd: Optional[str] = None) -> List[str]:
+def resolve_remote_path_entries(raw_paths: list[str], cwd: str | None = None) -> list[dict[str, str]]:
+    """Resolve paths into structured `{path, pos}` dicts so literal `:digits` filenames survive roundtrip."""
     base_dir = cwd or os.getcwd()
-    out: List[str] = []
+    out: list[dict[str, str]] = []
     for raw in raw_paths or ["."]:
-        path_part, pos = split_path_and_position(raw)
+        path_part, pos = split_path_and_position(raw, cwd=base_dir)
         expanded = os.path.expanduser(path_part)
         if not os.path.isabs(expanded):
             expanded = os.path.join(base_dir, expanded)
         norm = os.path.normpath(expanded)
-        out.append(f"{norm}{pos}")
+        out.append({"path": norm, "pos": pos})
     return out
+
+
+def resolve_remote_paths(raw_paths: list[str], cwd: str | None = None) -> list[str]:
+    return [f"{entry['path']}{entry['pos']}" for entry in resolve_remote_path_entries(raw_paths, cwd=cwd)]
 
 
 def default_remote_host() -> str:
@@ -66,20 +81,46 @@ def default_remote_host() -> str:
     return socket.gethostname().split(".", 1)[0]
 
 
-def send_request(payload: dict, sock_path: Optional[str], port: int, timeout: float = 5.0) -> str:
+def _default_unix_socket_candidates() -> list[str]:
+    out: list[str] = []
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if runtime_dir and os.path.isabs(runtime_dir):
+        out.append(os.path.join(runtime_dir, "rzed.sock"))
+    xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
+    state_base = xdg_state if (xdg_state and os.path.isabs(xdg_state)) else str(Path.home() / ".local" / "state")
+    out.append(os.path.join(state_base, "rzed", "rzed.sock"))
+    return out
+
+
+def _verify_user_socket(path: str) -> None:
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        raise ConnectionError(f"Unix socket unavailable ({path}): {exc}") from exc
+    if not stat.S_ISSOCK(st.st_mode):
+        raise ConnectionError(f"refusing non-socket path: {path}")
+    if st.st_uid != os.getuid():
+        raise ConnectionError(f"refusing Unix socket not owned by current user: {path}")
+
+
+def send_request(payload: dict[str, Any], sock_path: str | None, port: int, timeout: float = 5.0) -> str:
     wire = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
-    candidates: List[Tuple[str, object]] = []
-    if sock_path and os.path.exists(sock_path):
+    candidates: list[tuple[str, object]] = []
+    if sock_path:
+        _verify_user_socket(sock_path)
         candidates.append(("unix", sock_path))
     else:
-        default_unix = f"/tmp/rzed-{os.environ.get('USER', '')}.sock"
-        if os.environ.get("USER") and os.path.exists(default_unix):
-            candidates.append(("unix", default_unix))
-    candidates.append(("tcp", ("127.0.0.1", port)))
+        for cand in _default_unix_socket_candidates():
+            try:
+                _verify_user_socket(cand)
+            except ConnectionError:
+                continue
+            candidates.append(("unix", cand))
+        candidates.append(("tcp", ("127.0.0.1", port)))
 
-    last_err: Optional[Exception] = None
+    last_err: Exception | None = None
     for kind, target in candidates:
-        s: Optional[socket.socket] = None
+        s: socket.socket | None = None
         try:
             if kind == "unix":
                 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -90,25 +131,25 @@ def send_request(payload: dict, sock_path: Optional[str], port: int, timeout: fl
                 s.settimeout(timeout)
             s.sendall(wire)
             s.shutdown(socket.SHUT_WR)
-            chunks: List[bytes] = []
-            while True:
-                data = s.recv(4096)
+            chunks: list[bytes] = []
+            total = 0
+            while total < MAX_REPLY_BYTES:
+                data = s.recv(min(4096, MAX_REPLY_BYTES - total))
                 if not data:
                     break
                 chunks.append(data)
+                total += len(data)
             return b"".join(chunks).decode("utf-8", errors="replace").strip()
         except OSError as exc:
             last_err = exc
         finally:
             if s is not None:
-                try:
+                with contextlib.suppress(OSError):
                     s.close()
-                except OSError:
-                    pass
     raise ConnectionError(str(last_err) if last_err else "connection failed")
 
 
-def _agent_paths() -> Tuple[Path, Path, Path]:
+def _agent_paths() -> tuple[Path, Path, Path]:
     home = Path.home()
     state_dir = home / ".local" / "state" / "rzed"
     sock_path = state_dir / "rzed.sock"
@@ -145,15 +186,21 @@ def install_agent() -> int:
     plist_path.write_bytes(plistlib.dumps(plist_data))
 
     uid = str(os.getuid())
-    subprocess.run(["launchctl", "bootout", f"gui/{uid}", str(plist_path)], stderr=subprocess.DEVNULL)
-    res = subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(plist_path)])
+    subprocess.run(
+        ["launchctl", "bootout", f"gui/{uid}", str(plist_path)],
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    res = subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(plist_path)], check=False)
     if res.returncode != 0:
         print(f"rzed: launchctl bootstrap failed (rc={res.returncode})", file=sys.stderr)
         return res.returncode
 
     print(f"Installed & loaded {AGENT_LABEL} (on-demand socket: {sock_path})")
     print("Add any remote host to ~/.ssh/config.local on your Mac:")
-    print(f"  Host atlas\n      RemoteForward 127.0.0.1:{DEFAULT_PORT} %d/.local/state/rzed/rzed.sock")
+    print(f"  Host <remote-host>\n      RemoteForward 127.0.0.1:{DEFAULT_PORT} %d/.local/state/rzed/rzed.sock")
+    print("For multi-user Linux hosts, prefer a user-private Unix socket:")
+    print("  Host <shared-host>\n      RemoteForward /run/user/<uid>/rzed.sock %d/.local/state/rzed/rzed.sock")
     return 0
 
 
@@ -163,24 +210,41 @@ def uninstall_agent() -> int:
         return 1
     _state_dir, sock_path, plist_path = _agent_paths()
     uid = str(os.getuid())
-    subprocess.run(["launchctl", "bootout", f"gui/{uid}", str(plist_path)], stderr=subprocess.DEVNULL)
+    subprocess.run(
+        ["launchctl", "bootout", f"gui/{uid}", str(plist_path)],
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
     for p in (plist_path, sock_path):
-        try:
+        with contextlib.suppress(FileNotFoundError):
             p.unlink()
-        except FileNotFoundError:
-            pass
     print(f"Unloaded & removed {AGENT_LABEL}")
     return 0
 
 
 def copy_to_remote(host: str) -> int:
-    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._@:-]{0,127}$", host):
+    if not _HOST_RE.match(host):
         print(f"rzed: invalid SSH host: {host!r}", file=sys.stderr)
         return 2
-    src = str(Path(__file__).resolve())
-    subprocess.run(["ssh", host, "mkdir -p ~/.local/bin"], check=True)
-    subprocess.run(["scp", src, f"{host}:~/.local/bin/rzed"], check=True)
-    subprocess.run(["ssh", host, "chmod 755 ~/.local/bin/rzed"], check=True)
+    src_bytes = Path(__file__).resolve().read_bytes()
+    remote_cmd = (
+        'mkdir -p "$HOME/.local/bin" && '
+        'tmp="$(mktemp "$HOME/.local/bin/.rzed.XXXXXX")" && '
+        'cat > "$tmp" && chmod 755 "$tmp" && mv -f "$tmp" "$HOME/.local/bin/rzed"'
+    )
+    try:
+        res = subprocess.run(
+            ["ssh", "--", host, remote_cmd],
+            input=src_bytes,
+            check=False,
+        )
+    except OSError as exc:
+        print(f"rzed: failed invoking ssh: {exc}", file=sys.stderr)
+        return 1
+    if res.returncode != 0:
+        print(f"rzed: failed installing remote script on {host} (rc={res.returncode})", file=sys.stderr)
+        return res.returncode
+
     print(f"Installed standalone rzed on {host}:~/.local/bin/rzed")
     print("Ensure ~/.ssh/config.local on your Mac includes:")
     print(f"  Host {host}\n      RemoteForward 127.0.0.1:{DEFAULT_PORT} %d/.local/state/rzed/rzed.sock")
@@ -191,17 +255,28 @@ def is_ssh_session() -> bool:
     return bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_CLIENT") or os.environ.get("SSH_TTY"))
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def _parse_port(raw: str) -> int:
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid port: {raw!r}") from exc
+    if not (1 <= val <= 65535):
+        raise argparse.ArgumentTypeError(f"port out of range (1-65535): {val}")
+    return val
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="rzed",
         description="Open remote files/folders in local Zed over SSH RemoteForward (falls back to local zed).",
     )
     parser.add_argument("paths", nargs="*", help="Paths to open (supports path:line[:col]; default: '.')")
-    parser.add_argument("-n", "--new", action="store_true", help="Open in a new Zed window")
-    parser.add_argument("-a", "--add", action="store_true", help="Add to the current Zed window")
+    win_group = parser.add_mutually_exclusive_group()
+    win_group.add_argument("-n", "--new", action="store_true", help="Open in a new Zed window")
+    win_group.add_argument("-a", "--add", action="store_true", help="Add to the current Zed window")
     parser.add_argument("--host", help="SSH host alias on your Mac (default: $RZED_HOST or hostname -s)")
-    parser.add_argument("--port", type=int, default=int(os.environ.get("RZED_PORT", str(DEFAULT_PORT))), help="Forwarded TCP port (default: 52699)")
-    parser.add_argument("--sock", default=os.environ.get("RZED_SOCK"), help="Forwarded Unix socket path")
+    parser.add_argument("--port", type=_parse_port, default=None, help=f"Forwarded TCP port (default: {DEFAULT_PORT})")
+    parser.add_argument("--sock", default=os.environ.get("RZED_SOCK") or None, help="Forwarded Unix socket path")
     parser.add_argument("--remote", action="store_true", help="Force remote tunnel mode even outside SSH")
     parser.add_argument("--install-agent", action="store_true", help="macOS: install & load launchd socket listener")
     parser.add_argument("--uninstall-agent", action="store_true", help="macOS: unload & remove launchd socket listener")
@@ -215,12 +290,26 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.copy_to:
         return copy_to_remote(args.copy_to)
 
+    if args.port is not None:
+        port = args.port
+    else:
+        env_port = os.environ.get("RZED_PORT", "").strip()
+        if not env_port:
+            port = DEFAULT_PORT
+        else:
+            try:
+                port = _parse_port(env_port)
+            except argparse.ArgumentTypeError as exc:
+                print(f"rzed: invalid RZED_PORT ({exc})", file=sys.stderr)
+                return 2
+
     if not args.remote and not is_ssh_session():
         cmd = ["zed"]
         if args.new:
             cmd.append("-n")
-        if args.add:
+        elif args.add:
             cmd.append("-a")
+        cmd.append("--")
         cmd.extend(args.paths or ["."])
         try:
             os.execvp(cmd[0], cmd)
@@ -230,18 +319,18 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     payload = {
         "host": args.host or default_remote_host(),
-        "paths": resolve_remote_paths(args.paths),
+        "paths": resolve_remote_path_entries(args.paths),
         "new_window": bool(args.new),
         "add": bool(args.add),
     }
     try:
-        reply = send_request(payload, args.sock, args.port)
+        reply = send_request(payload, args.sock, port)
     except ConnectionError as exc:
         print(
             f"rzed: cannot reach local Zed listener ({exc}).\n"
             f"Hint: run `rzed --install-agent` on your Mac and add to ~/.ssh/config.local:\n"
             f"  Host {payload['host']}\n"
-            f"      RemoteForward 127.0.0.1:{args.port} %d/.local/state/rzed/rzed.sock",
+            f"      RemoteForward 127.0.0.1:{port} %d/.local/state/rzed/rzed.sock",
             file=sys.stderr,
         )
         return 1

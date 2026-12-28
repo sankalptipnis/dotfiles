@@ -147,10 +147,13 @@ def _parse_octal_mode(raw: Any, label: str) -> Optional[int]:
         return None
     if not isinstance(raw, str) or not raw or not all(ch in "01234567" for ch in raw):
         raise ConfigError(f"{label}: dir_mode must be an octal string like '0700', got {raw!r}")
-    return int(raw, 8)
+    val = int(raw, 8)
+    if val > 0o777:
+        raise ConfigError(f"{label}: dir_mode must be <= 0777 (no special bits), got {raw!r}")
+    return val
 
 
-def _parse_link_spec(lk: Any, current_os: str, label: str) -> Optional[LinkSpec]:
+def _parse_link_spec(lk: Any, current_os: str, mod_os: str, label: str) -> Optional[LinkSpec]:
     if not isinstance(lk, dict):
         raise ConfigError(f"{label} must be a table")
     _reject_unknown(lk, _LINK_KEYS, label)
@@ -162,7 +165,8 @@ def _parse_link_spec(lk: Any, current_os: str, label: str) -> Optional[LinkSpec]
     if mode not in VALID_LINK_MODES:
         raise ConfigError(f"{label}.mode invalid: {mode!r}")
 
-    if lk_os != "both" and lk_os != current_os:
+    effective_os = lk_os if lk_os != "both" else mod_os
+    if effective_os != "both" and effective_os != current_os:
         return None
 
     src = lk.get(f"src_{current_os}") or lk.get("src")
@@ -205,7 +209,7 @@ def _parse_module_spec(mod_name: str, entry: Any, current_os: str, manifest_path
 
     parsed_links: List[LinkSpec] = []
     for idx, lk in enumerate(raw_links):
-        spec = _parse_link_spec(lk, current_os, f"{prefix}.links[{idx}]")
+        spec = _parse_link_spec(lk, current_os, mod_os, f"{prefix}.links[{idx}]")
         if spec is not None:
             parsed_links.append(spec)
 
@@ -282,10 +286,11 @@ class Context:
     run_id: str = field(init=False)
     logger: Optional[RunLogger] = None
     pending_restarts: Set[str] = field(default_factory=set)
+    apt_updated: bool = False
 
     def __post_init__(self) -> None:
-        xdg_state = os.environ.get("XDG_STATE_HOME")
-        if xdg_state:
+        xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
+        if xdg_state and Path(xdg_state).is_absolute():
             self.state_dir = Path(xdg_state) / "dot"
         else:
             self.state_dir = self.home / ".local" / "state" / "dot"

@@ -132,7 +132,7 @@ binaries = ["topgrade"]
 [[installers]]
 name = "uv"
 check_bin = "uv"
-command = "curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh"
+command = "curl --proto '=https' --tlsv1.2 -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh"
 
 [[installers]]
 name = "yt-dlp"
@@ -142,12 +142,12 @@ command = 'PATH="$HOME/.local/bin:$PATH" uv tool install "yt-dlp[default]"'
 [[installers]]
 name = "zed"
 check_bin = "zed"
-command = "curl -fsSL https://zed.dev/install.sh | sh"
+command = "curl --proto '=https' --tlsv1.2 -fsSL https://zed.dev/install.sh | sh"
 
 [[installers]]
 name = "vicinae"
 check_bin = "vicinae"
-command = 'curl -fsSL https://vicinae.com/install | env PREFIX="$HOME/.local" bash'
+command = "curl --proto '=https' --tlsv1.2 -fsSL https://vicinae.com/install | env PREFIX=\"$HOME/.local\" bash"
 
 # ─── Flatpak / Flathub Apps ──────────────────────────────────────────────────
 [flatpak]

@@ -90,32 +90,38 @@ _dot_sync_dircolors() {
 		fi
 		if [[ "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 8#002) == 0 )); then
 			# shellcheck source=/dev/null
-			source "$df" 2> /dev/null
+			source "$df" 2> /dev/null && return 0
 		fi
 	fi
+	return 1
 }
 
 # Fork-free PROMPT_COMMAND check (<0.2 ms): re-applies OSC 4 and LS_COLORS whenever
 # `bin/theme` bumps ~/.local/state/dot/theme.gen so open tabs stay synced.
+# Must preserve `$?` so Starship's error_symbol sees the user's real exit status.
 _dot_sync_palette_if_stale() {
+	local rc=$?
 	_dot_sync_starship_config
 	local _DOT_THEME_GEN_NEXT=""
 	_dot_read_theme_gen
 	if [[ -n "$_DOT_THEME_GEN_NEXT" && "$_DOT_THEME_GEN_NEXT" != "$_DOT_THEME_GEN" ]]; then
 		_DOT_THEME_GEN="$_DOT_THEME_GEN_NEXT"
 		apply_palette
-		_dot_sync_dircolors
+		_dot_sync_dircolors || true
 	fi
+	return "$rc"
 }
 
 _dot_sync_shell_if_stale() {
+	local rc=$?
 	_dot_sync_starship_config
 	local _DOT_THEME_GEN_NEXT=""
 	_dot_read_theme_gen
 	if [[ -n "$_DOT_THEME_GEN_NEXT" && "$_DOT_THEME_GEN_NEXT" != "$_DOT_THEME_GEN" ]]; then
 		_DOT_THEME_GEN="$_DOT_THEME_GEN_NEXT"
-		_dot_sync_dircolors
+		_dot_sync_dircolors || true
 	fi
+	return "$rc"
 }
 
 # Always point Starship at the palette-synced config in interactive shells (including Ghostty)
@@ -124,33 +130,33 @@ if [[ $- == *i* ]]; then
 	_dot_sync_starship_config
 fi
 
-# Only in local interactive shells with a terminal. Skip Ghostty (sets its own
-# palette natively), SSH sessions (avoid repainting the client's terminal),
-# multiplexers, and the Linux console.
+# Only emit OSC 4 in local interactive shells with a truecolor-capable terminal.
+# Skip Ghostty (sets its own palette natively), SSH sessions (avoid repainting
+# the client's terminal), multiplexers, and the Linux console.
+_dot_osc_ok=0
 if [[ $- == *i* && "${TERM_PROGRAM:-}" != "ghostty" && -z "${SSH_CONNECTION:-}" && -z "${TMUX:-}" && -z "${STY:-}" ]] && { : > /dev/tty; } 2> /dev/null; then
 	case "${TERM:-}" in
 		dumb|linux|screen*|tmux*) ;;
-		*)
-			_DOT_THEME_GEN_NEXT=""
-			_dot_read_theme_gen
-			_DOT_THEME_GEN="$_DOT_THEME_GEN_NEXT"
-			unset _DOT_THEME_GEN_NEXT
-			apply_palette
-			if [[ -n "${BASH_VERSION:-}" ]]; then
-				case ";${PROMPT_COMMAND:-};" in
-					*";_dot_sync_palette_if_stale;"*) ;;
-					*) PROMPT_COMMAND="_dot_sync_palette_if_stale${PROMPT_COMMAND:+;${PROMPT_COMMAND}}" ;;
-				esac
-			fi
-			;;
+		*) _dot_osc_ok=1 ;;
 	esac
+fi
+
+if (( _dot_osc_ok )); then
+	_DOT_THEME_GEN_NEXT=""
+	_dot_read_theme_gen
+	_DOT_THEME_GEN="$_DOT_THEME_GEN_NEXT"
+	unset _DOT_THEME_GEN_NEXT
+	apply_palette
+	if [[ -n "${BASH_VERSION:-}" && "${PROMPT_COMMAND:-}" != *_dot_sync_palette_if_stale* ]]; then
+		PROMPT_COMMAND="_dot_sync_palette_if_stale${PROMPT_COMMAND:+; ${PROMPT_COMMAND}}"
+	fi
 elif [[ $- == *i* && -n "${BASH_VERSION:-}" ]]; then
 	_DOT_THEME_GEN_NEXT=""
 	_dot_read_theme_gen
 	_DOT_THEME_GEN="$_DOT_THEME_GEN_NEXT"
 	unset _DOT_THEME_GEN_NEXT
-	case ";${PROMPT_COMMAND:-};" in
-		*";_dot_sync_shell_if_stale;"*|*";_dot_sync_palette_if_stale;"*) ;;
-		*) PROMPT_COMMAND="_dot_sync_shell_if_stale${PROMPT_COMMAND:+;${PROMPT_COMMAND}}" ;;
-	esac
+	if [[ "${PROMPT_COMMAND:-}" != *_dot_sync_shell_if_stale* && "${PROMPT_COMMAND:-}" != *_dot_sync_palette_if_stale* ]]; then
+		PROMPT_COMMAND="_dot_sync_shell_if_stale${PROMPT_COMMAND:+; ${PROMPT_COMMAND}}"
+	fi
 fi
+unset _dot_osc_ok

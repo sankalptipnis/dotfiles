@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set
 
-from dot.config import Context, ModuleSpec, load_toml
+from dot.config import ConfigError, Context, ModuleSpec, load_toml
 from dot.engine import (
     CONFLICT,
     DEFERRED,
@@ -27,7 +28,7 @@ from dot.engine import (
     sudo_write_bytes,
 )
 from dot.files import FileIdentity, SymlinkIdentity, conflict_detail, install_symlink
-from dot.releases import http_get_bytes
+from dot.releases import http_get_bytes, verify_sha256_bytes
 
 _APT_ENV_CMD = ("env", "DEBIAN_FRONTEND=noninteractive", "apt-get")
 _APT_DPKG_OPTS = (
@@ -123,19 +124,41 @@ def dearmor_pgp_key(armored: str) -> bytes:
     return b"".join(chunks)
 
 
+def _require_repo_str(repo: Dict[str, Any], key: str, label: str) -> str:
+    val = repo.get(key)
+    if not isinstance(val, str) or not val:
+        raise ConfigError(f"{label}: missing required string field {key!r}")
+    return val
+
+
 def format_deb822_sources(repo: Dict[str, Any]) -> str:
     """Format a DEB822 .sources entry (omitting Components: when absent, e.g. sublime-text)."""
+    label = f"deb822_repos[{repo.get('name', '?')}]"
     lines = [
         "Types: deb",
-        f"URIs: {repo['uris']}",
-        f"Suites: {repo['suites']}",
+        f"URIs: {_require_repo_str(repo, 'uris', label)}",
+        f"Suites: {_require_repo_str(repo, 'suites', label)}",
     ]
     if repo.get("components"):
         lines.append(f"Components: {repo['components']}")
     if repo.get("architectures"):
         lines.append(f"Architectures: {repo['architectures']}")
-    lines.append(f"Signed-By: {repo['keyring']}")
+    lines.append(f"Signed-By: {_require_repo_str(repo, 'keyring', label)}")
     return "\n".join(lines) + "\n"
+
+
+def _keyring_matches(keyring: Path, expected_sha256: Optional[str]) -> bool:
+    if not keyring.is_file():
+        return False
+    try:
+        data = keyring.read_bytes()
+    except OSError:
+        return False
+    if not data:
+        return False
+    if expected_sha256:
+        return hashlib.sha256(data).hexdigest().lower() == expected_sha256.strip().lower()
+    return True
 
 
 def _installed_dpkg_set(ctx: Context) -> Set[str]:
@@ -148,10 +171,13 @@ def _installed_dpkg_set(ctx: Context) -> Set[str]:
     return pkgs
 
 
-def _apt_update(ctx: Context) -> None:
+def _apt_update(ctx: Context, *, force: bool = False) -> None:
+    if ctx.apt_updated and not force:
+        return
     res = run_cmd(sudo_cmd(*_APT_ENV_CMD, "update"), ctx, capture=False)
     if res.returncode != 0:
         raise RuntimeError(f"apt-get update failed (rc={res.returncode})")
+    ctx.apt_updated = True
 
 
 def _apt_install(ctx: Context, packages: Sequence[str], *, label: str = "apt-get install") -> None:
@@ -182,12 +208,15 @@ class LinuxReposHandler(ModuleHandler):
                 )
 
         for repo in cfg.get("deb822_repos", []):
-            name = repo["name"]
-            keyring = Path(repo["keyring"])
-            sources = Path(repo["sources_file"])
+            if not isinstance(repo, dict):
+                raise ConfigError("linux/packages.toml: each [[deb822_repos]] entry must be a table")
+            name = _require_repo_str(repo, "name", "deb822_repos")
+            keyring = Path(_require_repo_str(repo, "keyring", f"deb822_repos[{name}]"))
+            sources = Path(_require_repo_str(repo, "sources_file", f"deb822_repos[{name}]"))
+            _require_repo_str(repo, "key_url", f"deb822_repos[{name}]")
             desired_src = format_deb822_sources(repo)
 
-            key_ok = keyring.is_file() and keyring.stat().st_size > 0
+            key_ok = _keyring_matches(keyring, repo.get("key_sha256"))
             src_ok = sources.is_file() and sources.read_text(encoding="utf-8") == desired_src
             def_ok = True
             if repo.get("default_file"):
@@ -218,12 +247,18 @@ class LinuxReposHandler(ModuleHandler):
             p = ch.payload
             if isinstance(p, _ModuleLoadAction):
                 sudo_write_bytes(ctx, p.path, p.content.encode("utf-8"))
+                mod_name = p.content.strip()
+                if mod_name and ctx.which("modprobe", (Path("/sbin"), Path("/usr/sbin"))):
+                    run_cmd(sudo_cmd("modprobe", mod_name), ctx)
             elif isinstance(p, _Deb822RepoAction):
                 repo = p.repo
                 keyring = Path(repo["keyring"])
-                if not (keyring.is_file() and keyring.stat().st_size > 0):
+                expected_sha = repo.get("key_sha256")
+                if not _keyring_matches(keyring, expected_sha):
                     raw_key = http_get_bytes(repo["key_url"], timeout=20)
                     key_bytes = dearmor_pgp_key(raw_key.decode("utf-8")) if b"-----BEGIN PGP " in raw_key else raw_key
+                    if expected_sha:
+                        verify_sha256_bytes(key_bytes, expected_sha, label=f"APT keyring {repo['name']}")
                     sudo_write_bytes(ctx, keyring, key_bytes)
                 sudo_write_bytes(ctx, Path(repo["sources_file"]), p.sources_content.encode("utf-8"))
                 if repo.get("debconf_preseed"):
@@ -242,7 +277,7 @@ class LinuxReposHandler(ModuleHandler):
         res = apply_each(spec, changes, _apply_one)
         if repo_changed and res.ok:
             try:
-                _apt_update(ctx)
+                _apt_update(ctx, force=True)
             except Exception as exc:
                 res.ok = False
                 res.errors.append(str(exc))
@@ -261,7 +296,10 @@ class LinuxAptHandler(ModuleHandler):
             changes.append(Change(spec.name, f"apt:{pkg}", st, requires_sudo=(st == MISSING), payload=_AptPkgAction(pkg)))
 
         for repo in cfg.get("deb822_repos", []):
-            repo_ready = Path(repo["sources_file"]).is_file()
+            name = _require_repo_str(repo, "name", "deb822_repos")
+            sources_path = Path(_require_repo_str(repo, "sources_file", f"deb822_repos[{name}]"))
+            keyring_path = Path(_require_repo_str(repo, "keyring", f"deb822_repos[{name}]"))
+            repo_ready = sources_path.is_file() and _keyring_matches(keyring_path, repo.get("key_sha256"))
             for pkg in repo.get("packages", []):
                 if pkg in installed:
                     changes.append(Change(spec.name, f"apt:{pkg}", SYNCED, payload=_AptPkgAction(pkg)))
@@ -273,7 +311,7 @@ class LinuxAptHandler(ModuleHandler):
                             spec.name,
                             f"apt:{pkg}",
                             DEFERRED,
-                            detail=f"requires linux-repos ({repo['name']})",
+                            detail=f"requires linux-repos ({name})",
                             requires_sudo=True,
                         )
                     )
@@ -289,6 +327,8 @@ class LinuxAptHandler(ModuleHandler):
                     Change(spec.name, label, MISSING, detail=f"-> {target}", payload=_BinSymlinkAction(dst, Path(target)))
                 )
                 continue
+            except NotADirectoryError as exc:
+                raise RuntimeError(f"Parent path component of {dst} is not a directory: {exc}") from exc
 
             if stat.S_ISLNK(st.st_mode):
                 raw_cur = os.readlink(str(dst))
@@ -461,6 +501,12 @@ class LinuxDesktopHandler(ModuleHandler):
                     if res.returncode != 0:
                         failed_remotes.add(p.name)
                         raise RuntimeError((res.stderr or "").strip() or f"rc={res.returncode}")
+                    chk = run_cmd([flatpak_bin, "remotes", "--user", "--columns=name"], ctx)
+                    if chk.returncode == 0 and p.name not in set(stdout_lines(chk)):
+                        en = run_cmd([flatpak_bin, "remote-modify", "--user", "--enable", p.name], ctx)
+                        if en.returncode != 0:
+                            failed_remotes.add(p.name)
+                            raise RuntimeError((en.stderr or "").strip() or f"rc={en.returncode}")
                     applied += 1
                 elif isinstance(p, _FlatpakAppAction):
                     if p.remote in failed_remotes:

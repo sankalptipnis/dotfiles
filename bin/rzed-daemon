@@ -1,29 +1,37 @@
 #!/usr/bin/env python3
 """On-demand macOS launchd socket handler for `rzed` (inetdCompatibility).
 
-Reads one JSON request from stdin, strictly validates host & paths, and opens
-them in local Zed via `zed ssh://<host><path>`. Exits immediately (0 MB idle).
+Reads one JSON request from stdin, strictly validates host & paths (with optional
+host allowlist at `~/.config/rzed/allowed_hosts`), and opens them in local Zed
+via `zed ssh://<host><path>`. Exits immediately (0 MB idle).
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
+import time
 import urllib.parse
+from collections.abc import Collection
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import Any
 
 MAX_REQUEST_BYTES = 8192
 MAX_PATHS = 20
-_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$")
+READ_TIMEOUT_S = 5.0
+ZED_TIMEOUT_S = 10.0
+_HOST_RE = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,127}$")
 _POS_RE = re.compile(r"^(.*?)(:\d+(?::\d+)?)$")
+_POS_ONLY_RE = re.compile(r"^(?::\d+(?::\d+)?)?$")
 
 
-def find_zed_cli() -> Optional[str]:
+def find_zed_cli() -> str | None:
     for candidate in (
         "/opt/homebrew/bin/zed",
         "/usr/local/bin/zed",
@@ -34,33 +42,83 @@ def find_zed_cli() -> Optional[str]:
     return shutil.which("zed")
 
 
-def build_ssh_uris(req: Any) -> Tuple[List[str], List[str]]:
+def load_allowed_hosts(path: Path | None = None) -> frozenset[str] | None:
+    """Load optional host allowlist from `~/.config/rzed/allowed_hosts` (None if file absent)."""
+    cfg_path = path
+    if cfg_path is None:
+        env_path = os.environ.get("RZED_ALLOWED_HOSTS", "").strip()
+        if env_path:
+            cfg_path = Path(env_path)
+        else:
+            xdg_cfg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+            base = Path(xdg_cfg) if (xdg_cfg and os.path.isabs(xdg_cfg)) else (Path.home() / ".config")
+            cfg_path = base / "rzed" / "allowed_hosts"
+    if not cfg_path.is_file():
+        return None
+    hosts: set[str] = set()
+    for raw in cfg_path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line:
+            hosts.add(line)
+    return frozenset(hosts)
+
+
+def _check_allowed_host(host: str, allowed_hosts: Collection[str] | None) -> None:
+    if allowed_hosts is None:
+        return
+    bare_host = host.rsplit("@", 1)[-1]
+    if host not in allowed_hosts and bare_host not in allowed_hosts:
+        raise ValueError(f"SSH host not in allowed_hosts: {host!r}")
+
+
+def _validate_path_text(text: str) -> None:
+    if not text.startswith("/"):
+        raise ValueError(f"path must be absolute: {text!r}")
+    if any(ord(ch) < 32 or ch == "\x7f" for ch in text):
+        raise ValueError("path contains control characters")
+
+
+def build_ssh_uris(
+    req: Any,
+    *,
+    allowed_hosts: Collection[str] | None = None,
+) -> tuple[list[str], list[str]]:
     if not isinstance(req, dict):
-        raise ValueError("request must be a JSON object")
+        raise TypeError("request must be a JSON object")
 
     host = req.get("host")
     if not isinstance(host, str) or not _HOST_RE.match(host):
         raise ValueError(f"invalid SSH host: {host!r}")
+    _check_allowed_host(host, allowed_hosts)
 
     raw_paths = req.get("paths")
     if not isinstance(raw_paths, list) or not raw_paths or len(raw_paths) > MAX_PATHS:
         raise ValueError(f"paths must be a non-empty list of at most {MAX_PATHS} paths")
 
-    uris: List[str] = []
+    uris: list[str] = []
     for item in raw_paths:
-        if not isinstance(item, str) or not item.startswith("/"):
-            raise ValueError(f"path must be absolute: {item!r}")
-        if any(ord(ch) < 32 or ch == "\x7f" for ch in item):
-            raise ValueError("path contains control characters")
-        m = _POS_RE.match(item)
-        if m and m.group(1).startswith("/"):
-            base_path, pos = m.group(1), m.group(2)
+        if isinstance(item, dict):
+            base_path = item.get("path")
+            pos = item.get("pos", "")
+            if not isinstance(base_path, str) or not isinstance(pos, str):
+                raise TypeError(f"invalid structured path entry: {item!r}")
+            _validate_path_text(base_path)
+            if not _POS_ONLY_RE.match(pos):
+                raise ValueError(f"invalid position suffix: {pos!r}")
+        elif isinstance(item, str):
+            _validate_path_text(item)
+            m = _POS_RE.match(item)
+            if m and m.group(1).startswith("/"):
+                base_path, pos = m.group(1), m.group(2)
+            else:
+                base_path, pos = item, ""
         else:
-            base_path, pos = item, ""
+            raise TypeError(f"path must be absolute string or path object: {item!r}")
+
         encoded = urllib.parse.quote(base_path, safe="/")
         uris.append(f"ssh://{host}{encoded}{pos}")
 
-    flags: List[str] = []
+    flags: list[str] = []
     if req.get("new_window") is True:
         flags.append("-n")
     elif req.get("add") is True:
@@ -68,42 +126,83 @@ def build_ssh_uris(req: Any) -> Tuple[List[str], List[str]]:
     return flags, uris
 
 
-def handle_stream(raw_bytes: bytes, *, zed_cli: Optional[str] = None) -> str:
+def handle_stream(
+    raw_bytes: bytes,
+    *,
+    zed_cli: str | None = None,
+    allowed_hosts: Collection[str] | None = None,
+) -> str:
     if not raw_bytes:
         return "ERR empty request"
     if len(raw_bytes) > MAX_REQUEST_BYTES:
         return "ERR request too large"
     try:
+        effective_allowed = load_allowed_hosts() if allowed_hosts is None else allowed_hosts
         req = json.loads(raw_bytes.decode("utf-8"))
-        flags, uris = build_ssh_uris(req)
-    except (UnicodeDecodeError, ValueError) as exc:
+        flags, uris = build_ssh_uris(req, allowed_hosts=effective_allowed)
+    except (OSError, UnicodeDecodeError, ValueError, TypeError) as exc:
         return f"ERR {exc}"
 
     cli = zed_cli or find_zed_cli()
     if not cli:
         return "ERR zed CLI not found on local Mac"
 
-    res = subprocess.run(
-        [cli, *flags, *uris],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    try:
+        res = subprocess.run(
+            [cli, *flags, *uris],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=ZED_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return "ERR zed CLI timed out"
+    except OSError as exc:
+        return f"ERR zed invocation failed: {exc}"
+
     if res.returncode != 0:
         err = (res.stderr or res.stdout or f"rc={res.returncode}").strip().splitlines()[0]
         return f"ERR zed failed: {err}"
     return "OK"
 
 
-def main() -> int:
-    raw = sys.stdin.buffer.readline(MAX_REQUEST_BYTES + 1)
-    reply = handle_stream(raw)
+def _read_request_line(stream: Any, timeout: float = READ_TIMEOUT_S) -> bytes:
+    """Read one bounded request line with a timeout so idle clients cannot leak launchd workers."""
     try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return stream.readline(MAX_REQUEST_BYTES + 1)
+
+    buf = bytearray()
+    end_time = time.monotonic() + timeout
+    while len(buf) <= MAX_REQUEST_BYTES:
+        rem = end_time - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError("timed out waiting for request")
+        ready, _, _ = select.select([fd], [], [], rem)
+        if not ready:
+            raise TimeoutError("timed out waiting for request")
+        chunk = os.read(fd, MAX_REQUEST_BYTES + 1 - len(buf))
+        if not chunk:
+            break
+        nl = chunk.find(b"\n")
+        if nl != -1:
+            buf.extend(chunk[: nl + 1])
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def main() -> int:
+    try:
+        raw = _read_request_line(sys.stdin.buffer, timeout=READ_TIMEOUT_S)
+        reply = handle_stream(raw)
+    except TimeoutError as exc:
+        reply = f"ERR {exc}"
+    with contextlib.suppress(OSError):
         sys.stdout.buffer.write((reply + "\n").encode("utf-8"))
         sys.stdout.buffer.flush()
-    except OSError:
-        pass
     return 0 if reply == "OK" else 1
 
 

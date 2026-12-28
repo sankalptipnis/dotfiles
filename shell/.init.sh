@@ -24,13 +24,9 @@ if [[ $- == *i* ]]; then
 	done
 	unset file
 
-	# Load LS_COLORS: prefer bin/theme-generated ~/.config/dot/dircolors.sh when present,
+	# Load LS_COLORS: prefer bin/theme-generated ~/.config/dot/dircolors.sh (mode-checked),
 	# falling back cleanly to gdircolors/dircolors on tracked shell/.dircolors.
-	_dot_dc="${XDG_CONFIG_HOME:-$HOME/.config}/dot/dircolors.sh"
-	if [[ -f "$_dot_dc" && ! -L "$_dot_dc" && -O "$_dot_dc" ]]; then
-		# shellcheck source=/dev/null
-		source "$_dot_dc" 2>/dev/null
-	else
+	if ! _dot_sync_dircolors; then
 		_dc_bin=""
 		if command -v gdircolors >/dev/null 2>&1; then
 			_dc_bin="gdircolors"
@@ -52,5 +48,4 @@ if [[ $- == *i* ]]; then
 		fi
 		unset _dc_bin
 	fi
-	unset _dot_dc
 fi

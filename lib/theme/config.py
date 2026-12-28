@@ -616,7 +616,7 @@ def serialize_selection_toml(doc: SelectionDoc, *, is_seed: bool) -> str:
     if is_seed:
         lines.extend(
             [
-                "# Starter theme seed for new machines (`athena`, `atlas`, `vulcan`) and `theme reset`.",
+                "# Starter theme seed for new machines and `theme reset`.",
                 "# Machine-local theme choices live in `~/.config/dot/theme.toml` (untracked by Git).",
                 "# Update deliberately with `theme seed <palette>`.",
             ]

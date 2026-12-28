@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
-from dot.config import Context, LinkSpec, ModuleSpec
+from dot.config import ConfigError, Context, LinkSpec, ModuleSpec
 from dot.engine import (
     CONFLICT,
     DRIFTED,
@@ -265,8 +265,13 @@ class LinksHandler(ModuleHandler):
             desired = _resolve_target(ctx, link)
             dst = ctx.expand(link.dst)
 
-            if link.mode != "external" and not desired.exists():
-                raise RuntimeError(f"Manifest source missing in repo: {desired}")
+            if link.mode != "external":
+                if not desired.exists():
+                    raise RuntimeError(f"Manifest source missing in repo: {desired}")
+                if link.mode == "dir" and not desired.is_dir():
+                    raise ConfigError(f"[{spec.name}] link mode='dir' requires directory source: {desired}")
+                if link.mode == "file" and not desired.is_file():
+                    raise ConfigError(f"[{spec.name}] link mode='file' requires file source: {desired}")
 
             try:
                 st = os.lstat(str(dst))

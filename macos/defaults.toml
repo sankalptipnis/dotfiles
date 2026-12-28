@@ -141,7 +141,7 @@ SortColumn = "CPUUsage"
 SortDirection = 0
 
 [user."com.apple.Terminal"]
-StringEncodings = ["4"]
+StringEncodings = [4]
 
 [user."com.apple.print.PrintingPrefs"]
 "Quit When Finished" = true

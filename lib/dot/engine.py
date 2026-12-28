@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import graphlib
 import os
+import stat
 import subprocess
 import sys
 import threading
@@ -114,9 +115,17 @@ class RunLogger:
 
     def __init__(self, state_dir: Path, run_id: str) -> None:
         log_dir = state_dir / "logs"
-        log_dir.mkdir(parents=True, exist_ok=True)
+        state_dir.mkdir(parents=True, exist_ok=True)
+        if log_dir.exists() or log_dir.is_symlink():
+            lst = os.lstat(str(log_dir))
+            if stat.S_ISLNK(lst.st_mode) or not stat.S_ISDIR(lst.st_mode):
+                raise OSError(f"Refusing to log into symlinked or non-directory path: {log_dir}")
+        else:
+            log_dir.mkdir(mode=0o700)
+        os.chmod(str(log_dir), 0o700)
         self.path: Path = log_dir / f"{run_id}.log"
-        self._fp = open(self.path, "a", encoding="utf-8")
+        fd = os.open(str(self.path), os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
+        self._fp = os.fdopen(fd, "a", encoding="utf-8")
         self.write(f"=== dot run {run_id} ===")
 
     def __enter__(self) -> "RunLogger":
@@ -196,9 +205,10 @@ class SudoSession:
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    check=False,
                 )
             else:
-                res = subprocess.run(["sudo", "-v"])
+                res = subprocess.run(["sudo", "-v"], check=False)
         except OSError:
             return False
 
@@ -219,6 +229,7 @@ class SudoSession:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     timeout=10,
+                    check=False,
                 )
                 if res.returncode != 0:
                     self.refresh_failed = True
@@ -395,7 +406,7 @@ def plan_sudo_need(
             if is_opt:
                 if c.actionable or (c.status == DEFERRED and has_predecessor_in_plan):
                     opt = True
-            elif c.actionable or c.status == DEFERRED:
+            elif c.actionable or (c.status == DEFERRED and has_predecessor_in_plan):
                 req = True
     return req, (opt and not req)
 
