@@ -131,6 +131,7 @@ cask 'orbstack'
 # AI & communications
 cask 'claude'
 cask 'chatgpt'
+cask 'google-gemini'
 cask 'wispr-flow'
 cask 'mimestream'
 cask 'notion-calendar'

@@ -49,7 +49,7 @@ Create these only on machines that need them:
    - **Input Monitoring:** `Raycast` *(for Caps Lock Hyper Key)*, `LinearMouse` *(if prompted)*
    - **Local Network:** `Airflow`, `Tailscale`, `Google Chrome`, `Firefox`, `OrbStack`, `T3 Code (Nightly)`
    - **Calendars:** `Dato`, `Notion Calendar`, `Raycast`
-   - **Camera & Microphone:** `Zoom`, `WhatsApp`, `Google Chrome`, `Firefox`, `ChatGPT`, `Wispr Flow` *(on first call/voice use)*
+   - **Camera & Microphone:** `Zoom`, `WhatsApp`, `Google Chrome`, `Firefox`, `ChatGPT`, `Gemini`, `Wispr Flow` *(on first call/voice use)*
 9. **Login Items & Extensions (System Settings → General → Login Items & Extensions):**
    - **Network Extensions / VPN:** `Tailscale`, `AdGuard`, `AdGuard VPN`
    - **Quick Look Extensions:** Open `Syntax Highlight`, `QLMarkdown`, and `QuickLook Video` once each, then enable all 3 under **Quick Look**
