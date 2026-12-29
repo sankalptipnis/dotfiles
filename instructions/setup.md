@@ -90,7 +90,7 @@ Run this after any major macOS or Ubuntu upgrade:
    ./dot diff        # Flags any symlinks, /etc/shells, Firewall, or defaults the upgrade reset
    ```
 3. **Re-converge:** `./dot apply` — restores reset settings and flags any broken/rejected keys or packages.
-4. **Update packages & runtimes:** `topgrade`
+4. **Update packages & runtimes:** `up quick` *(or `up all` / `up pick` — wraps `topgrade` with `up diff` outdated previews and `-i` interactive mode)*
 5. **Prune stale/renamed `defaults` (macOS only, if a preference stopped working):** Snapshot `defaults read > /tmp/before`, toggle the setting in System Settings, snapshot `defaults read > /tmp/after`, `diff /tmp/before /tmp/after`, and update `macos/defaults.toml`.
 6. **Optional spring clean:** `./dot cleanup` to review and remove untracked Brew/VS Code items and old backups/logs.
 7. **Sync:** Commit & push `~/dotfiles`, then run `git pull && ./dot apply` on your other machines.

@@ -1,0 +1,483 @@
+"""CLI entrypoint for `up` (list, diff, run, pick) styled to match `./dot`."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Sequence
+from datetime import datetime
+from pathlib import Path
+
+from up.picker import pick_steps_tui
+from up.probes import (
+    ERROR,
+    OUTDATED,
+    SKIPPED,
+    UNCHECKED,
+    UP_TO_DATE,
+    ProbeItem,
+    check_mas_spotlight_health,
+    probe_steps_parallel,
+)
+from up.registry import (
+    GROUP_DESCRIPTIONS,
+    StepSpec,
+    UpError,
+    build_topgrade_argv,
+    detect_os,
+    groups_for_os,
+    resolve_steps,
+    step_available,
+    steps_for_os,
+)
+
+_GLYPHS = {
+    UP_TO_DATE: ("✓", "32"),
+    OUTDATED: ("~", "33"),
+    ERROR: ("!", "31"),
+    UNCHECKED: ("·", "90"),
+    SKIPPED: ("-", "90"),
+}
+
+_SUBCOMMANDS = frozenset({"list", "diff", "run", "pick"})
+
+
+def _c(text: str, code: str) -> str:
+    if not (sys.stdout.isatty() and not os.environ.get("NO_COLOR")):
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+
+def _topgrade_config_path(repo_root: Path) -> Path | None:
+    user_cfg = Path.home() / ".config" / "topgrade.toml"
+    if user_cfg.is_file():
+        return user_cfg
+    repo_cfg = repo_root / "topgrade" / "topgrade.toml"
+    if repo_cfg.is_file():
+        return repo_cfg
+    return None
+
+
+def render_override_config(base_text: str, *, interactive: bool, cleanup: bool) -> str:
+    """Produce a temporary topgrade.toml override with desired assume_yes/ask_retry/cleanup."""
+    updates = {
+        "assume_yes": "false" if interactive else "true",
+        "ask_retry": "true" if interactive else "false",
+        "cleanup": "true" if cleanup else "false",
+    }
+    lines = base_text.splitlines()
+    out: list[str] = []
+    in_misc = False
+    seen: set[str] = set()
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if in_misc:
+                for k, v in updates.items():
+                    if k not in seen:
+                        out.append(f"{k} = {v}")
+                        seen.add(k)
+            in_misc = stripped == "[misc]"
+            out.append(line)
+            continue
+        if in_misc:
+            replaced = False
+            for k, v in updates.items():
+                if re.match(rf"^{re.escape(k)}\s*=", stripped):
+                    out.append(f"{k} = {v}")
+                    seen.add(k)
+                    replaced = True
+                    break
+            if replaced:
+                continue
+        out.append(line)
+    if in_misc:
+        for k, v in updates.items():
+            if k not in seen:
+                out.append(f"{k} = {v}")
+                seen.add(k)
+    elif not seen:
+        out.append("")
+        out.append("[misc]")
+        for k, v in updates.items():
+            out.append(f"{k} = {v}")
+    return "\n".join(out) + "\n"
+
+
+def _write_run_log(
+    *,
+    current_os: str,
+    steps: Sequence[StepSpec],
+    argv: Sequence[str],
+    interactive: bool,
+    dry_run: bool,
+    elapsed_s: float,
+    returncode: int,
+    home: Path | None = None,
+) -> Path | None:
+    base_home = home or Path.home()
+    log_dir = base_home / ".local" / "state" / "dot" / "logs"
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        if log_dir.is_symlink():
+            return None
+        os.chmod(str(log_dir), 0o700)
+        ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+        log_path = log_dir / f"up-{ts}-{os.getpid()}.log"
+        fd = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(f"timestamp: {datetime.now().isoformat(timespec='seconds')}\n")
+            fh.write(f"os: {current_os}\n")
+            fh.write(f"mode: {'dry-run' if dry_run else ('interactive' if interactive else 'non-interactive')}\n")
+            fh.write(f"steps: {', '.join(s.name for s in steps)}\n")
+            fh.write(f"argv: {shlex.join(argv)}\n")
+            fh.write(f"duration_s: {elapsed_s:.2f}\n")
+            fh.write(f"returncode: {returncode}\n")
+        st = os.lstat(str(log_path))
+        if stat.S_ISLNK(st.st_mode):
+            return None
+        return log_path
+    except OSError:
+        return None
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="up",
+        description="Cross-OS upgrade utility built on Topgrade (styled to match ./dot).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  up list                    Show groups & steps for this OS\n"
+            "  up diff                    Check outdated packages in 'quick' group\n"
+            "  up diff all -v             Check all steps (including up-to-date)\n"
+            "  up quick                   Run fast daily updates non-interactively\n"
+            "  up all -x tlmgr,os         Run everything except TeX Live & macOS updates\n"
+            "  up brew mas                Upgrade only Homebrew formulae & Mac App Store\n"
+            "  up -i brew mas             Run brew & mas interactively (prompts & retries)\n"
+            "  up pick   (or: up -i)      Open interactive checkbox picker\n"
+            "  up -n all                  Preview exact Topgrade dry-run for 'all'"
+        ),
+    )
+    sub = p.add_subparsers(dest="command")
+
+    sub.add_parser("list", help="List available groups and steps for this OS")
+
+    p_diff = sub.add_parser("diff", help="Check outdated packages (read-only preview)")
+    p_diff.add_argument("targets", nargs="*", help="Groups or steps to check (default: quick)")
+    p_diff.add_argument(
+        "-x",
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="STEP",
+        help="Group or step to exclude (repeatable or comma-separated, e.g. -x tlmgr,os)",
+    )
+    p_diff.add_argument("-v", "--verbose", action="store_true", help="Include up-to-date and unchecked steps")
+    p_diff.add_argument("--refresh", action="store_true", help="Refresh Homebrew index (`brew update`) before checking")
+
+    p_run = sub.add_parser("run", help="Run upgrades via Topgrade (shorthand: `up <target>...`)")
+    p_run.add_argument("targets", nargs="*", help="Groups or steps to upgrade (e.g. quick, all, brew, mas)")
+    p_run.add_argument(
+        "-x",
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="STEP",
+        help="Group or step to exclude (repeatable or comma-separated, e.g. -x tlmgr,os)",
+    )
+    p_run.add_argument("-i", "--interactive", action="store_true", help="Enable Topgrade prompts & retry questions")
+    p_run.add_argument("-n", "--dry-run", action="store_true", help="Preview resolved plan & run `topgrade --dry-run`")
+    p_run.add_argument("--no-cleanup", action="store_true", help="Skip package cleanup for this run")
+    p_run.add_argument("--no-log", action="store_true", help="Do not write a run log entry")
+
+    p_pick = sub.add_parser("pick", help="Open interactive checkbox picker to select steps")
+    p_pick.add_argument("-i", "--interactive", action="store_true", help="Default picker to interactive Topgrade prompts")
+    p_pick.add_argument("-n", "--dry-run", action="store_true", help="Dry-run the picked steps")
+    p_pick.add_argument("--no-cleanup", action="store_true", help="Skip package cleanup for this run")
+    p_pick.add_argument("--no-log", action="store_true", help="Do not write a run log entry")
+
+    return p
+
+
+def _cmd_list(current_os: str) -> int:
+    groups = groups_for_os(current_os)
+    steps = steps_for_os(current_os)
+
+    print(_c(f"Groups ({current_os}):", "1"))
+    for gname, members in groups.items():
+        desc = GROUP_DESCRIPTIONS.get(gname, "")
+        print(f"  {_c(f'{gname:<10}', '36')} {', '.join(members)}")
+        if desc:
+            print(f"  {'':10} {_c(desc, '90')}")
+
+    print(_c(f"\nSteps ({current_os}):", "1"))
+    for step in steps:
+        avail = step_available(step)
+        glyph = _c("✓", "32") if avail else _c("-", "90")
+        sudo_tag = f" {_c('(sudo)', '33')}" if step.requires_sudo else ""
+        miss_tag = "" if avail else f" {_c(f'[{step.check_bin} not found]', '90')}"
+        print(f"  {glyph} {step.name:<11} {step.description}{sudo_tag}{miss_tag}")
+    return 0
+
+
+def _print_diff(
+    plan: dict[str, list[ProbeItem]],
+    unavailable: Sequence[StepSpec],
+    *,
+    verbose: bool,
+) -> tuple[int, int]:
+    counts = {k: 0 for k in _GLYPHS}
+    for step_name, items in plan.items():
+        for it in items:
+            counts[it.status] = counts.get(it.status, 0) + 1
+        visible = [it for it in items if verbose or it.status in (OUTDATED, ERROR)]
+        if not visible:
+            continue
+        print(_c(f"\n[{step_name}]", "1"))
+        for it in visible:
+            glyph, color = _GLYPHS.get(it.status, ("?", "37"))
+            if it.detail:
+                print(f"  {_c(glyph, color)} {it.item}  {_c(it.detail, '90')}")
+            else:
+                print(f"  {_c(glyph, color)} {it.item}")
+
+    if verbose and unavailable:
+        print(_c("\n[unavailable]", "1"))
+        for step in unavailable:
+            counts[SKIPPED] += 1
+            print(f"  {_c('-', '90')} {step.name}  {_c(f'{step.check_bin} not installed', '90')}")
+    else:
+        counts[SKIPPED] += len(unavailable)
+
+    summary = (
+        f"\nSummary: {counts[OUTDATED]} outdated, {counts[ERROR]} error, "
+        f"{counts[UP_TO_DATE]} up to date, {counts[UNCHECKED]} unchecked, {counts[SKIPPED]} skipped"
+    )
+    print(_c(summary, "1"))
+    return counts[OUTDATED], counts[ERROR]
+
+
+def _split_excludes(raw: Sequence[str]) -> list[str]:
+    out: list[str] = []
+    for item in raw:
+        out.extend(part.strip() for part in item.split(",") if part.strip())
+    return out
+
+
+def _cmd_diff(args: argparse.Namespace, current_os: str) -> int:
+    targets = args.targets or ["quick"]
+    active, unavailable = resolve_steps(targets, current_os=current_os, excludes=_split_excludes(args.exclude))
+    if not active:
+        print("No installed steps match the requested targets.")
+        return 0
+
+    if args.refresh and any(s.name in ("brew", "cask") for s in active) and shutil.which("brew"):
+        print(_c("Refreshing Homebrew index…", "90"))
+        subprocess.run(["brew", "update"], check=False)
+
+    explicit = {t.strip().lower() for t in targets}
+    plan = probe_steps_parallel(active, explicit_targets=explicit)
+    outdated, errors = _print_diff(plan, unavailable, verbose=args.verbose)
+    if errors > 0:
+        return 2
+    return 1 if outdated > 0 else 0
+
+
+def _execute_steps(
+    steps: Sequence[StepSpec],
+    *,
+    unavailable: Sequence[StepSpec],
+    current_os: str,
+    repo_root: Path,
+    interactive: bool,
+    dry_run: bool,
+    cleanup: bool,
+    write_log: bool,
+) -> int:
+    topgrade_bin = shutil.which("topgrade")
+    if not topgrade_bin:
+        print(_c("Error: 'topgrade' not found on PATH.", "31"), file=sys.stderr)
+        return 2
+
+    if not steps:
+        print("No installed steps selected — nothing to do.")
+        return 0
+
+    mode_label = "dry-run" if dry_run else ("interactive" if interactive else "non-interactive")
+    sudo_steps = [s.name for s in steps if s.requires_sudo]
+
+    print(_c(f"\n[up] {current_os} · {mode_label} · {len(steps)} step(s)", "1"))
+    print(f"  {_c('·', '90')} steps: {', '.join(s.name for s in steps)}")
+    if unavailable:
+        print(f"  {_c('-', '90')} skipped (not installed): {', '.join(s.name for s in unavailable)}")
+    if sudo_steps:
+        print(f"  {_c('!', '33')} requires sudo: {', '.join(sudo_steps)}")
+
+    # macOS pre-flight: warn if Spotlight dropped App Store apps before running `mas`
+    if current_os == "macos" and any(s.name == "mas" for s in steps):
+        mas_warn = check_mas_spotlight_health()
+        if mas_warn:
+            print(f"  {_c('!', '33')} mas warning: {mas_warn}")
+
+    # Prime sudo once up front so Touch ID / password isn't requested mid-run
+    if sudo_steps and not dry_run and shutil.which("sudo"):
+        print(_c("\nPriming sudo credentials…", "90"))
+        sudo_res = subprocess.run(["sudo", "-v"], check=False)
+        if sudo_res.returncode != 0:
+            print(_c("Warning: sudo authentication failed; privileged steps may fail.", "33"), file=sys.stderr)
+
+    # Synthesize a temporary config override whenever mode or cleanup differs from user's topgrade.toml
+    base_cfg = _topgrade_config_path(repo_root)
+    tmp_cfg_path: str | None = None
+    try:
+        if base_cfg is not None:
+            override_text = render_override_config(
+                base_cfg.read_text(encoding="utf-8"),
+                interactive=interactive,
+                cleanup=cleanup,
+            )
+            fd, tmp_cfg_path = tempfile.mkstemp(prefix="up-topgrade-", suffix=".toml")
+            os.chmod(tmp_cfg_path, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(override_text)
+
+        argv = build_topgrade_argv(
+            steps,
+            topgrade_bin=topgrade_bin,
+            config_path=tmp_cfg_path,
+            interactive=interactive,
+            dry_run=dry_run,
+            cleanup=cleanup,
+        )
+        if dry_run:
+            print(f"  {_c('·', '90')} command: {shlex.join(argv)}")
+
+        print()
+        t0 = time.monotonic()
+        res = subprocess.run(argv, check=False)
+        elapsed = time.monotonic() - t0
+    finally:
+        if tmp_cfg_path:
+            try:
+                os.unlink(tmp_cfg_path)
+            except OSError:
+                pass
+
+    log_path = None
+    if write_log and not dry_run:
+        log_path = _write_run_log(
+            current_os=current_os,
+            steps=steps,
+            argv=argv,
+            interactive=interactive,
+            dry_run=dry_run,
+            elapsed_s=elapsed,
+            returncode=res.returncode,
+        )
+
+    glyph = _c("✓", "32") if res.returncode == 0 else _c("!", "31")
+    status = "completed" if res.returncode == 0 else f"exited with code {res.returncode}"
+    print(_c(f"\n[up] {glyph} {status} in {elapsed:.1f}s ({len(steps)} step(s))", "1"))
+    if log_path:
+        print(_c(f"Log: {log_path}", "90"))
+    return res.returncode
+
+
+def _cmd_run(args: argparse.Namespace, current_os: str, repo_root: Path) -> int:
+    if not args.targets:
+        if args.interactive:
+            return _cmd_pick(args, current_os, repo_root)
+        raise UpError("Specify one or more targets (e.g. `up quick`, `up all`, `up brew mas`), or use `up pick`.")
+
+    active, unavailable = resolve_steps(args.targets, current_os=current_os, excludes=_split_excludes(args.exclude))
+    return _execute_steps(
+        active,
+        unavailable=unavailable,
+        current_os=current_os,
+        repo_root=repo_root,
+        interactive=args.interactive,
+        dry_run=args.dry_run,
+        cleanup=not args.no_cleanup,
+        write_log=not args.no_log,
+    )
+
+
+def _cmd_pick(args: argparse.Namespace, current_os: str, repo_root: Path) -> int:
+    installed = [s for s in steps_for_os(current_os) if step_available(s)]
+    if not installed:
+        print("No supported upgrade tools found on PATH.")
+        return 0
+    picked = pick_steps_tui(
+        installed,
+        current_os=current_os,
+        initial_interactive=bool(getattr(args, "interactive", False)),
+    )
+    if not picked:
+        print("Cancelled.")
+        return 0
+    chosen_steps, interactive_mode = picked
+    return _execute_steps(
+        chosen_steps,
+        unavailable=(),
+        current_os=current_os,
+        repo_root=repo_root,
+        interactive=interactive_mode,
+        dry_run=bool(getattr(args, "dry_run", False)),
+        cleanup=not bool(getattr(args, "no_cleanup", False)),
+        write_log=not bool(getattr(args, "no_log", False)),
+    )
+
+
+def normalize_argv(argv: Sequence[str]) -> list[str]:
+    """Allow concise shorthand (`up quick`, `up -i`, `up -n brew`) while keeping bare `up` as `--help`."""
+    args = list(argv)
+    if not args:
+        return ["--help"]
+    if args[0] in ("-h", "--help") or args[0] in _SUBCOMMANDS:
+        return args
+    # `up -i` (with only flags, no targets) opens the interactive picker; otherwise route to `run`
+    if args[0] in ("-i", "--interactive") and all(a.startswith("-") for a in args):
+        return ["pick", *args]
+    return ["run", *args]
+
+
+def main(argv: Sequence[str] | None = None, repo_root: str | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    parser = _build_parser()
+
+    # Bare `up` prints help cleanly and exits 0
+    if not raw_argv:
+        parser.print_help()
+        return 0
+
+    norm = normalize_argv(raw_argv)
+    args = parser.parse_args(norm)
+    root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]
+
+    try:
+        current_os = detect_os()
+        if args.command == "list":
+            return _cmd_list(current_os)
+        if args.command == "diff":
+            return _cmd_diff(args, current_os)
+        if args.command == "run":
+            return _cmd_run(args, current_os, root)
+        if args.command == "pick":
+            return _cmd_pick(args, current_os, root)
+        parser.print_help()
+        return 0
+    except UpError as exc:
+        print(_c(f"Error: {exc}", "31"), file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130

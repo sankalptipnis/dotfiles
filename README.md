@@ -6,7 +6,7 @@ Portable cross-OS workstation configuration for **macOS (Apple Silicon)** and **
 
 ## Highlights
 
-- **Unified Bash + Starship** shell across macOS and Ubuntu (`eza`, `fzf`, `zoxide`, `ripgrep`, `fd`, `bat`, `yazi`, `direnv`, `lazygit`, `lazydocker`, `topgrade`).
+- **Unified Bash + Starship** shell across macOS and Ubuntu (`eza`, `fzf`, `zoxide`, `ripgrep`, `fd`, `bat`, `yazi`, `direnv`, `lazygit`, `lazydocker`, `topgrade`), plus `bin/up` (`up list` / `up diff` / `up quick` / `up pick`) for targeted cross-OS upgrades on top of Topgrade.
 - **Ghostty** terminal with Natural Text Editing keybindings and theme-synced palettes.
 - **Zed**, **VS Code**, **Sublime Text**, and **T3 Code** (Clawd UI base + portable skills) with unified palette switching, Terminal Looks, and interactive `theme studio` via `bin/theme` (see [themes/README.md](themes/README.md)), plus on-demand remote-to-local Zed opening via `bin/rzed`.
 - **1Password SSH agent** (`~/.1password/agent.sock`) across both OSes.
