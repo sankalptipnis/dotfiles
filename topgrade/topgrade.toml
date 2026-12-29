@@ -3,10 +3,10 @@
 
 [misc]
 run_in_tmux = false
-assume_yes = false
+assume_yes = true
 cleanup = true
 display_time = true
-ask_retry = true
+ask_retry = false
 notify_end = "always"
 # Keep git repo pulls manual, avoid mutating Compose-managed Docker containers,
 # leave VS Code & T3-managed AI harnesses to their own updaters, and avoid
