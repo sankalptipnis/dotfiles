@@ -671,6 +671,75 @@ class MacOSHelpersTests(_IsolatedEnvTestCase):
         self.assertEqual(_defaults_write_args([4]), ["-array", "-int", "4"])
         self.assertEqual(_defaults_write_args(["en-GB", "en"]), ["-array", "-string", "en-GB", "-string", "en"])
 
+    def test_symbolic_hotkeys_probe_apply_and_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = root / "defaults.toml"
+            cfg.write_text(
+                '[symbolic_hotkeys."64"]\nenabled = false\nparameters = [65535, 49, 1048576]\ntype = "standard"\n',
+                encoding="utf-8",
+            )
+            spec = ModuleSpec(name="defaults", os="macos", kind="defaults", description="", file="defaults.toml")
+            ctx = Context(repo_root=root, current_os="macos", arch="arm64", home=root)
+
+            # Live already matches (even with int 0 for False) -> SYNCED
+            live_synced = {
+                "AppleSymbolicHotKeys": {
+                    "64": {"enabled": 0, "value": {"parameters": [65535, 49, 1048576], "type": "standard"}},
+                    "65": {"enabled": True, "value": {"parameters": [65535, 49, 1572864], "type": "standard"}},
+                }
+            }
+            with mock.patch("dot.macos._export_domain_plist", return_value=live_synced):
+                changes = DefaultsHandler().probe(ctx, spec)
+            self.assertEqual(len(changes), 1)
+            self.assertEqual(changes[0].item, "symbolic_hotkeys.64")
+            self.assertEqual(changes[0].status, SYNCED)
+
+            # Live missing -> MISSING, and apply issues `defaults write ... -dict-add 64 <xml>`
+            with mock.patch("dot.macos._export_domain_plist", return_value={}):
+                missing = DefaultsHandler().probe(ctx, spec)
+            self.assertEqual(missing[0].status, MISSING)
+
+            calls: list[list[str]] = []
+
+            def _fake_run(cmd: list[str], _ctx: Context, **_kw: object) -> subprocess.CompletedProcess[str]:
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 1 if cmd[0] == "pgrep" else 0, stdout="", stderr="")
+
+            with mock.patch("dot.macos.run_cmd", side_effect=_fake_run):
+                res = DefaultsHandler().apply(ctx, spec, missing)
+            self.assertTrue(res.ok)
+            self.assertEqual(res.applied, 1)
+            write_cmds = [c for c in calls if c[:2] == ["defaults", "write"]]
+            self.assertEqual(len(write_cmds), 1)
+            self.assertEqual(
+                write_cmds[0][:6],
+                ["defaults", "write", "com.apple.symbolichotkeys", "AppleSymbolicHotKeys", "-dict-add", "64"],
+            )
+            self.assertIn("<false", write_cmds[0][6])
+            self.assertIn("<integer>1048576</integer>", write_cmds[0][6])
+
+            # Domain filter recognizes com.apple.symbolichotkeys
+            ctx_filtered = Context(
+                repo_root=root,
+                current_os="macos",
+                arch="arm64",
+                home=root,
+                defaults_domain_filters=frozenset({"com.apple.symbolichotkeys"}),
+            )
+            with mock.patch("dot.macos._export_domain_plist", return_value=live_synced):
+                self.assertEqual(len(DefaultsHandler().probe(ctx_filtered, spec)), 1)
+
+            # Validation rejects non-numeric ID, bool in parameters, and unknown fields
+            for bad in (
+                '[symbolic_hotkeys.spotlight]\nenabled = false\nparameters = [1, 2, 3]\n',
+                '[symbolic_hotkeys."64"]\nenabled = false\nparameters = [true, 49, 1048576]\n',
+                '[symbolic_hotkeys."64"]\nenabled = false\nparameters = [65535, 49, 1048576]\nextra = 1\n',
+            ):
+                cfg.write_text(bad, encoding="utf-8")
+                with self.assertRaises(ConfigError):
+                    DefaultsHandler().probe(ctx, spec)
+
     def test_export_domain_plist_propagates_errors_and_handles_empty(self) -> None:
         ctx = Context(repo_root=REPO_ROOT, current_os="macos", arch="arm64", home=REPO_ROOT)
         p_err = mock.patch(

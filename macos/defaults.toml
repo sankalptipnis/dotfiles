@@ -1,8 +1,9 @@
 # Declarative macOS `defaults` preferences (applied by `./dot`)
 # Namespaces:
-#   [user."<domain>"]        -> `defaults write <domain>`
-#   [currentHost."<domain>"] -> `defaults -currentHost write <domain>`
-#   [system."<domain>"]      -> `sudo defaults write /Library/Preferences/<domain>`
+#   [user."<domain>"]         -> `defaults write <domain>`
+#   [currentHost."<domain>"]  -> `defaults -currentHost write <domain>`
+#   [system."<domain>"]       -> `sudo defaults write /Library/Preferences/<domain>`
+#   [symbolic_hotkeys."<id>"] -> `defaults write com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add <id> ...`
 
 # ═════════════════════════════════════════════════════════════════════════════
 # USER DEFAULTS (`defaults write <domain>`)
@@ -222,3 +223,13 @@ AutomaticCheckEnabled = true
 ScheduleFrequency = 1
 AutomaticDownload = true
 CriticalUpdateInstall = true
+
+# ═════════════════════════════════════════════════════════════════════════════
+# SYMBOLIC HOTKEYS (`com.apple.symbolichotkeys` — merged via `-dict-add`)
+# ═════════════════════════════════════════════════════════════════════════════
+
+[symbolic_hotkeys."64"]
+# Unbind macOS Spotlight's Cmd+Space shortcut (Raycast owns Cmd+Space; Spotlight indexing stays ON)
+enabled = false
+parameters = [65535, 49, 1048576]
+type = "standard"

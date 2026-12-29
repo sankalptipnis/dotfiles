@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 from dot.config import ConfigError, Context, ModuleSpec, expand_path, load_toml
 from dot.engine import (
@@ -41,6 +42,12 @@ class _DefaultWriteAction:
     domain: str
     key: str
     value: Any
+
+
+@dataclass(frozen=True)
+class _SymbolicHotkeyAction:
+    hotkey_id: str
+    entry: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -84,6 +91,10 @@ class _DutiAction:
 
 # ─── macOS `defaults` (`macos/defaults.toml`) ────────────────────────────────
 
+_SYMBOLIC_HOTKEYS_DOMAIN = "com.apple.symbolichotkeys"
+_SYMBOLIC_HOTKEYS_KEY = "AppleSymbolicHotKeys"
+_SYMBOLIC_HOTKEY_FIELDS = frozenset({"enabled", "parameters", "type"})
+
 _DOMAIN_RESTART_MAP: dict[str, str] = {
     "com.apple.dock": "Dock",
     "com.apple.WindowManager": "Dock",
@@ -120,7 +131,48 @@ def defaults_equal(live: Any, desired: Any, home: Path | None = None) -> bool:
         return len(live) == len(desired) and all(
             defaults_equal(live[i], desired[i], home=home) for i in range(len(live))
         )
+    if isinstance(desired, dict) and isinstance(live, dict):
+        return live.keys() == desired.keys() and all(
+            defaults_equal(live[k], desired[k], home=home) for k in desired
+        )
     return live == desired
+
+
+def _parse_symbolic_hotkey(hotkey_id: str, spec_tbl: Any) -> dict[str, Any]:
+    """Validate and normalize a `[symbolic_hotkeys."<id>"]` entry into a macOS plist dict."""
+    if not hotkey_id.isdigit():
+        raise ConfigError(f"defaults.toml: symbolic_hotkeys ID must be numeric, got {hotkey_id!r}")
+    if not isinstance(spec_tbl, dict):
+        raise ConfigError(f"defaults.toml: [symbolic_hotkeys.{hotkey_id}] must be a table")
+    unknown = sorted(set(spec_tbl.keys()) - _SYMBOLIC_HOTKEY_FIELDS)
+    if unknown:
+        raise ConfigError(
+            f"defaults.toml: [symbolic_hotkeys.{hotkey_id}] has unknown field(s): {', '.join(unknown)}"
+        )
+    enabled = spec_tbl.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ConfigError(f"defaults.toml: [symbolic_hotkeys.{hotkey_id}].enabled must be a boolean")
+    params = spec_tbl.get("parameters")
+    if (
+        not isinstance(params, list)
+        or len(params) != 3
+        or any(isinstance(x, bool) or not isinstance(x, int) for x in params)
+    ):
+        raise ConfigError(
+            f"defaults.toml: [symbolic_hotkeys.{hotkey_id}].parameters must be a list of 3 integers"
+        )
+    hk_type = spec_tbl.get("type", "standard")
+    if not isinstance(hk_type, str) or not hk_type:
+        raise ConfigError(f"defaults.toml: [symbolic_hotkeys.{hotkey_id}].type must be a non-empty string")
+    return {"enabled": enabled, "value": {"parameters": list(params), "type": hk_type}}
+
+
+def _plist_xml_fragment(value: Any) -> str:
+    """Serialize a plist value to its inner XML element fragment for `defaults -dict-add`."""
+    root = ElementTree.fromstring(plistlib.dumps(value, fmt=plistlib.FMT_XML))
+    if len(root) != 1:
+        raise RuntimeError(f"Unexpected plist XML structure for {value!r}")
+    return ElementTree.tostring(root[0], encoding="unicode")
 
 
 def _encode_defaults_scalar(value: Any) -> list[str]:
@@ -167,7 +219,8 @@ class DefaultsHandler(ModuleHandler):
     def probe(self, ctx: Context, spec: ModuleSpec) -> list[Change]:
         cfg = load_toml(ctx.repo_file(spec))
         valid_scopes = ("user", "currentHost", "system")
-        unknown_scopes = sorted(set(cfg.keys()) - set(valid_scopes))
+        valid_top_keys = (*valid_scopes, "symbolic_hotkeys")
+        unknown_scopes = sorted(set(cfg.keys()) - set(valid_top_keys))
         if unknown_scopes:
             raise ConfigError(f"defaults.toml: unknown top-level scope(s): {', '.join(unknown_scopes)}")
         changes: list[Change] = []
@@ -179,6 +232,12 @@ class DefaultsHandler(ModuleHandler):
             if not isinstance(domains, dict):
                 raise ConfigError(f"defaults.toml: [{scope}] must be a table")
             all_domains.update(domains.keys())
+
+        symbolic_hotkeys = cfg.get("symbolic_hotkeys", {})
+        if not isinstance(symbolic_hotkeys, dict):
+            raise ConfigError("defaults.toml: [symbolic_hotkeys] must be a table")
+        if symbolic_hotkeys:
+            all_domains.add(_SYMBOLIC_HOTKEYS_DOMAIN)
 
         if filters:
             unknown = sorted(filters - all_domains)
@@ -212,6 +271,32 @@ class DefaultsHandler(ModuleHandler):
                                 payload=_DefaultWriteAction(scope, domain, key, desired),
                             )
                         )
+
+        if symbolic_hotkeys and (not filters or _SYMBOLIC_HOTKEYS_DOMAIN in filters):
+            # Validate all declared symbolic hotkeys before probing live state.
+            desired_hotkeys = {
+                hk_id: _parse_symbolic_hotkey(hk_id, entry_cfg)
+                for hk_id, entry_cfg in symbolic_hotkeys.items()
+            }
+            live_plist = _export_domain_plist(ctx, "user", _SYMBOLIC_HOTKEYS_DOMAIN)
+            raw_live_hotkeys = live_plist.get(_SYMBOLIC_HOTKEYS_KEY)
+            live_hotkeys = raw_live_hotkeys if isinstance(raw_live_hotkeys, dict) else {}
+            for hk_id, desired_entry in desired_hotkeys.items():
+                label = f"symbolic_hotkeys.{hk_id}"
+                if hk_id in live_hotkeys and defaults_equal(live_hotkeys[hk_id], desired_entry, home=ctx.home):
+                    changes.append(Change(spec.name, label, SYNCED))
+                else:
+                    st = DRIFTED if hk_id in live_hotkeys else MISSING
+                    live_repr = repr(live_hotkeys.get(hk_id)) if hk_id in live_hotkeys else "<unset>"
+                    changes.append(
+                        Change(
+                            spec.name,
+                            label,
+                            st,
+                            detail=f"{live_repr} -> {desired_entry!r}",
+                            payload=_SymbolicHotkeyAction(hk_id, desired_entry),
+                        )
+                    )
         return changes
 
     def apply(self, ctx: Context, spec: ModuleSpec, changes: list[Change]) -> ModuleResult:
@@ -221,14 +306,29 @@ class DefaultsHandler(ModuleHandler):
         touched_domains: set[str] = set()
 
         def _write_one(ch: Change) -> None:
-            act = ch.require_payload(_DefaultWriteAction)
-            cmd = [
-                *_defaults_argv(act.scope, "write", act.domain, use_sudo=(act.scope == "system")),
-                act.key,
-                *_defaults_write_args(act.value),
-            ]
-            run_cmd(cmd, ctx, check=True)
-            touched_domains.add(act.domain)
+            p = ch.payload
+            if isinstance(p, _DefaultWriteAction):
+                cmd = [
+                    *_defaults_argv(p.scope, "write", p.domain, use_sudo=(p.scope == "system")),
+                    p.key,
+                    *_defaults_write_args(p.value),
+                ]
+                run_cmd(cmd, ctx, check=True)
+                touched_domains.add(p.domain)
+            elif isinstance(p, _SymbolicHotkeyAction):
+                cmd = [
+                    "defaults",
+                    "write",
+                    _SYMBOLIC_HOTKEYS_DOMAIN,
+                    _SYMBOLIC_HOTKEYS_KEY,
+                    "-dict-add",
+                    p.hotkey_id,
+                    _plist_xml_fragment(p.entry),
+                ]
+                run_cmd(cmd, ctx, check=True)
+                touched_domains.add(_SYMBOLIC_HOTKEYS_DOMAIN)
+            else:
+                raise TypeError(f"Unexpected payload in defaults: {type(p).__name__}")
 
         res = apply_each(spec, changes, _write_one)
         for dom in touched_domains:

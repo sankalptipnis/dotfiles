@@ -4,6 +4,11 @@
 local hyper = { "ctrl", "alt", "cmd" }
 local ultra = { "shift", "ctrl", "alt", "cmd" }
 
+local function hasHeldModifiers()
+    local mods = hs.eventtap.checkKeyboardModifiers()
+    return mods.cmd or mods.ctrl or mods.alt or mods.shift
+end
+
 --------------------------------------------
 -- Reload config (manual + auto-reload on save)
 --------------------------------------------
@@ -180,11 +185,27 @@ quitModal:bind("", "escape", function() quitModal:exit() end)
 --------------------------------------------
 -- Defeat paste-blocking (type clipboard as keystrokes)
 --------------------------------------------
+local typePasteTimer = nil
 hs.hotkey.bind(ultra, "v", function()
     local text = hs.pasteboard.getContents()
-    if text and #text > 0 then
-        hs.eventtap.keyStrokes(text)
+    if not text or #text == 0 then return end
+    if typePasteTimer then
+        typePasteTimer:stop()
+        typePasteTimer = nil
     end
+    -- Wait until all physical modifiers are released so held Shift/Ctrl/Opt/Cmd don't mangle keyStrokes
+    local waited = 0
+    typePasteTimer = hs.timer.doEvery(0.02, function()
+        waited = waited + 1
+        if not hasHeldModifiers() then
+            typePasteTimer:stop()
+            typePasteTimer = nil
+            hs.eventtap.keyStrokes(text)
+        elseif waited >= 75 then
+            typePasteTimer:stop()
+            typePasteTimer = nil
+        end
+    end)
 end)
 
 --------------------------------------------
@@ -257,14 +278,11 @@ local function searchSelectedTextWithGoogle()
 
     local app = hs.application.frontmostApplication()
     local copiedViaMenu = app and app:selectMenuItem({ "Edit", "Copy" })
-    if not copiedViaMenu then
-        hs.eventtap.keyStroke({ "cmd" }, "c", 20000)
-    end
 
-    local attempts = 0
-    local sentFallbackKey = not copiedViaMenu
+    local ticks = 0
+    local fallbackSentAt = nil
     searchPollTimer = hs.timer.doEvery(0.03, function()
-        attempts = attempts + 1
+        ticks = ticks + 1
         if hs.pasteboard.changeCount() ~= beforeCount then
             searchPollTimer:stop()
             searchPollTimer = nil
@@ -277,12 +295,23 @@ local function searchSelectedTextWithGoogle()
             openGoogleSearch(copied)
             return
         end
-        if not sentFallbackKey and attempts == 5 then
-            sentFallbackKey = true
-            hs.eventtap.keyStroke({ "cmd" }, "c", 20000)
+
+        if not fallbackSentAt then
+            -- Wait 5 ticks (150ms) for Edit->Copy when it succeeded; otherwise send Cmd+C once modifiers clear
+            local readyForFallback = (not copiedViaMenu) or (ticks >= 5)
+            if readyForFallback and not hasHeldModifiers() then
+                fallbackSentAt = ticks
+                hs.eventtap.keyStroke({ "cmd" }, "c", 20000)
+                return
+            end
+            if ticks >= 50 then
+                searchPollTimer:stop()
+                searchPollTimer = nil
+            end
             return
         end
-        if attempts >= 15 then
+
+        if ticks - fallbackSentAt >= 15 then
             searchPollTimer:stop()
             searchPollTimer = nil
         end
