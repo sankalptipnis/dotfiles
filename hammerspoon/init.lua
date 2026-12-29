@@ -293,6 +293,21 @@ hs.hotkey.bind(ultra, "g", searchSelectedTextWithGoogle)
 hs.urlevent.bind("search-google", searchSelectedTextWithGoogle)
 
 --------------------------------------------
+-- Volume keys (F1 = down, F2 = up, F3 = mute)
+--------------------------------------------
+local function sendMediaKey(key)
+    hs.eventtap.event.newSystemKeyEvent(key, true):post()
+    hs.eventtap.event.newSystemKeyEvent(key, false):post()
+end
+
+local function volDown() sendMediaKey("SOUND_DOWN") end
+local function volUp()   sendMediaKey("SOUND_UP") end
+
+hs.hotkey.bind({}, "f1", volDown, nil, volDown)
+hs.hotkey.bind({}, "f2", volUp,   nil, volUp)
+hs.hotkey.bind({}, "f3", function() sendMediaKey("MUTE") end)
+
+--------------------------------------------
 -- Lock screen + start screensaver
 --------------------------------------------
 hs.hotkey.bind(hyper, "l", function() hs.caffeinate.lockScreen() end)
