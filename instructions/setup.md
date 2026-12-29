@@ -44,12 +44,12 @@ Create these only on machines that need them:
 8. **FileVault & Privacy/TCC Permissions (System Settings → Privacy & Security):** Verify **FileVault** is ON, then grant permissions in one pass:
    - **App Management:** `Ghostty`, `Latest` *(+ `T3 Code (Nightly)` optional if running Brew cask updates from T3 Code)*
    - **Full Disk Access:** `Ghostty` *(prevents TCC blocks for `restic`, `mole`, `fd`/`rg`, `defaults`)*
-   - **System & App Protection Override *(Accessibility on older macOS)*:** `Hammerspoon`, `Raycast`, `AltTab`, `DockDoor`, `LinearMouse`, `Multitouch`, `AeroSpace` *(if enabled)*, `Thaw`, `CleanShot X`, `SoundSource`, `1Password`, `Google Drive` *(+ `BetterDisplay` if using display hotkeys, `Claude` if prompted)*
-   - **Screen & System Audio Recording:** `CleanShot X`, `AltTab`, `DockDoor`, `Thaw`, `SoundSource` *(ARK audio backend)*; `Zoom`, `Google Chrome`, `WhatsApp` *(on first screen share)*
+   - **System & App Protection Override *(Accessibility on older macOS)*:** `Hammerspoon`, `Raycast`, `Wispr Flow`, `AltTab`, `DockDoor`, `LinearMouse`, `Multitouch`, `AeroSpace` *(if enabled)*, `Thaw`, `CleanShot X`, `SoundSource`, `1Password`, `Google Drive` *(+ `BetterDisplay` if using display hotkeys, `Claude` if prompted)*
+   - **Screen & System Audio Recording:** `CleanShot X`, `AltTab`, `DockDoor`, `Thaw`, `SoundSource` *(ARK audio backend)*; `Zoom`, `Google Chrome`, `WhatsApp`, `Wispr Flow` *(optional screen context)* *(on first use)*
    - **Input Monitoring:** `Raycast` *(for Caps Lock Hyper Key)*, `LinearMouse` *(if prompted)*
    - **Local Network:** `Airflow`, `Tailscale`, `Google Chrome`, `Firefox`, `OrbStack`, `T3 Code (Nightly)`
-   - **Calendars:** `Dato`, `Notion Calendar`
-   - **Camera & Microphone:** `Zoom`, `WhatsApp`, `Google Chrome`, `Firefox`, `ChatGPT` *(on first call/voice use)*
+   - **Calendars:** `Dato`, `Notion Calendar`, `Raycast`
+   - **Camera & Microphone:** `Zoom`, `WhatsApp`, `Google Chrome`, `Firefox`, `ChatGPT`, `Wispr Flow` *(on first call/voice use)*
 9. **Login Items & Extensions (System Settings → General → Login Items & Extensions):**
    - **Network Extensions / VPN:** `Tailscale`, `AdGuard`, `AdGuard VPN`
    - **Quick Look Extensions:** Open `Syntax Highlight`, `QLMarkdown`, and `QuickLook Video` once each, then enable all 3 under **Quick Look**
