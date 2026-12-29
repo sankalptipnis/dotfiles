@@ -128,9 +128,8 @@ alias ghist2="glog2 --all"
 alias ghist3="glog3 --all"
 alias ghist="ghist1 -10"
 
-# Topgrade update shortcuts
-alias up="topgrade"
-alias updry="topgrade -n"
+# Upgrade shortcuts (core `up` lives in ~/dotfiles/bin/up)
+alias updry="up -n all"
 
 # Misc
 alias weather='curl -fsSL https://wttr.in'
@@ -141,8 +140,8 @@ if [[ "$OSTYPE" == darwin* ]]; then
 	alias buz="brew uninstall --zap --cask"
 	alias bout="brew update && brew outdated"
 	alias buses="brew uses --installed"
-	alias upcli="topgrade --only brew_formula"
-	alias upcask="topgrade --only brew_cask"
+	alias upcli="up brew"
+	alias upcask="up cask"
 
 	# MacTeX update shortcut
 	alias lup="sudo tlmgr update --self --all --reinstall-forcibly-removed"
