@@ -178,7 +178,7 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) {
     &:hover {
       background: rgba(127, 127, 127, 0.16) !important;
     }
-    & svg {
+    & > svg {
       width: 15px !important;
       height: 15px !important;
       flex: 0 0 15px;
@@ -189,6 +189,16 @@ div:has(> div.shrink-0 > [aria-label="New thread"]) {
   }
   & > div.shrink-0 > button[aria-label^=Projects] {
     order: 1;
+    gap: 6px !important;
+    & > span.flex.shrink-0 {
+      align-items: center !important;
+      gap: 3px !important;
+      & > span:not(:first-child, [data-slot=project-monogram]) {
+        margin-left: 0 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+      }
+    }
     &::after {
       content: "Projects";
     }
