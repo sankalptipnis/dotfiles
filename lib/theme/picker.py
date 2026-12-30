@@ -47,6 +47,7 @@ from theme.output import (
 from theme.palettes import Palette, PaletteCatalog
 from theme.picker_view import (
     CUSTOM_LOOK_ROW,
+    EDITOR_APPS,
     FOLLOW_MAIN_ROW,
     LOOKS_TAB,
     TABS,
@@ -74,6 +75,7 @@ if TYPE_CHECKING:
 __all__ = [
     "CUSTOM_LOOK_ROW",
     "DEBOUNCE_SECONDS",
+    "EDITOR_APPS",
     "ESC_SEQ_TIMEOUT",
     "FOLLOW_MAIN_ROW",
     "LOOKS_TAB",
@@ -372,7 +374,7 @@ def parse_key_bytes(raw: bytes) -> str:
         return "help"
     if raw == b"u":
         return "unmanage"
-    if len(raw) == 1 and b"0" <= raw <= b"8":
+    if len(raw) == 1 and b"0" <= raw <= b"6":
         return f"tab:{raw[0] - ord('0')}"
     if raw == b"q":
         return "cancel"
@@ -473,7 +475,7 @@ def run_picker(
             installed=installed_apps,
             unmanaged=initial_eff.unmanaged_apps(),
         )
-        req_tab = LOOKS_TAB if app == "looks" else app
+        req_tab = LOOKS_TAB if app in ("looks", "terminal", "ghostty", "shell") else app
         tab_idx = TABS.index(req_tab) if req_tab in TABS else 0
         init_local_mat = materialize_local(seed, local, effective=initial_eff)
         draft_local = init_local_mat
@@ -514,12 +516,14 @@ def run_picker(
             staged: dict[str | None, str] = {}
             if cur_eff.main_palette != initial_eff.main_palette:
                 staged[None] = cur_eff.main_palette
-            if _terminal_knobs_changed(cur_eff):
+            if _terminal_knobs_changed(cur_eff) or any(
+                cur_eff.exceptions.get(t) != initial_eff.exceptions.get(t) for t in ("ghostty", "shell")
+            ):
                 staged[LOOKS_TAB] = (
                     cur_eff.terminal_look
                     or (CUSTOM_LOOK_ROW if _is_custom_terminal(cur_eff) else FOLLOW_MAIN_ROW)
                 )
-            for a in VALID_APPS:
+            for a in EDITOR_APPS:
                 init_val = initial_eff.exceptions.get(a)
                 cur_val = cur_eff.exceptions.get(a)
                 if cur_val != init_val:
@@ -922,9 +926,9 @@ def run_picker(
                         notice_msg = f"Staged Main → {chosen} · keep browsing or press Enter to apply"
                     elif cur_tab == LOOKS_TAB:
                         if chosen == CUSTOM_LOOK_ROW:
-                            notice_msg = "Kept current custom (unsaved) terminal · press Enter to apply"
+                            notice_msg = "Kept current CLI terminal · press Enter to apply"
                         elif chosen == FOLLOW_MAIN_ROW:
-                            notice_msg = f"Staged Terminal → follow main ({draft_eff.main_palette}) · press Enter to apply"
+                            notice_msg = f"Staged Look → Follow Main ({draft_eff.main_palette}) · press Enter to apply"
                         else:
                             lk_name = look_catalog.looks[chosen].name
                             notice_msg = f"Staged Look → {lk_name} · keep browsing or press Enter to apply"
@@ -935,7 +939,7 @@ def run_picker(
                 elif key == "unmanage":
                     cur_tab = TABS[tab_idx]
                     if cur_tab in (None, LOOKS_TAB):
-                        notice_msg = "Switch to an app tab (←/→ or 2–8) to set App default (unmanaged)"
+                        notice_msg = "Switch to an editor tab (←/→ or 2–6) to set App default (unmanaged)"
                     else:
                         clear_look = cur_tab in APP_GROUPS["terminal"]
                         if draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE:
@@ -1201,9 +1205,9 @@ def run_picker(
             print(f"{style('Main theme', BOLD)} → {_fmt_pal(final_eff.main_palette)}")
         elif tab_app == LOOKS_TAB:
             if chosen_item == CUSTOM_LOOK_ROW:
-                print(f"{style('Terminal', BOLD)} → Current (unsaved) ({_fmt_pal(final_eff.per_app['ghostty'])})")
+                print(f"{style('Terminal', BOLD)} → Current (CLI) ({_fmt_pal(final_eff.per_app['ghostty'])})")
             elif chosen_item == FOLLOW_MAIN_ROW:
-                print(f"{style('Terminal', BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
+                print(f"{style('Terminal', BOLD)} → Follow Main ({_fmt_pal(final_eff.main_palette)})")
             else:
                 lk = look_catalog.looks[chosen_item]
                 print(f"{style('Terminal Look', BOLD)} → {style(lk.name, BOLD)} ({_fmt_pal(lk.palette)})")

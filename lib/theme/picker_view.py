@@ -7,6 +7,7 @@ import shutil
 from collections.abc import Mapping, Sequence
 
 from theme.config import (
+    APP_GROUPS,
     DEFAULT_DIRCOLOR_ROLES,
     DEFAULT_PROMPT_ROLES,
     DEFAULT_SURFACE_ROLES,
@@ -29,8 +30,10 @@ FOLLOW_MAIN_ROW = "__follow_main__"
 CUSTOM_LOOK_ROW = "__custom_look__"
 LOOKS_TAB = "__looks__"
 
-# Tab 0 = Main theme; Tab 1 = Terminal Looks; Tabs 2..8 = individual apps in canonical order
-TABS: tuple[str | None, ...] = (None, LOOKS_TAB) + VALID_APPS
+EDITOR_APPS: tuple[str, ...] = tuple(a for a in VALID_APPS if a not in APP_GROUPS["terminal"])
+
+# Tab 0 = Main theme; Tab 1 = Terminal Looks (ghostty + shell); Tabs 2..6 = editor apps
+TABS: tuple[str | None, ...] = (None, LOOKS_TAB) + EDITOR_APPS
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _RESET = "\x1b[0m"
@@ -283,7 +286,7 @@ def _render_tab_bar(
                 elif active_look_id:
                     label = f"{prefix}Looks*"
                 elif has_custom_look and not compact:
-                    label = f"{prefix}Looks·custom"
+                    label = f"{prefix}Looks·CLI"
                 elif has_custom_look:
                     label = f"{prefix}Looks*"
                 else:
@@ -315,7 +318,7 @@ def _render_tab_bar(
                 chunks.append(f"{_fg(u['fg_muted'])} {label} ")
         return chunks
 
-    right = f"{_fg(u['fg_subtle'])}←/→ or 0-8 " if cols >= 88 else ""
+    right = f"{_fg(u['fg_subtle'])}←/→ or 0-6 " if cols >= 88 else ""
     right_w = _vis_len(right)
     budget = max(12, cols - right_w - 2)
 
@@ -409,13 +412,16 @@ def _build_left_sidebar(
 
         if item == CUSTOM_LOOK_ROW:
             lbl_c = f"{_BOLD}{_fg(s['warning'])}" if is_sel else _fg(s["warning"])
-            line = f" {arr_c}{arrow} {mark_c}{mark} {lbl_c}◆ Current (unsaved)"
+            line = f" {arr_c}{arrow} {mark_c}{mark} {lbl_c}◆ Current (CLI)"
             rows.append(_fill(line, width, row_bg))
             continue
 
         if item == FOLLOW_MAIN_ROW:
             lbl_c = f"{_BOLD}{_fg(u['accent'])}" if is_sel else _fg(u["accent"])
-            line = f" {arr_c}{arrow} {mark_c}{mark} {lbl_c}↩ Follow main ({main_palette_id})"
+            if tab_app == LOOKS_TAB:
+                line = f" {arr_c}{arrow} {mark_c}{mark} {lbl_c}Follow Main ({main_palette_id})"
+            else:
+                line = f" {arr_c}{arrow} {mark_c}{mark} {lbl_c}↩ Follow main ({main_palette_id})"
             rows.append(_fill(line, width, row_bg))
             continue
 
@@ -811,10 +817,10 @@ def _render_help_body(pal: Palette, cols: int, body_h: int) -> list[str]:
         f"   {acc}2.{_RESET} {mu}Saves only to {fg}~/.config/dot/theme.toml{_RESET}{mu} — never dirties Git.",
         "",
         f" {_BOLD}{fg}Controls",
-        f"   {acc}↑ / ↓{_RESET}  or  {acc}j / k{_RESET}     {mu}Browse palettes or Looks (live-previews zed, sublime, t3 & terminal)",
-        f"   {acc}← / →{_RESET}  or  {acc}Tab{_RESET}       {mu}Switch between Main (0), Looks (1) & apps (2–8)",
-        f"   {acc}Space{_RESET}                {mu}Stage this tab's choice (+) and stay open to edit more apps",
-        f"   {acc}u{_RESET}                    {mu}Toggle App default (unmanaged) on the current app tab",
+        f"   {acc}↑ / ↓{_RESET}  or  {acc}j / k{_RESET}     {mu}Browse palettes or Terminal Looks (live-previews zed, sublime, t3 & terminal)",
+        f"   {acc}← / →{_RESET}  or  {acc}Tab{_RESET}       {mu}Switch between Main (0), Looks (1) & editors (2–6)",
+        f"   {acc}Space{_RESET}                {mu}Stage this tab's choice (+) and stay open to edit more tabs",
+        f"   {acc}u{_RESET}                    {mu}Toggle App default (unmanaged) on an editor tab (2–6)",
         f"   {acc}Backspace{_RESET}            {mu}Unstage the current tab back to its saved (*) choice",
         f"   {acc}Enter{_RESET}                {mu}Apply all staged choices (plus current tab) and exit",
         f"   {acc}Esc / q / Ctrl-C{_RESET}     {mu}Cancel everything and restore all files & terminal colors",
@@ -957,11 +963,11 @@ def _build_impact_line(
 
     if tab_app == LOOKS_TAB:
         if selected_item == CUSTOM_LOOK_ROW:
-            base = f" {_fg(s['warning'])}Current unsaved terminal ({pal.id})"
+            base = f" {_fg(s['warning'])}Current custom terminal via CLI ({pal.id})"
             tail = staged_suffix or f"  {_fg(u['fg_subtle'])}· run 'theme look save <name>' to save as a Look"
             return f"{base}{tail}"
         if selected_item == FOLLOW_MAIN_ROW:
-            base = f" {_fg(u['accent'])}Makes terminal (ghostty + shell) follow main ({main_palette_id})"
+            base = f" {_fg(u['accent'])}Built-in Look: terminal (ghostty + shell) follows Main ({main_palette_id})"
             tail = staged_suffix or (
                 f"  {_fg(s['added'])}· live preview" if not no_live else f"  {_fg(u['fg_subtle'])}· applies on Enter"
             )
@@ -1131,8 +1137,13 @@ def render_picker_frame(
     elif tab_app == LOOKS_TAB and selected_item == CUSTOM_LOOK_ROW:
         cust_shift = f" · bg {eff_bg_shift:+d}%" if eff_bg_shift else ""
         hdr_left = (
-            f" {badge}  {_fg(s['warning'])}{_BOLD}Current (unsaved){_RESET}"
-            f" {_fg(u['fg_muted'])}· {pal.id}{cust_shift} [custom]"
+            f" {badge}  {_fg(s['warning'])}{_BOLD}Current (CLI){_RESET}"
+            f" {_fg(u['fg_muted'])}· {pal.id}{cust_shift} [CLI]"
+        )
+    elif tab_app == LOOKS_TAB and selected_item == FOLLOW_MAIN_ROW:
+        hdr_left = (
+            f" {badge}  {_fg(u['fg'])}{_BOLD}Follow Main{_RESET}"
+            f" {_fg(u['fg_muted'])}· {pal.id} [built-in]"
         )
     else:
         hdr_left = (
@@ -1163,7 +1174,7 @@ def render_picker_frame(
 
     preview_mode = (
         "terminal"
-        if tab_app in (LOOKS_TAB, "ghostty", "shell")
+        if tab_app == LOOKS_TAB
         else ("bat" if tab_app == "bat" else "full")
     )
 

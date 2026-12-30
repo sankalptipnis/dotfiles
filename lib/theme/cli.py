@@ -1047,7 +1047,11 @@ def build_parser() -> argparse.ArgumentParser:
         aliases=["pick"],
         help="Open interactive full-window terminal TUI switcher (default over SSH)",
     )
-    p_tui.add_argument("--app", choices=(*VALID_APPS, "looks"), help="Open directly on one app's tab (or 'looks')")
+    p_tui.add_argument(
+        "--app",
+        choices=(*VALID_APPS, "looks", "terminal"),
+        help="Open directly on one editor tab or 'looks' (terminal)",
+    )
     p_tui.add_argument("--no-live", action="store_true", help="Disable live preview while browsing")
 
     p_set = sub.add_parser("set", help="Set main theme or give specific app(s) their own theme")

@@ -29,7 +29,7 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
 
 ### Interactive Terminal TUI (`theme tui`)
 - **`↑ / ↓` (`j / k`, `PgUp / PgDn`, `g / G`)** — Browse palettes or Terminal Looks with debounced live preview (`zed`, `sublime`, `t3`, and local terminal OSC where applicable).
-- **`← / →` (`h / l`, `Tab`, `0–8`)** — Switch between **`Main`** (`0`), **`Looks`** (`1`), and any individual app tab (`2–8`). Look and app tabs include Row 0 **`↩ Follow main (<main>)`** to drop an exception.
+- **`← / →` (`h / l`, `Tab`, `0–6`)** — Switch between **`Main`** (`0`), **`Looks`** (`1`, controlling Ghostty + shell via `Follow Main` or a saved Look), and individual editor tabs (`2–6`: `bat`, `zed`, `sublime`, `vscode`, `t3`). Look and editor tabs include **`Follow Main (<main>)`** to drop an exception.
 - **`Space`** — Stage the active tab's selection (`+`) and **stay open** to edit more tabs (staged tabs keep their live preview across tab switches while `*` stays on the saved choice).
 - **`u`** — Toggle **`App default` (unmanaged)** on an individual app tab (removes generated theme files for that app and silences `! Inactive`).
 - **`Backspace`** — Unstage the current tab back to its saved (`*`) choice without losing other staged tabs.
