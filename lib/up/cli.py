@@ -151,56 +151,64 @@ def _write_run_log(
         return None
 
 
-def _format_help_epilog(current_os: str) -> str:
+def _format_main_help(current_os: str) -> str:
     groups = groups_for_os(current_os)
     steps = steps_for_os(current_os)
     lines = [
-        "common flags (for `up <targets>`, `up run`, `up diff`):",
-        "  -x, --exclude S[,S]   Exclude groups/steps (comma-separated or repeated)",
-        "  -i, --interactive     Enable Topgrade prompts & retries (`up -i` opens picker)",
-        "  -n, --dry-run         Preview resolved plan & run `topgrade --dry-run`",
-        "  -v, --verbose         (`diff`) Include up-to-date, unchecked & skipped steps",
-        "  --no-cleanup          Skip package cleanup for this run",
+        _c("Usage:", "1"),
+        "  up <targets...> [flags]        Run upgrades (shorthand for `up run`)",
+        "  up <command> [targets...]      Run a subcommand below",
         "",
-        f"groups ({current_os}):",
+        "Cross-OS upgrade utility built on Topgrade (styled to match ./dot).",
+        "",
+        _c("Commands:", "1"),
+        "  list                           Show groups, steps, sudo tags & auto-skip status",
+        "  diff [targets...]              Check outdated packages (read-only; default: quick)",
+        "  run  <targets...>              Run upgrades via Topgrade",
+        "  pick                           Open interactive checkbox picker",
+        "",
+        _c("Flags:", "1"),
+        "  -x, --exclude <targets>        Exclude groups/steps (comma-separated or repeated)",
+        "  -i, --interactive              Prompt before steps & retries (`up -i` opens picker)",
+        "  -n, --dry-run                  Preview resolved plan & run `topgrade --dry-run`",
+        "  -v, --verbose                  (`diff`) Include up-to-date, unchecked & skipped steps",
+        "  --no-cleanup                   Skip package cleanup for this run",
+        "  -h, --help                     Show help (use `up <command> -h` for command details)",
+        "",
+        _c(f"Groups ({current_os}):", "1"),
     ]
     for gname, members in groups.items():
-        desc = GROUP_DESCRIPTIONS.get(gname, "")
-        member_list = ", ".join(members)
         if gname == "all":
-            lines.append(f"  {gname:<10} {desc}")
+            lines.append(f"  {gname:<10} {GROUP_DESCRIPTIONS['all']}")
         else:
-            lines.append(f"  {gname:<10} {member_list}")
-    lines.append("")
-    lines.append(f"steps ({current_os}):")
-    lines.append("  " + ", ".join(s.name for s in steps))
-    lines.append("")
+            lines.append(f"  {gname:<10} {', '.join(members)}")
     lines.extend(
         [
-            "examples:",
-            "  up list                    Detailed groups, steps & auto-skip status",
-            "  up diff                    Check outdated packages in 'quick' (-v for all)",
-            "  up quick                   Fast daily user-space updates (non-interactive)",
-            "  up system                  OS & privileged system updates",
-            "  up all -x tlmgr,os         Everything except TeX Live & macOS updates",
-            "  up brew mas                Upgrade multiple targets (space or comma separated)",
-            "  up -i brew mas             Run interactively (prompts & retry questions)",
-            "  up pick   (or: up -i)      Open interactive checkbox picker",
-            "  up -n all                  Preview exact Topgrade dry-run for 'all'",
+            "",
+            _c(f"Steps ({current_os}):", "1"),
+            "  " + ", ".join(s.name for s in steps),
+            "",
+            _c("Examples:", "1"),
+            "  up list                        Detailed groups, steps & auto-skip status",
+            "  up diff                        Check outdated packages in 'quick' (-v for all)",
+            "  up quick                       Fast daily user-space updates (non-interactive)",
+            "  up system                      OS & privileged system updates",
+            "  up all -x tlmgr,os             Everything except TeX Live & macOS updates",
+            "  up brew mas                    Upgrade specific steps (spaces or commas work)",
+            "  up -i brew mas                 Run interactively (prompts & retries)",
+            "  up pick   (or: up -i)          Open interactive checkbox picker",
+            "  up -n all                      Dry-run preview",
         ]
     )
     return "\n".join(lines)
 
 
-def _build_parser(current_os: str) -> argparse.ArgumentParser:
+def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="up",
-        usage="\n  up <group|step> [group|step ...] [-x STEP[,STEP]] [-i] [-n]\n  up <command> [options]",
         description="Cross-OS upgrade utility built on Topgrade (styled to match ./dot).",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=_format_help_epilog(current_os),
     )
-    sub = p.add_subparsers(dest="command", title="commands", metavar="")
+    sub = p.add_subparsers(dest="command", title="commands", metavar="<command>")
 
     sub.add_parser("list", help="Detailed groups, steps, sudo tags & auto-skip status")
 
@@ -217,7 +225,7 @@ def _build_parser(current_os: str) -> argparse.ArgumentParser:
     p_diff.add_argument("-v", "--verbose", action="store_true", help="Include up-to-date, unchecked & skipped steps")
     p_diff.add_argument("--refresh", action="store_true", help="Refresh Homebrew index (`brew update`) before checking")
 
-    p_run = sub.add_parser("run", help="Run upgrades via Topgrade (shorthand: omit `run` → `up <targets>`)")
+    p_run = sub.add_parser("run", help="Run upgrades via Topgrade (shorthand: omit `run` -> `up <targets>`)")
     p_run.add_argument("targets", nargs="*", help="Groups or steps to upgrade (space or comma separated)")
     p_run.add_argument(
         "-x",
@@ -500,13 +508,12 @@ def main(argv: Sequence[str] | None = None, repo_root: str | None = None) -> int
         print(_c(f"Error: {exc}", "31"), file=sys.stderr)
         return 2
 
-    parser = _build_parser(current_os)
-
-    # Bare `up` prints help cleanly and exits 0
-    if not raw_argv:
-        parser.print_help()
+    # Bare `up` or top-level `-h`/`--help` prints the clean custom overview and exits 0
+    if not raw_argv or raw_argv in (["-h"], ["--help"]):
+        print(_format_main_help(current_os))
         return 0
 
+    parser = _build_parser()
     norm = normalize_argv(raw_argv)
     args = parser.parse_args(norm)
     root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]
@@ -520,7 +527,7 @@ def main(argv: Sequence[str] | None = None, repo_root: str | None = None) -> int
             return _cmd_run(args, current_os, root)
         if args.command == "pick":
             return _cmd_pick(args, current_os, root)
-        parser.print_help()
+        print(_format_main_help(current_os))
         return 0
     except UpError as exc:
         print(_c(f"Error: {exc}", "31"), file=sys.stderr)
