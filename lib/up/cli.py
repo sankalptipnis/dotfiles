@@ -151,23 +151,44 @@ def _write_run_log(
         return None
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _format_help_epilog(current_os: str) -> str:
+    groups = groups_for_os(current_os)
+    steps = steps_for_os(current_os)
+    lines = [f"groups ({current_os}):"]
+    for gname, members in groups.items():
+        desc = GROUP_DESCRIPTIONS.get(gname, "")
+        member_list = ", ".join(members)
+        if gname == "all":
+            lines.append(f"  {gname:<10} {desc}")
+        else:
+            lines.append(f"  {gname:<10} {member_list}")
+    lines.append("")
+    lines.append(f"steps ({current_os}):")
+    lines.append("  " + ", ".join(s.name for s in steps))
+    lines.append("")
+    lines.extend(
+        [
+            "examples:",
+            "  up list                    Detailed groups, steps & auto-skip status",
+            "  up diff                    Check outdated packages in 'quick' (-v for all)",
+            "  up quick                   Fast daily user-space updates (non-interactive)",
+            "  up system                  OS & privileged system updates",
+            "  up all -x tlmgr,os         Everything except TeX Live & macOS updates",
+            "  up brew mas                Upgrade only specific steps",
+            "  up -i brew mas             Run interactively (prompts & retry questions)",
+            "  up pick   (or: up -i)      Open interactive checkbox picker",
+            "  up -n all                  Preview exact Topgrade dry-run for 'all'",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _build_parser(current_os: str) -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="up",
         description="Cross-OS upgrade utility built on Topgrade (styled to match ./dot).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=(
-            "examples:\n"
-            "  up list                    Show groups & steps for this OS\n"
-            "  up diff                    Check outdated packages in 'quick' group\n"
-            "  up diff all -v             Check all steps (including up-to-date)\n"
-            "  up quick                   Run fast daily updates non-interactively\n"
-            "  up all -x tlmgr,os         Run everything except TeX Live & macOS updates\n"
-            "  up brew mas                Upgrade only Homebrew formulae & Mac App Store\n"
-            "  up -i brew mas             Run brew & mas interactively (prompts & retries)\n"
-            "  up pick   (or: up -i)      Open interactive checkbox picker\n"
-            "  up -n all                  Preview exact Topgrade dry-run for 'all'"
-        ),
+        epilog=_format_help_epilog(current_os),
     )
     sub = p.add_subparsers(dest="command")
 
@@ -462,7 +483,13 @@ def normalize_argv(argv: Sequence[str]) -> list[str]:
 
 def main(argv: Sequence[str] | None = None, repo_root: str | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    parser = _build_parser()
+    try:
+        current_os = detect_os()
+    except UpError as exc:
+        print(_c(f"Error: {exc}", "31"), file=sys.stderr)
+        return 2
+
+    parser = _build_parser(current_os)
 
     # Bare `up` prints help cleanly and exits 0
     if not raw_argv:
@@ -474,7 +501,6 @@ def main(argv: Sequence[str] | None = None, repo_root: str | None = None) -> int
     root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]
 
     try:
-        current_os = detect_os()
         if args.command == "list":
             return _cmd_list(current_os)
         if args.command == "diff":
