@@ -154,34 +154,38 @@ def _write_run_log(
 def _format_main_help(current_os: str) -> str:
     groups = groups_for_os(current_os)
     steps = steps_for_os(current_os)
+
+    def _row(left: str, right: str, *, width: int = 30, color: str = "36") -> str:
+        return f"  {_c(f'{left:<{width}}', color)} {_c(right, '90')}"
+
     lines = [
         _c("Usage:", "1"),
-        "  up <targets...> [flags]        Run upgrades (shorthand for `up run`)",
-        "  up <command> [targets...]      Run a subcommand below",
+        f"  {_c('up', '1')} {_c('<targets...>', '36')} {_c('[flags]', '33')}        {_c('Run upgrades (shorthand for `up run`)', '90')}",
+        f"  {_c('up', '1')} {_c('<command>', '36')} {_c('[targets...]', '33')}      {_c('Run a subcommand below', '90')}",
         "",
-        "Cross-OS upgrade utility built on Topgrade (styled to match ./dot).",
+        _c("Cross-OS upgrade utility built on Topgrade (styled to match ./dot).", "90"),
         "",
         _c("Commands:", "1"),
-        "  list                           Show groups, steps, sudo tags & auto-skip status",
-        "  diff [targets...]              Check outdated packages (read-only; default: quick)",
-        "  run  <targets...>              Run upgrades via Topgrade",
-        "  pick                           Open interactive checkbox picker",
+        _row("list", "Show groups, steps, sudo tags & auto-skip status"),
+        _row("diff [targets...]", "Check outdated packages (read-only; default: quick)"),
+        _row("run  <targets...>", "Run upgrades via Topgrade"),
+        _row("pick", "Open interactive checkbox picker"),
         "",
         _c("Flags:", "1"),
-        "  -x, --exclude <targets>        Exclude groups/steps (comma-separated or repeated)",
-        "  -i, --interactive              Prompt before steps & retries (`up -i` opens picker)",
-        "  -n, --dry-run                  Preview resolved plan & run `topgrade --dry-run`",
-        "  -v, --verbose                  (`diff`) Include up-to-date, unchecked & skipped steps",
-        "  --no-cleanup                   Skip package cleanup for this run",
-        "  -h, --help                     Show help (use `up <command> -h` for command details)",
+        _row("-x, --exclude <targets>", "Exclude groups/steps (comma-separated or repeated)", color="33"),
+        _row("-i, --interactive", "Prompt before steps & retries (`up -i` opens picker)", color="33"),
+        _row("-n, --dry-run", "Preview resolved plan & run `topgrade --dry-run`", color="33"),
+        _row("-v, --verbose", "(`diff`) Include up-to-date, unchecked & skipped steps", color="33"),
+        _row("--no-cleanup", "Skip package cleanup for this run", color="33"),
+        _row("-h, --help", "Show help (use `up <command> -h` for command details)", color="33"),
         "",
         _c(f"Groups ({current_os}):", "1"),
     ]
     for gname, members in groups.items():
         if gname == "all":
-            lines.append(f"  {gname:<10} {GROUP_DESCRIPTIONS['all']}")
+            lines.append(f"  {_c(f'{gname:<10}', '36')} {_c(GROUP_DESCRIPTIONS['all'], '90')}")
         else:
-            lines.append(f"  {gname:<10} {', '.join(members)}")
+            lines.append(f"  {_c(f'{gname:<10}', '36')} {', '.join(members)}")
     lines.extend(
         [
             "",
@@ -189,15 +193,15 @@ def _format_main_help(current_os: str) -> str:
             "  " + ", ".join(s.name for s in steps),
             "",
             _c("Examples:", "1"),
-            "  up list                        Detailed groups, steps & auto-skip status",
-            "  up diff                        Check outdated packages in 'quick' (-v for all)",
-            "  up quick                       Fast daily user-space updates (non-interactive)",
-            "  up system                      OS & privileged system updates",
-            "  up all -x tlmgr,os             Everything except TeX Live & macOS updates",
-            "  up brew mas                    Upgrade specific steps (spaces or commas work)",
-            "  up -i brew mas                 Run interactively (prompts & retries)",
-            "  up pick   (or: up -i)          Open interactive checkbox picker",
-            "  up -n all                      Dry-run preview",
+            _row("up list", "Detailed groups, steps & auto-skip status", color="32"),
+            _row("up diff", "Check outdated packages in 'quick' (-v for all)", color="32"),
+            _row("up quick", "Fast daily user-space updates (non-interactive)", color="32"),
+            _row("up system", "OS & privileged system updates", color="32"),
+            _row("up all -x tlmgr,os", "Everything except TeX Live & macOS updates", color="32"),
+            _row("up brew mas", "Upgrade specific steps (spaces or commas work)", color="32"),
+            _row("up -i brew mas", "Run interactively (prompts & retries)", color="32"),
+            _row("up pick   (or: up -i)", "Open interactive checkbox picker", color="32"),
+            _row("up -n all", "Dry-run preview", color="32"),
         ]
     )
     return "\n".join(lines)
