@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 
 class UpError(Exception):
@@ -123,6 +125,13 @@ STEPS: tuple[StepSpec, ...] = (
         check_bin="gnome-extensions",
     ),
     StepSpec(
+        name="opencode",
+        os="linux",
+        description="OpenCode local coding harness",
+        topgrade_steps=("opencode",),
+        check_bin="opencode",
+    ),
+    StepSpec(
         name="tailscale",
         os="macos",
         description="Tailscale CLI/app updater",
@@ -173,11 +182,11 @@ GROUPS_BY_OS: dict[str, dict[str, tuple[str, ...]]] = {
         "tex": ("tlmgr",),
     },
     "linux": {
-        "quick": ("flatpak", "bins", "uv", "npm", "gh", "yazi", "tldr", "gnome"),
-        "all": ("apt", "flatpak", "bins", "uv", "npm", "gh", "yazi", "tldr", "gnome", "firmware"),
+        "quick": ("flatpak", "bins", "uv", "npm", "gh", "yazi", "tldr", "gnome", "opencode"),
+        "all": ("apt", "flatpak", "bins", "uv", "npm", "gh", "yazi", "tldr", "gnome", "opencode", "firmware"),
         "pkgs": ("apt", "flatpak", "bins"),
         "apps": ("flatpak",),
-        "cli": ("bins", "uv", "npm", "gh", "yazi", "tldr"),
+        "cli": ("bins", "uv", "npm", "gh", "yazi", "tldr", "opencode"),
         "system": ("apt", "firmware"),
     },
 }
@@ -209,6 +218,77 @@ def step_available(step: StepSpec, which_fn=shutil.which) -> bool:
     return which_fn(step.check_bin) is not None
 
 
+def _dir_has_entries(path: Path) -> bool:
+    if not path.is_dir():
+        return False
+    try:
+        return any(not child.name.startswith(".") for child in path.iterdir())
+    except OSError:
+        return False
+
+
+def _file_has_non_comment_lines(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = raw.strip()
+            if s and not s.startswith("#"):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _config_home(home: Path) -> Path:
+    env_cfg = os.environ.get("XDG_CONFIG_HOME")
+    return Path(env_cfg).expanduser() if env_cfg and home == Path.home() else home / ".config"
+
+
+def _data_home(home: Path) -> Path:
+    env_data = os.environ.get("XDG_DATA_HOME")
+    return Path(env_data).expanduser() if env_data and home == Path.home() else home / ".local" / "share"
+
+
+def step_skip_reason(
+    step: StepSpec,
+    *,
+    current_os: str,
+    home: Path | None = None,
+    which_fn=shutil.which,
+) -> str | None:
+    """Return a concise skip reason if `step` is unavailable or has nothing installed to update."""
+    if not step_available(step, which_fn=which_fn):
+        return f"{step.check_bin} not found"
+
+    base_home = home or Path.home()
+    cfg_home = _config_home(base_home)
+    data_home = _data_home(base_home)
+
+    if step.name == "yazi":
+        pkg_toml = cfg_home / "yazi" / "package.toml"
+        if not _file_has_non_comment_lines(pkg_toml):
+            return "no yazi packages installed"
+
+    elif step.name == "gh":
+        candidates = (
+            data_home / "gh" / "extensions",
+            cfg_home / "gh" / "extensions",
+            data_home / "gh" / "skills",
+        )
+        if not any(_dir_has_entries(p) for p in candidates):
+            return "no gh extensions or skills installed"
+
+    elif step.name == "uv" and current_os == "macos":
+        # On macOS, Homebrew already updates the `uv` binary; only run when `uv tools` exist.
+        env_tools = os.environ.get("UV_TOOL_DIR")
+        tools_dir = Path(env_tools).expanduser() if env_tools and base_home == Path.home() else data_home / "uv" / "tools"
+        if not _dir_has_entries(tools_dir):
+            return "uv managed by brew; 0 uv tools installed"
+
+    return None
+
+
 def _expand_names(names: Sequence[str], current_os: str) -> list[str]:
     groups = groups_for_os(current_os)
     valid_steps = {s.name for s in steps_for_os(current_os)}
@@ -234,29 +314,33 @@ def resolve_steps(
     *,
     current_os: str,
     excludes: Sequence[str] = (),
-    only_installed: bool = True,
+    only_active: bool = True,
+    home: Path | None = None,
     which_fn=shutil.which,
-) -> tuple[list[StepSpec], list[StepSpec]]:
-    """Resolve targets & excludes into (active_steps, skipped_unavailable_steps) in canonical order."""
+) -> tuple[list[StepSpec], list[tuple[StepSpec, str]]]:
+    """Resolve targets & excludes into (active_steps, skipped_with_reasons) in canonical order."""
     wanted = set(_expand_names(targets, current_os))
     excluded = set(_expand_names(excludes, current_os)) if excludes else set()
     selected_names = wanted - excluded
 
     active: list[StepSpec] = []
-    unavailable: list[StepSpec] = []
+    skipped: list[tuple[StepSpec, str]] = []
     for step in steps_for_os(current_os):
         if step.name not in selected_names:
             continue
-        if only_installed and not step_available(step, which_fn=which_fn):
-            unavailable.append(step)
-        else:
-            active.append(step)
-    return active, unavailable
+        if only_active:
+            reason = step_skip_reason(step, current_os=current_os, home=home, which_fn=which_fn)
+            if reason is not None:
+                skipped.append((step, reason))
+                continue
+        active.append(step)
+    return active, skipped
 
 
 def build_topgrade_argv(
     steps: Sequence[StepSpec],
     *,
+    current_os: str | None = None,
     topgrade_bin: str = "topgrade",
     config_path: str | None = None,
     interactive: bool = False,
@@ -277,7 +361,13 @@ def build_topgrade_argv(
     tg_steps: list[str] = []
     custom_cmds: list[str] = []
     for step in steps:
-        for tgs in step.topgrade_steps:
+        # On macOS, Brew owns the `uv` binary — skip Topgrade's redundant `uv self update`.
+        step_tg = (
+            tuple(s for s in step.topgrade_steps if s != "uv")
+            if step.name == "uv" and current_os == "macos"
+            else step.topgrade_steps
+        )
+        for tgs in step_tg:
             if tgs not in tg_steps:
                 tg_steps.append(tgs)
         for cmd in step.custom_commands:

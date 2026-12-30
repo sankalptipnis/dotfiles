@@ -45,28 +45,55 @@ def _all_avail(_name: str) -> str:
 
 class UpRegistryTests(unittest.TestCase):
     def test_resolve_steps_groups_excludes_and_os_guard(self) -> None:
-        active, unavail = resolve_steps(
-            ["all"],
-            current_os="macos",
-            excludes=["tlmgr", "os"],
-            which_fn=_all_avail,
-        )
-        names = [s.name for s in active]
-        self.assertIn("brew", names)
-        self.assertIn("mas", names)
-        self.assertNotIn("tlmgr", names)
-        self.assertNotIn("os", names)
-        self.assertNotIn("apt", names)
-        self.assertEqual(unavail, [])
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            active, skipped = resolve_steps(
+                ["all"],
+                current_os="macos",
+                excludes=["tlmgr", "os"],
+                home=home,
+                which_fn=_all_avail,
+            )
+            names = [s.name for s in active]
+            skipped_map = {s.name: r for s, r in skipped}
+            self.assertIn("brew", names)
+            self.assertIn("mas", names)
+            self.assertNotIn("tlmgr", names)
+            self.assertNotIn("os", names)
+            self.assertNotIn("apt", names)
+            # Empty yazi, gh, and Brew-managed macOS uv auto-skip with clear reasons
+            self.assertIn("yazi", skipped_map)
+            self.assertIn("gh", skipped_map)
+            self.assertIn("uv", skipped_map)
 
-        # Missing tool is split into unavailable
-        active2, unavail2 = resolve_steps(
-            ["brew", "mas"],
-            current_os="macos",
-            which_fn=lambda b: "/opt/homebrew/bin/brew" if b == "brew" else None,
-        )
-        self.assertEqual([s.name for s in active2], ["brew"])
-        self.assertEqual([s.name for s in unavail2], ["mas"])
+            # Once packages/tools are installed, they activate automatically
+            (home / ".config" / "yazi").mkdir(parents=True)
+            (home / ".config" / "yazi" / "package.toml").write_text("[[plugin.deps]]\nuse = 'demo'\n", encoding="utf-8")
+            (home / ".local" / "share" / "gh" / "extensions" / "gh-dash").mkdir(parents=True)
+            (home / ".local" / "share" / "uv" / "tools" / "ruff").mkdir(parents=True)
+            active_populated, skipped_populated = resolve_steps(
+                ["yazi", "gh", "uv"],
+                current_os="macos",
+                home=home,
+                which_fn=_all_avail,
+            )
+            self.assertEqual([s.name for s in active_populated], ["uv", "gh", "yazi"])
+            self.assertEqual(skipped_populated, [])
+
+            # On macOS, uv argv skips redundant `uv self update` and runs only `uv tools`
+            uv_mac_argv = build_topgrade_argv([STEP_MAP["uv"]], current_os="macos")
+            self.assertNotIn("uv", uv_mac_argv[uv_mac_argv.index("--only") + 1 : uv_mac_argv.index("--custom-commands")])
+            self.assertIn("uv tools", uv_mac_argv)
+
+            # Missing tool is split into skipped with `<bin> not found`
+            active2, skipped2 = resolve_steps(
+                ["brew", "mas"],
+                current_os="macos",
+                home=home,
+                which_fn=lambda b: "/opt/homebrew/bin/brew" if b == "brew" else None,
+            )
+            self.assertEqual([s.name for s in active2], ["brew"])
+            self.assertEqual([(s.name, r) for s, r in skipped2], [("mas", "mas not found")])
 
         # Cross-OS mismatch and unknown targets raise UpError
         with self.assertRaises(UpError):
@@ -77,34 +104,40 @@ class UpRegistryTests(unittest.TestCase):
             resolve_steps(["doesnotexist"], current_os="macos", which_fn=_all_avail)
 
     def test_linux_groups_and_topgrade_argv(self) -> None:
-        active, _ = resolve_steps(["quick"], current_os="linux", which_fn=_all_avail)
-        names = [s.name for s in active]
-        self.assertIn("flatpak", names)
-        self.assertIn("bins", names)
-        self.assertNotIn("apt", names)
-        self.assertNotIn("firmware", names)
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            active, _ = resolve_steps(["quick"], current_os="linux", home=home, which_fn=_all_avail)
+            names = [s.name for s in active]
+            self.assertIn("flatpak", names)
+            self.assertIn("bins", names)
+            self.assertIn("uv", names)  # On Linux, standalone `uv self update` stays active even with 0 uv tools
+            self.assertIn("opencode", names)
+            self.assertNotIn("apt", names)
+            self.assertNotIn("firmware", names)
 
-        argv = build_topgrade_argv(
-            active,
-            topgrade_bin="/usr/bin/topgrade",
-            config_path="/tmp/up.toml",
-            interactive=False,
-            dry_run=True,
-            cleanup=True,
-        )
-        self.assertIn("--dry-run", argv)
-        self.assertIn("--yes", argv)
-        self.assertIn("--no-ask-retry", argv)
-        self.assertIn("--only", argv)
-        self.assertIn("custom_commands", argv)
-        self.assertIn("--custom-commands", argv)
-        self.assertIn("Linux standalone binaries", argv)
-        self.assertIn("uv tools", argv)
+            argv = build_topgrade_argv(
+                active,
+                current_os="linux",
+                topgrade_bin="/usr/bin/topgrade",
+                config_path="/tmp/up.toml",
+                interactive=False,
+                dry_run=True,
+                cleanup=True,
+            )
+            self.assertIn("--dry-run", argv)
+            self.assertIn("--yes", argv)
+            self.assertIn("--no-ask-retry", argv)
+            self.assertIn("--only", argv)
+            self.assertIn("uv", argv)
+            self.assertIn("custom_commands", argv)
+            self.assertIn("--custom-commands", argv)
+            self.assertIn("Linux standalone binaries", argv)
+            self.assertIn("uv tools", argv)
 
-        argv_i = build_topgrade_argv([STEP_MAP["brew"]], interactive=True, cleanup=False)
-        self.assertNotIn("--yes", argv_i)
-        self.assertNotIn("--no-ask-retry", argv_i)
-        self.assertNotIn("--cleanup", argv_i)
+            argv_i = build_topgrade_argv([STEP_MAP["brew"]], current_os="macos", interactive=True, cleanup=False)
+            self.assertNotIn("--yes", argv_i)
+            self.assertNotIn("--no-ask-retry", argv_i)
+            self.assertNotIn("--cleanup", argv_i)
 
     def test_all_groups_reference_valid_os_steps(self) -> None:
         for os_name in ("macos", "linux"):

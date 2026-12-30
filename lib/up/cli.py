@@ -16,6 +16,8 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
+from dot.engine import SudoSession
+
 from up.picker import pick_steps_tui
 from up.probes import (
     ERROR,
@@ -35,7 +37,7 @@ from up.registry import (
     detect_os,
     groups_for_os,
     resolve_steps,
-    step_available,
+    step_skip_reason,
     steps_for_os,
 )
 
@@ -221,17 +223,17 @@ def _cmd_list(current_os: str) -> int:
 
     print(_c(f"\nSteps ({current_os}):", "1"))
     for step in steps:
-        avail = step_available(step)
-        glyph = _c("✓", "32") if avail else _c("-", "90")
+        reason = step_skip_reason(step, current_os=current_os)
+        glyph = _c("✓", "32") if reason is None else _c("-", "90")
         sudo_tag = f" {_c('(sudo)', '33')}" if step.requires_sudo else ""
-        miss_tag = "" if avail else f" {_c(f'[{step.check_bin} not found]', '90')}"
-        print(f"  {glyph} {step.name:<11} {step.description}{sudo_tag}{miss_tag}")
+        skip_tag = "" if reason is None else f" {_c(f'[{reason}]', '90')}"
+        print(f"  {glyph} {step.name:<11} {step.description}{sudo_tag}{skip_tag}")
     return 0
 
 
 def _print_diff(
     plan: dict[str, list[ProbeItem]],
-    unavailable: Sequence[StepSpec],
+    skipped_steps: Sequence[tuple[StepSpec, str]],
     *,
     verbose: bool,
 ) -> tuple[int, int]:
@@ -250,13 +252,13 @@ def _print_diff(
             else:
                 print(f"  {_c(glyph, color)} {it.item}")
 
-    if verbose and unavailable:
-        print(_c("\n[unavailable]", "1"))
-        for step in unavailable:
+    if verbose and skipped_steps:
+        print(_c("\n[skipped]", "1"))
+        for step, reason in skipped_steps:
             counts[SKIPPED] += 1
-            print(f"  {_c('-', '90')} {step.name}  {_c(f'{step.check_bin} not installed', '90')}")
+            print(f"  {_c('-', '90')} {step.name}  {_c(reason, '90')}")
     else:
-        counts[SKIPPED] += len(unavailable)
+        counts[SKIPPED] += len(skipped_steps)
 
     summary = (
         f"\nSummary: {counts[OUTDATED]} outdated, {counts[ERROR]} error, "
@@ -275,9 +277,9 @@ def _split_excludes(raw: Sequence[str]) -> list[str]:
 
 def _cmd_diff(args: argparse.Namespace, current_os: str) -> int:
     targets = args.targets or ["quick"]
-    active, unavailable = resolve_steps(targets, current_os=current_os, excludes=_split_excludes(args.exclude))
+    active, skipped_steps = resolve_steps(targets, current_os=current_os, excludes=_split_excludes(args.exclude))
     if not active:
-        print("No installed steps match the requested targets.")
+        _print_diff({}, skipped_steps, verbose=True)
         return 0
 
     if args.refresh and any(s.name in ("brew", "cask") for s in active) and shutil.which("brew"):
@@ -286,7 +288,7 @@ def _cmd_diff(args: argparse.Namespace, current_os: str) -> int:
 
     explicit = {t.strip().lower() for t in targets}
     plan = probe_steps_parallel(active, explicit_targets=explicit)
-    outdated, errors = _print_diff(plan, unavailable, verbose=args.verbose)
+    outdated, errors = _print_diff(plan, skipped_steps, verbose=args.verbose)
     if errors > 0:
         return 2
     return 1 if outdated > 0 else 0
@@ -295,7 +297,7 @@ def _cmd_diff(args: argparse.Namespace, current_os: str) -> int:
 def _execute_steps(
     steps: Sequence[StepSpec],
     *,
-    unavailable: Sequence[StepSpec],
+    skipped_steps: Sequence[tuple[StepSpec, str]],
     current_os: str,
     repo_root: Path,
     interactive: bool,
@@ -309,7 +311,9 @@ def _execute_steps(
         return 2
 
     if not steps:
-        print("No installed steps selected — nothing to do.")
+        print("No active steps to run — nothing to do.")
+        for step, reason in skipped_steps:
+            print(f"  {_c('-', '90')} {step.name}  {_c(reason, '90')}")
         return 0
 
     mode_label = "dry-run" if dry_run else ("interactive" if interactive else "non-interactive")
@@ -317,8 +321,9 @@ def _execute_steps(
 
     print(_c(f"\n[up] {current_os} · {mode_label} · {len(steps)} step(s)", "1"))
     print(f"  {_c('·', '90')} steps: {', '.join(s.name for s in steps)}")
-    if unavailable:
-        print(f"  {_c('-', '90')} skipped (not installed): {', '.join(s.name for s in unavailable)}")
+    if skipped_steps:
+        skipped_desc = ", ".join(f"{s.name} ({r})" for s, r in skipped_steps)
+        print(f"  {_c('-', '90')} auto-skipped: {skipped_desc}")
     if sudo_steps:
         print(f"  {_c('!', '33')} requires sudo: {', '.join(sudo_steps)}")
 
@@ -328,11 +333,13 @@ def _execute_steps(
         if mas_warn:
             print(f"  {_c('!', '33')} mas warning: {mas_warn}")
 
-    # Prime sudo once up front so Touch ID / password isn't requested mid-run
+    # Prime sudo once up front and keep credentials alive via background heartbeat for long runs
+    sudo_session: SudoSession | None = None
     if sudo_steps and not dry_run and shutil.which("sudo"):
-        print(_c("\nPriming sudo credentials…", "90"))
-        sudo_res = subprocess.run(["sudo", "-v"], check=False)
-        if sudo_res.returncode != 0:
+        print(_c("\nPriming sudo credentials (keep-alive enabled)…", "90"))
+        sudo_session = SudoSession()
+        if not sudo_session.prime():
+            sudo_session = None
             print(_c("Warning: sudo authentication failed; privileged steps may fail.", "33"), file=sys.stderr)
 
     # Synthesize a temporary config override whenever mode or cleanup differs from user's topgrade.toml
@@ -352,6 +359,7 @@ def _execute_steps(
 
         argv = build_topgrade_argv(
             steps,
+            current_os=current_os,
             topgrade_bin=topgrade_bin,
             config_path=tmp_cfg_path,
             interactive=interactive,
@@ -366,6 +374,8 @@ def _execute_steps(
         res = subprocess.run(argv, check=False)
         elapsed = time.monotonic() - t0
     finally:
+        if sudo_session is not None:
+            sudo_session.close()
         if tmp_cfg_path:
             try:
                 os.unlink(tmp_cfg_path)
@@ -398,10 +408,10 @@ def _cmd_run(args: argparse.Namespace, current_os: str, repo_root: Path) -> int:
             return _cmd_pick(args, current_os, repo_root)
         raise UpError("Specify one or more targets (e.g. `up quick`, `up all`, `up brew mas`), or use `up pick`.")
 
-    active, unavailable = resolve_steps(args.targets, current_os=current_os, excludes=_split_excludes(args.exclude))
+    active, skipped_steps = resolve_steps(args.targets, current_os=current_os, excludes=_split_excludes(args.exclude))
     return _execute_steps(
         active,
-        unavailable=unavailable,
+        skipped_steps=skipped_steps,
         current_os=current_os,
         repo_root=repo_root,
         interactive=args.interactive,
@@ -412,12 +422,12 @@ def _cmd_run(args: argparse.Namespace, current_os: str, repo_root: Path) -> int:
 
 
 def _cmd_pick(args: argparse.Namespace, current_os: str, repo_root: Path) -> int:
-    installed = [s for s in steps_for_os(current_os) if step_available(s)]
-    if not installed:
-        print("No supported upgrade tools found on PATH.")
+    active = [s for s in steps_for_os(current_os) if step_skip_reason(s, current_os=current_os) is None]
+    if not active:
+        print("No active upgrade tools found.")
         return 0
     picked = pick_steps_tui(
-        installed,
+        active,
         current_os=current_os,
         initial_interactive=bool(getattr(args, "interactive", False)),
     )
@@ -427,7 +437,7 @@ def _cmd_pick(args: argparse.Namespace, current_os: str, repo_root: Path) -> int
     chosen_steps, interactive_mode = picked
     return _execute_steps(
         chosen_steps,
-        unavailable=(),
+        skipped_steps=(),
         current_os=current_os,
         repo_root=repo_root,
         interactive=interactive_mode,
