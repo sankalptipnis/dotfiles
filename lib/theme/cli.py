@@ -943,6 +943,22 @@ def _cmd_index(
 
 # ─── Argument Parser ─────────────────────────────────────────────────────────
 
+def _has_local_gui(
+    env: dict[str, str] | os._Environ[str] | None = None,
+    platform: str | None = None,
+) -> bool:
+    """Return True when a local browser GUI is available (not over SSH or headless Linux)."""
+    env_map = os.environ if env is None else env
+    if env_map.get("SSH_CONNECTION") or env_map.get("SSH_CLIENT") or env_map.get("SSH_TTY"):
+        return False
+    plat = sys.platform if platform is None else platform
+    if plat == "darwin":
+        return True
+    if plat.startswith("linux"):
+        return bool(env_map.get("DISPLAY") or env_map.get("WAYLAND_DISPLAY"))
+    return False
+
+
 def _format_main_help() -> str:
     def _row(left: str, right: str, *, width: int = 32, color: str = _CYAN) -> str:
         return f"  {_style(f'{left:<{width}}', color)} {_style(right, _DIM)}"
@@ -955,14 +971,14 @@ def _format_main_help() -> str:
 
     lines = [
         _style("Usage:", _BOLD),
-        f"  {_style('theme', _BOLD)}                            {_style('Open interactive TUI theme switcher (default)', _DIM)}",
+        f"  {_style('theme', _BOLD)}                            {_style('Open Theme Studio in browser (or TUI over SSH)', _DIM)}",
         f"  {_style('theme', _BOLD)} {_style('<command>', _CYAN)} {_style('[options]', _YELLOW)}        {_style('Run a subcommand below', _DIM)}",
         "",
         _style("Unified cross-OS theme & palette switcher for terminal, editors, bat/delta & T3 Code.", _DIM),
         "",
         _style("Switch & Inspect:", _BOLD),
-        _row("pick [--app APP]", "Open interactive full-window theme switcher"),
-        _row("studio [--theme ID]", "Launch live localhost Theme Studio workbench"),
+        _row("studio [--theme ID]", "Launch live localhost Theme Studio workbench (default locally)"),
+        _row("tui [--app APP|looks]", "Open interactive full-window terminal TUI (default over SSH)"),
         _row("status", "Show main theme, per-app exceptions & sync state"),
         _row("list [--no-swatch]", "List built-in & private palettes with color swatches"),
         _row("set <palette> [--app APP]", "Set main theme, or pin app(s) (`--all` clears pins)"),
@@ -999,8 +1015,9 @@ def _format_main_help() -> str:
         f"  {_style('3.', _CYAN)} {_style('`themes/active.toml` is the repo starter seed for fresh machines (`theme seed`).', _DIM)}",
         "",
         _style("Examples:", _BOLD),
-        _row("theme", "Interactive TUI switcher (↑/↓ palette, ←/→ app, Enter apply)", color=_GREEN),
-        _row("theme studio", "Open live Theme Studio workbench in browser", color=_GREEN),
+        _row("theme", "Open Theme Studio locally, or terminal TUI over SSH", color=_GREEN),
+        _row("theme tui", "Force interactive terminal TUI (Main, Looks & per-app tabs)", color=_GREEN),
+        _row("theme tui --app looks", "Open terminal TUI directly on the Terminal Looks tab", color=_GREEN),
         _row("theme status", "Show main theme, per-app pins & sync state", color=_GREEN),
         _row("theme list", "Browse all palettes with inline color swatches", color=_GREEN),
         _row("theme set dark-modern", "Change main theme (keeps existing app pins)", color=_GREEN),
@@ -1025,9 +1042,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="<command>",
     )
 
-    p_pick = sub.add_parser("pick", help="Open interactive full-window theme switcher (default)")
-    p_pick.add_argument("--app", choices=VALID_APPS, help="Open directly on one app's tab")
-    p_pick.add_argument("--no-live", action="store_true", help="Disable live preview while browsing")
+    p_tui = sub.add_parser(
+        "tui",
+        aliases=["pick"],
+        help="Open interactive full-window terminal TUI switcher (default over SSH)",
+    )
+    p_tui.add_argument("--app", choices=(*VALID_APPS, "looks"), help="Open directly on one app's tab (or 'looks')")
+    p_tui.add_argument("--no-live", action="store_true", help="Disable live preview while browsing")
 
     p_set = sub.add_parser("set", help="Set main theme or give specific app(s) their own theme")
     p_set.add_argument("palette", help="Palette ID (run 'theme list' to see all)")
@@ -1184,7 +1205,7 @@ def main(
     parser = build_parser()
     args = parser.parse_args(raw_argv)
 
-    cmd = args.cmd or "pick"
+    cmd = args.cmd or ("studio" if _has_local_gui() else "tui")
     try:
         if cmd == "list":
             no_sw = getattr(args, "no_swatch", False)
@@ -1224,12 +1245,12 @@ def main(
             return _cmd_index(
                 ctx,
                 out_path=None,
-                theme_id=args.theme,
-                no_open=args.no_open,
-                public_only=args.public,
+                theme_id=getattr(args, "theme", None),
+                no_open=getattr(args, "no_open", False),
+                public_only=getattr(args, "public", False),
                 include_private=False,
                 live=True,
-                port=args.port,
+                port=getattr(args, "port", 0),
             )
         if cmd == "apply":
             return _cmd_apply(
@@ -1281,7 +1302,7 @@ def main(
             return _cmd_terminal_bg(ctx, args.shift)
         if cmd == "t3-base":
             return _cmd_t3_base(ctx, args.base)
-        if cmd == "pick":
+        if cmd in ("tui", "pick"):
             return _cmd_pick(ctx, app=getattr(args, "app", None), no_live=getattr(args, "no_live", False))
         parser.print_help()
         return 2

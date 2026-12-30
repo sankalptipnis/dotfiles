@@ -27,9 +27,9 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
 
 ## 2. Usage & Commands
 
-### Interactive Switcher (`theme` / `theme pick`)
-- **`↑ / ↓` (`j / k`, `PgUp / PgDn`, `g / G`)** — Browse palettes with debounced live preview (`zed`, `sublime`, `t3`, and local terminal OSC where applicable).
-- **`← / →` (`h / l`, `Tab`, `0–7`)** — Switch between **`Main`** (`0`) and any individual app tab (`1–7`). App tabs include Row 0 **`↩ Follow main (<main>)`** to drop an exception.
+### Interactive Terminal TUI (`theme tui`)
+- **`↑ / ↓` (`j / k`, `PgUp / PgDn`, `g / G`)** — Browse palettes or Terminal Looks with debounced live preview (`zed`, `sublime`, `t3`, and local terminal OSC where applicable).
+- **`← / →` (`h / l`, `Tab`, `0–8`)** — Switch between **`Main`** (`0`), **`Looks`** (`1`), and any individual app tab (`2–8`). Look and app tabs include Row 0 **`↩ Follow main (<main>)`** to drop an exception.
 - **`Space`** — Stage the active tab's selection (`+`) and **stay open** to edit more tabs (staged tabs keep their live preview across tab switches while `*` stays on the saved choice).
 - **`u`** — Toggle **`App default` (unmanaged)** on an individual app tab (removes generated theme files for that app and silences `! Inactive`).
 - **`Backspace`** — Unstage the current tab back to its saved (`*`) choice without losing other staged tabs.
@@ -40,7 +40,8 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
 ### CLI Commands
 | Command | Effect |
 | :--- | :--- |
-| `theme` / `theme pick [--app APP] [--no-live]` | Open the interactive tabbed switcher (optionally focused on one app tab). |
+| `theme` | Smart default: launches **`theme studio`** on local desktop sessions, or **`theme tui`** over SSH / headless Linux. |
+| `theme tui [--app APP\|looks] [--no-live]` | Open the interactive tabbed terminal TUI (optionally focused on `looks` or one app tab; `pick` kept as alias). |
 | `theme list [--swatch \| --no-swatch]` | List built-in and private palettes with color swatches. |
 | `theme status` | Show `Main`, starter `Seed` (if different), `T3 UI` base, every target's mode/sync state, and diagnostics. |
 | `theme verify [file] [--app a[,b]] [--with-t3] [--t3-new] [--clean-t3]` | Open `themes/showcase.py` (or a custom file) in new windows across installed editors (`sublime`, `vscode`, `zed`) and Ghostty (`status` + `bat` + `delta` + ANSI `0..15`). Pass `--with-t3` to opt into the async `Theme verify` thread in T3 Code's `sandbox` project (`--clean-t3` removes `sandbox`). |
@@ -63,7 +64,7 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
 | `theme t3-base <id \| default>` | Change this machine's T3 Code UI base theme JSON (or `"default"` synthetic dark base). |
 
 ### Output Conventions
-- Green **`✓ Updated`** — apps whose generated files changed (including live-previewed apps changed during `theme pick`).
+- Green **`✓ Updated`** — apps whose generated files changed (including live-previewed apps changed during `theme tui`).
 - Yellow **`● Unchanged`** — apps left untouched, always grouped with the exact reason:
   - `(own theme: <id>)` — kept on a per-app exception
   - `(already on <id>)` — already matched the target palette

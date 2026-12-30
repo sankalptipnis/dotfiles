@@ -6,16 +6,25 @@ import re
 import shutil
 from collections.abc import Mapping, Sequence
 
-from theme.config import VALID_APPS, resolve_surface_colors
+from theme.config import (
+    DEFAULT_DIRCOLOR_ROLES,
+    DEFAULT_PROMPT_ROLES,
+    DEFAULT_SURFACE_ROLES,
+    VALID_APPS,
+    adjust_terminal_bg,
+    resolve_surface_colors,
+)
+from theme.looks import LookCatalog
 from theme.palettes import Palette, PaletteCatalog, hex_to_rgb
 from theme.roles import blend_hex as _mix_hex
 from theme.shell_specimen import CALM_SCHEME, ShellScheme, render_picker_shell_lines
 from theme.targets import LIVE_PREVIEW_APPS
 
 FOLLOW_MAIN_ROW = "__follow_main__"
+LOOKS_TAB = "__looks__"
 
-# Tab 0 = Main theme; Tabs 1..7 = individual apps in canonical order
-TABS: tuple[str | None, ...] = (None,) + VALID_APPS
+# Tab 0 = Main theme; Tab 1 = Terminal Looks; Tabs 2..8 = individual apps in canonical order
+TABS: tuple[str | None, ...] = (None, LOOKS_TAB) + VALID_APPS
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _RESET = "\x1b[0m"
@@ -235,6 +244,7 @@ def _render_tab_bar(
     staged_tabs: Mapping[str | None, str] | None = None,
     inactive_apps: Mapping[str, str] | None = None,
     installed_apps: Mapping[str, bool] | None = None,
+    active_look_id: str | None = None,
 ) -> str:
     u = pal.ui
     s = pal.syntax
@@ -248,15 +258,25 @@ def _render_tab_bar(
         for idx, tab_app in enumerate(TABS):
             is_cur = idx == tab_idx
             is_staged = tab_app in staged
-            is_inactive = tab_app is not None and tab_app in inactive
+            is_inactive = tab_app not in (None, LOOKS_TAB) and tab_app in inactive
             is_uninstalled = (
-                tab_app is not None
+                tab_app not in (None, LOOKS_TAB)
                 and installed is not None
                 and not installed.get(tab_app, True)
             )
             if tab_app is None:
                 label = "+Main" if is_staged else "Main"
                 has_exc = False
+            elif tab_app == LOOKS_TAB:
+                prefix = "+" if is_staged else ""
+                has_exc = active_look_id is not None
+                if active_look_id and not compact:
+                    short_lk = active_look_id if len(active_look_id) <= 10 else active_look_id[:9] + "…"
+                    label = f"{prefix}Looks·{short_lk}"
+                elif active_look_id:
+                    label = f"{prefix}Looks*"
+                else:
+                    label = f"{prefix}Looks"
             else:
                 exc_pal = exceptions.get(tab_app)
                 has_exc = exc_pal is not None
@@ -284,7 +304,7 @@ def _render_tab_bar(
                 chunks.append(f"{_fg(u['fg_muted'])} {label} ")
         return chunks
 
-    right = f"{_fg(u['fg_subtle'])}←/→ or 0-7 " if cols >= 88 else ""
+    right = f"{_fg(u['fg_subtle'])}←/→ or 0-8 " if cols >= 88 else ""
     right_w = _vis_len(right)
     budget = max(12, cols - right_w - 2)
 
@@ -331,6 +351,7 @@ def _build_left_sidebar(
     width: int,
     height: int,
     pal: Palette,
+    look_catalog: LookCatalog | None = None,
 ) -> list[str]:
     u = pal.ui
     s = pal.syntax
@@ -341,6 +362,8 @@ def _build_left_sidebar(
     staged_tag = f" {_fg(s['added'])}{_BOLD}· staged{_RESET}" if staged_item is not None else ""
     if tab_app is None:
         title = f" {_fg(u['fg_muted'])}{_BOLD}MAIN PALETTE{_RESET} {_fg(u['fg_subtle'])}({len(items)}){staged_tag}"
+    elif tab_app == LOOKS_TAB:
+        title = f" {_fg(u['fg_muted'])}{_BOLD}TERMINAL LOOKS{_RESET} {_fg(u['fg_subtle'])}({max(0, len(items) - 1)}){staged_tag}"
     else:
         title = f" {_fg(u['fg_muted'])}{_BOLD}{tab_app.upper()} PALETTE{_RESET} {_fg(u['fg_subtle'])}({len(items) - 1}){staged_tag}"
     rows.append(_fill(title, width, bg))
@@ -349,7 +372,7 @@ def _build_left_sidebar(
     show_tokens = height >= len(items) + 12
     reserved_bottom = (4 if show_ansi else 0) + (5 if show_tokens else 0)
 
-    list_slots = max(2, min(len(items), height - 2 - reserved_bottom))
+    list_slots = min(len(items), max(1, height - 2 - reserved_bottom))
     start = 0
     if cursor >= list_slots:
         start = min(cursor - list_slots + 1, len(items) - list_slots)
@@ -375,6 +398,29 @@ def _build_left_sidebar(
         if item == FOLLOW_MAIN_ROW:
             lbl_c = f"{_BOLD}{_fg(u['accent'])}" if is_sel else _fg(u["accent"])
             line = f" {arr_c}{arrow} {mark_c}{mark} {lbl_c}↩ Follow main ({main_palette_id})"
+            rows.append(_fill(line, width, row_bg))
+            continue
+
+        if tab_app == LOOKS_TAB and look_catalog is not None and item in look_catalog.looks:
+            lk = look_catalog.looks[item]
+            p = catalog.palettes[lk.palette]
+            adj_bg = adjust_terminal_bg(p.ui["bg"], lk.bg_shift)
+            sw = "".join(
+                f"{_bg(c)} "
+                for c in (
+                    adj_bg,
+                    p.ui["accent"],
+                    p.syntax["keyword"],
+                    p.syntax["string"],
+                    p.syntax["function"],
+                )
+            )
+            tag = f"{lk.bg_shift:+d}%" if lk.bg_shift != 0 else ("priv" if lk.source == "private" else "repo")
+            slug_w = max(8, width - 19)
+            slug_txt = item if len(item) <= slug_w else item[: slug_w - 1] + "…"
+            name_c = f"{_BOLD}{_fg(u['fg'])}" if is_sel else _fg(u["fg_muted"])
+            prov_c = _fg(u["fg_subtle"])
+            line = f" {arr_c}{arrow} {mark_c}{mark} {name_c}{slug_txt:<{slug_w}} {sw}{_bg(row_bg)} {prov_c}[{tag}]"
             rows.append(_fill(line, width, row_bg))
             continue
 
@@ -469,6 +515,7 @@ def _build_right_preview(
     dircolor_roles: Mapping[str, str] | None = None,
     surface_roles: Mapping[str, str] | None = None,
     terminal_bg_shift: int = 0,
+    terminal_first: bool = False,
 ) -> list[str]:
     u = pal.ui
     s = pal.syntax
@@ -487,6 +534,54 @@ def _build_right_preview(
         surface_roles=surface_roles,
         terminal_bg_shift=terminal_bg_shift,
     )
+
+    if terminal_first:
+        term_sf = resolve_surface_colors(pal, bg_shift=terminal_bg_shift, surface_roles=surface_roles)
+        shift_lbl = f"bg {terminal_bg_shift:+d}% · {term_sf['bg']}" if terminal_bg_shift else term_sf["bg"]
+        term_budget = max(3, min(len(term_lines), height - 3))
+        term_card = _box_card(
+            f"{_fg(u['fg'])}{_BOLD}terminal & shell{_RESET}  {_fg(u['fg_muted'])}starship · eza · git",
+            f"{_fg(u['accent'])}● {_fg(u['fg_muted'])}{shift_lbl}",
+            term_lines[:term_budget],
+            width=card_w,
+            palette=pal,
+            bg_outer=bg,
+            bg_body=term_sf["bg"],
+        )
+        for ln in term_card:
+            rows.append(_fill(f" {ln}", width, bg))
+
+        if len(rows) + 7 <= height:
+            rows.append(_fill("", width, bg))
+            diff_budget = max(3, min(len(diff_lines), height - len(rows) - 3))
+            diff_card = _box_card(
+                f"{_fg(u['fg'])}{_BOLD}lib/theme/io_safety.py{_RESET}  {_fg(u['fg_muted'])}git diff (delta)",
+                f"{_fg(s['added'])}+3 {_fg(s['deleted'])}-2",
+                diff_lines[:diff_budget],
+                width=card_w,
+                palette=pal,
+                bg_outer=bg,
+            )
+            for ln in diff_card:
+                rows.append(_fill(f" {ln}", width, bg))
+
+        if len(rows) + 7 <= height:
+            rows.append(_fill("", width, bg))
+            py_budget = max(3, min(len(py_lines), height - len(rows) - 3))
+            py_card = _box_card(
+                f"{_fg(u['fg'])}{_BOLD}train.py{_RESET}  {_fg(u['fg_muted'])}Python",
+                f"{_fg(u['accent'])}● {_fg(u['fg_muted'])}{pal.name}",
+                py_lines[:py_budget],
+                width=card_w,
+                palette=pal,
+                bg_outer=bg,
+            )
+            for ln in py_card:
+                rows.append(_fill(f" {ln}", width, bg))
+
+        while len(rows) < height:
+            rows.append(_fill("", width, bg))
+        return rows[:height]
 
     include_term = height >= 26
     include_diff = height >= 16
@@ -559,8 +654,8 @@ def _render_help_body(pal: Palette, cols: int, body_h: int) -> list[str]:
         f"   {acc}2.{_RESET} {mu}Saves only to {fg}~/.config/dot/theme.toml{_RESET}{mu} — never dirties Git.",
         "",
         f" {_BOLD}{fg}Controls",
-        f"   {acc}↑ / ↓{_RESET}  or  {acc}j / k{_RESET}     {mu}Browse palettes (live-previews zed, sublime, t3 & terminal)",
-        f"   {acc}← / →{_RESET}  or  {acc}Tab{_RESET}       {mu}Switch between Main and any individual app (or press 0–7)",
+        f"   {acc}↑ / ↓{_RESET}  or  {acc}j / k{_RESET}     {mu}Browse palettes or Looks (live-previews zed, sublime, t3 & terminal)",
+        f"   {acc}← / →{_RESET}  or  {acc}Tab{_RESET}       {mu}Switch between Main (0), Looks (1) & apps (2–8)",
         f"   {acc}Space{_RESET}                {mu}Stage this tab's choice (+) and stay open to edit more apps",
         f"   {acc}u{_RESET}                    {mu}Toggle App default (unmanaged) on the current app tab",
         f"   {acc}Backspace{_RESET}            {mu}Unstage the current tab back to its saved (*) choice",
@@ -590,19 +685,40 @@ def _render_help_body(pal: Palette, cols: int, body_h: int) -> list[str]:
     return rows[:body_h]
 
 
-def _items_for_tab(ordered_ids: Sequence[str], tab_app: str | None) -> tuple[str, ...]:
+def _items_for_tab(
+    ordered_ids: Sequence[str],
+    tab_app: str | None,
+    look_ids: Sequence[str] = (),
+) -> tuple[str, ...]:
     if tab_app is None:
         return tuple(ordered_ids)
+    if tab_app == LOOKS_TAB:
+        return (FOLLOW_MAIN_ROW,) + tuple(look_ids)
     return (FOLLOW_MAIN_ROW,) + tuple(ordered_ids)
 
 
-def _preview_palette_for_item(item: str, main_palette_id: str, catalog: PaletteCatalog) -> Palette:
-    pid = main_palette_id if item == FOLLOW_MAIN_ROW else item
-    return catalog.palettes[pid]
+def _preview_palette_for_item(
+    item: str,
+    main_palette_id: str,
+    catalog: PaletteCatalog,
+    *,
+    tab_app: str | None = None,
+    look_catalog: LookCatalog | None = None,
+) -> Palette:
+    if item == FOLLOW_MAIN_ROW:
+        return catalog.palettes[main_palette_id]
+    if tab_app == LOOKS_TAB and look_catalog is not None and item in look_catalog.looks:
+        return catalog.palettes[look_catalog.looks[item].palette]
+    return catalog.palettes[item]
 
 
 def _format_staged_entry(tab_app: str | None, value: str) -> str:
-    label = "Main" if tab_app is None else tab_app
+    if tab_app is None:
+        label = "Main"
+    elif tab_app == LOOKS_TAB:
+        label = "Looks"
+    else:
+        label = tab_app
     if value == FOLLOW_MAIN_ROW:
         return f"{label}→main"
     return f"{label}→{value}"
@@ -619,6 +735,7 @@ def _build_impact_line(
     inactive_apps: Mapping[str, str] | None = None,
     installed_apps: Mapping[str, bool] | None = None,
     no_live: bool = False,
+    look_catalog: LookCatalog | None = None,
 ) -> str:
     u = pal.ui
     s = pal.syntax
@@ -671,6 +788,22 @@ def _build_impact_line(
             return f"{base}{tail}"
         exc_txt = ", ".join(f"{a} stays on {v}" for a, v in sorted(exceptions.items()))
         return f" {_fg(u['fg'])}Changes {following_n} apps  {_fg(s['warning'])}· {exc_txt}{staged_suffix}{inact_suffix}"
+
+    if tab_app == LOOKS_TAB:
+        if selected_item == FOLLOW_MAIN_ROW:
+            base = f" {_fg(u['accent'])}Makes terminal (ghostty + shell) follow main ({main_palette_id})"
+            tail = staged_suffix or (
+                f"  {_fg(s['added'])}· live preview" if not no_live else f"  {_fg(u['fg_subtle'])}· applies on Enter"
+            )
+            return f"{base}{tail}"
+        if look_catalog is not None and selected_item in look_catalog.looks:
+            lk = look_catalog.looks[selected_item]
+            shift_txt = f", bg {lk.bg_shift:+d}%" if lk.bg_shift else ""
+            base = f" {_fg(u['fg'])}Applies Look '{lk.name}' ({lk.palette}{shift_txt}) to terminal"
+            tail = staged_suffix or (
+                f"  {_fg(u['fg_subtle'])}· {lk.description}" if lk.description else ""
+            )
+            return f"{base}{tail}"
 
     if installed is not None and not installed.get(tab_app, True):
         return (
@@ -736,16 +869,49 @@ def render_picker_frame(
     dircolor_roles: Mapping[str, str] | None = None,
     surface_roles: Mapping[str, str] | None = None,
     terminal_bg_shift: int = 0,
+    look_catalog: LookCatalog | None = None,
+    active_look_id: str | None = None,
+    saved_look_id: str | None = None,
 ) -> str:
     tab_app = TABS[tab_idx]
     staged = staged_tabs or {}
-    items = _items_for_tab(ordered_ids, tab_app)
+    look_ids = look_catalog.ordered_ids() if look_catalog is not None else ()
+    items = _items_for_tab(ordered_ids, tab_app, look_ids)
     selected_item = items[cursor]
-    pal = _preview_palette_for_item(selected_item, main_palette_id, catalog)
+    pal = _preview_palette_for_item(
+        selected_item,
+        main_palette_id,
+        catalog,
+        tab_app=tab_app,
+        look_catalog=look_catalog,
+    )
+
+    eff_prompt_roles = prompt_roles
+    eff_dircolor_roles = dircolor_roles
+    eff_surface_roles = surface_roles
+    eff_bg_shift = terminal_bg_shift
+    hovered_look = None
+    if tab_app == LOOKS_TAB:
+        if selected_item == FOLLOW_MAIN_ROW:
+            eff_prompt_roles = DEFAULT_PROMPT_ROLES
+            eff_dircolor_roles = DEFAULT_DIRCOLOR_ROLES
+            eff_surface_roles = DEFAULT_SURFACE_ROLES
+            eff_bg_shift = 0
+        elif look_catalog is not None and selected_item in look_catalog.looks:
+            hovered_look = look_catalog.looks[selected_item]
+            eff_prompt_roles = hovered_look.resolved_prompt()
+            eff_dircolor_roles = hovered_look.resolved_dircolors()
+            eff_surface_roles = hovered_look.resolved_surface()
+            eff_bg_shift = hovered_look.bg_shift
 
     disk_main = saved_main_id if saved_main_id is not None else main_palette_id
     disk_exc = saved_exceptions if saved_exceptions is not None else exceptions
-    saved_item = disk_main if tab_app is None else disk_exc.get(tab_app, FOLLOW_MAIN_ROW)
+    if tab_app is None:
+        saved_item = disk_main
+    elif tab_app == LOOKS_TAB:
+        saved_item = (saved_look_id if saved_look_id is not None else active_look_id) or FOLLOW_MAIN_ROW
+    else:
+        saved_item = disk_exc.get(tab_app, FOLLOW_MAIN_ROW)
     staged_item = staged.get(tab_app)
 
     u = pal.ui
@@ -763,10 +929,17 @@ def render_picker_frame(
 
     prov = "private (shadows repo)" if pal.id in catalog.shadowed_ids else pal.source
     badge = f"{_bg(u['accent'])}{_fg(u['accent_fg'])}{_BOLD} ◆ THEME {_RESET}"
-    hdr_left = (
-        f" {badge}  {_fg(u['fg'])}{_BOLD}{pal.name}{_RESET}"
-        f" {_fg(u['fg_muted'])}· {pal.id} [{prov}]"
-    )
+    if hovered_look is not None:
+        lk_shift = f" · bg {hovered_look.bg_shift:+d}%" if hovered_look.bg_shift else ""
+        hdr_left = (
+            f" {badge}  {_fg(u['fg'])}{_BOLD}{hovered_look.name}{_RESET}"
+            f" {_fg(u['fg_muted'])}· {hovered_look.palette}{lk_shift} [{hovered_look.source}]"
+        )
+    else:
+        hdr_left = (
+            f" {badge}  {_fg(u['fg'])}{_BOLD}{pal.name}{_RESET}"
+            f" {_fg(u['fg_muted'])}· {pal.id} [{prov}]"
+        )
     if staged:
         hdr_status = f"{_fg(s['added'])}{_BOLD}{len(staged)} staged{_RESET}"
     else:
@@ -782,6 +955,7 @@ def render_picker_frame(
         staged_tabs=staged,
         inactive_apps=inactive_apps,
         installed_apps=installed_apps,
+        active_look_id=active_look_id,
     )
 
     body_h = max(4, rows_total - 4)
@@ -803,16 +977,18 @@ def render_picker_frame(
             width=left_w,
             height=body_h,
             pal=pal,
+            look_catalog=look_catalog,
         )
         right_rows = _build_right_preview(
             pal=pal,
             width=right_w,
             height=body_h,
             shell_scheme=shell_scheme,
-            prompt_roles=prompt_roles,
-            dircolor_roles=dircolor_roles,
-            surface_roles=surface_roles,
-            terminal_bg_shift=terminal_bg_shift,
+            prompt_roles=eff_prompt_roles,
+            dircolor_roles=eff_dircolor_roles,
+            surface_roles=eff_surface_roles,
+            terminal_bg_shift=eff_bg_shift,
+            terminal_first=(tab_app == LOOKS_TAB),
         )
         sep = f"{_bg(u['bg_chrome'])}{_fg(u['border'])}│{_RESET}"
         for lr, rr in zip(left_rows, right_rows):
@@ -832,6 +1008,7 @@ def render_picker_frame(
                 width=cols,
                 height=top_h,
                 pal=pal,
+                look_catalog=look_catalog,
             )
         )
         body_rows.extend(
@@ -840,10 +1017,11 @@ def render_picker_frame(
                 width=cols,
                 height=bot_h,
                 shell_scheme=shell_scheme,
-                prompt_roles=prompt_roles,
-                dircolor_roles=dircolor_roles,
-                surface_roles=surface_roles,
-                terminal_bg_shift=terminal_bg_shift,
+                prompt_roles=eff_prompt_roles,
+                dircolor_roles=eff_dircolor_roles,
+                surface_roles=eff_surface_roles,
+                terminal_bg_shift=eff_bg_shift,
+                terminal_first=(tab_app == LOOKS_TAB),
             )
         )
     else:
@@ -859,6 +1037,7 @@ def render_picker_frame(
                 width=cols,
                 height=body_h,
                 pal=pal,
+                look_catalog=look_catalog,
             )
         )
 
@@ -877,6 +1056,7 @@ def render_picker_frame(
             inactive_apps=inactive_apps,
             installed_apps=installed_apps,
             no_live=no_live,
+            look_catalog=look_catalog,
         )
     row_info = _fill(info_txt, cols, u["bg_chrome"])
 

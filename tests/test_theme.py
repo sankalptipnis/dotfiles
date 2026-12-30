@@ -750,7 +750,7 @@ class TargetsAndCLITests(unittest.TestCase):
             f_sub = render_picker_frame(
                 ordered_ids=cat.ordered_ids(),
                 catalog=cat,
-                tab_idx=5,  # sublime
+                tab_idx=6,  # sublime
                 cursor=0,
                 main_palette_id="panda-syntax",
                 exceptions={},
@@ -1042,7 +1042,7 @@ class TabbedPickerTests(unittest.TestCase):
         self.assertEqual(parse_key_bytes(b"\x1b[Z"), "tab_prev")
         self.assertEqual(parse_key_bytes(b"h"), "tab_prev")
         self.assertEqual(parse_key_bytes(b"0"), "tab:0")
-        self.assertEqual(parse_key_bytes(b"7"), "tab:7")
+        self.assertEqual(parse_key_bytes(b"8"), "tab:8")
         self.assertEqual(parse_key_bytes(b"?"), "help")
         self.assertEqual(parse_key_bytes(b"\r"), "enter")
         self.assertEqual(parse_key_bytes(b" "), "select")
@@ -1108,10 +1108,10 @@ class TabbedPickerTests(unittest.TestCase):
             self.assertEqual(d1.default, "blume")
             self.assertEqual(d1.apps_dict(), {"ghostty": "ember-dread", "shell": "ember-dread"})
 
-            # Journey 2: Keep shell on dark-modern (press '2' for shell tab, home, move to dark-modern, Enter)
+            # Journey 2: Keep shell on dark-modern (press '3' for shell tab, home, move to dark-modern, Enter)
             # Items on shell tab: [0]=FOLLOW_MAIN, [1]=blume, [2]=catppuccin, [3]=dark-modern
             with mock.patch("sys.stdout", io.StringIO()):
-                keys2 = iter(["tab:2", "home", "down", "down", "down", "enter"])
+                keys2 = iter(["tab:3", "home", "down", "down", "down", "enter"])
                 self.assertEqual(
                     run_picker(ctx, stdout=io.StringIO(), env={"TERM": "xterm-256color"}, read_key_fn=lambda _fd, _to: next(keys2, "cancel")),
                     0,
@@ -1134,9 +1134,9 @@ class TabbedPickerTests(unittest.TestCase):
             self.assertEqual(d3.default, last_pid)
             self.assertEqual(d3.apps_dict(), {"ghostty": "ember-dread", "shell": "dark-modern"})
 
-            # Equal-value exception preserved: pick last_pid explicitly on t3 tab (tab:7)
+            # Equal-value exception preserved: pick last_pid explicitly on t3 tab (tab:8)
             with mock.patch("sys.stdout", io.StringIO()):
-                keys_eq = iter(["tab:7", "end", "enter"])
+                keys_eq = iter(["tab:8", "end", "enter"])
                 self.assertEqual(
                     run_picker(ctx, stdout=io.StringIO(), env={"TERM": "xterm-256color"}, read_key_fn=lambda _fd, _to: next(keys_eq, "cancel")),
                     0,
@@ -1146,7 +1146,7 @@ class TabbedPickerTests(unittest.TestCase):
 
             # Tab switching discards uncommitted live preview from previous tab
             orig_zed_bytes = ctx.zed_theme_path.read_bytes()
-            keys_sw = iter(["home", None, "tab:7", "cancel"])
+            keys_sw = iter(["home", None, "tab:8", "cancel"])
             with mock.patch("theme.picker.time.monotonic", side_effect=[0.0, 0.0, 1.0, 1.0, 2.0]):
                 self.assertEqual(
                     run_picker(ctx, stdout=io.StringIO(), env={"TERM": "xterm-256color"}, read_key_fn=lambda _fd, _to: next(keys_sw, "cancel")),
@@ -1154,9 +1154,9 @@ class TabbedPickerTests(unittest.TestCase):
                 )
             self.assertEqual(ctx.zed_theme_path.read_bytes(), orig_zed_bytes)
 
-            # Journey 4: Undo shell exception -> jump to shell tab (tab:2), press home (Row 0 = Follow main), Enter!
+            # Journey 4: Undo shell exception -> jump to shell tab (tab:3), press home (Row 0 = Follow main), Enter!
             with mock.patch("sys.stdout", io.StringIO()):
-                keys4 = iter(["tab:2", "home", "enter"])
+                keys4 = iter(["tab:3", "home", "enter"])
                 self.assertEqual(
                     run_picker(ctx, stdout=io.StringIO(), env={"TERM": "xterm-256color"}, read_key_fn=lambda _fd, _to: next(keys4, "cancel")),
                     0,
@@ -1216,7 +1216,7 @@ class TabbedPickerTests(unittest.TestCase):
             orig_t3 = ctx.t3_active_path.read_bytes()
 
             # 1) Stage zed=blume with Space, hover t3=monokai-pro-spectrum, then press Esc -> full rollback!
-            keys_cancel = iter(["tab:4", "down", "select", "tab:7", "end", None, "cancel"])
+            keys_cancel = iter(["tab:5", "down", "select", "tab:8", "end", None, "cancel"])
             tick1 = iter([0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0])
             with mock.patch("theme.picker.time.monotonic", side_effect=lambda: next(tick1, 10.0)):
                 self.assertEqual(
@@ -1239,10 +1239,10 @@ class TabbedPickerTests(unittest.TestCase):
             #    Then switch to t3, pick end (monokai-pro-spectrum), press Enter -> BOTH zed & t3 saved!
             observed_mid: dict[str, bytes] = {}
             seq_multi = [
-                "tab:4", "down", "select",        # zed -> blume (staged)
-                "tab:7", "end", None,             # hover t3 -> monokai-pro-spectrum (live preview)
-                "tab:5",                          # switch away without Space -> t3 restored, zed stays blume
-                "tab:7", "end", "enter",          # commit zed=blume + t3=monokai-pro-spectrum
+                "tab:5", "down", "select",        # zed -> blume (staged)
+                "tab:8", "end", None,             # hover t3 -> monokai-pro-spectrum (live preview)
+                "tab:6",                          # switch away without Space -> t3 restored, zed stays blume
+                "tab:8", "end", "enter",          # commit zed=blume + t3=monokai-pro-spectrum
             ]
             idx_box = {"i": 0}
 
@@ -1283,7 +1283,7 @@ class TabbedPickerTests(unittest.TestCase):
 
             # Live-previewed zed & t3 must report as Updated (not unchanged) on Enter
             cap_out = io.StringIO()
-            keys_live_commit = iter(["tab:7", "down", None, "enter"])
+            keys_live_commit = iter(["tab:8", "down", None, "enter"])
             tick3 = iter([0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 2.0])
             with (
                 mock.patch("sys.stdout", cap_out),
@@ -1346,7 +1346,7 @@ class TabbedPickerTests(unittest.TestCase):
 
             # 3) Stage Main=blume with Space, then switch to shell and pick Row 0 (Follow main) + Enter
             out_main = io.StringIO()
-            keys_main_and_follow = iter(["home", "select", "tab:2", "home", "enter"])
+            keys_main_and_follow = iter(["home", "select", "tab:3", "home", "enter"])
             with mock.patch("sys.stdout", io.StringIO()):
                 self.assertEqual(
                     run_picker(
@@ -1372,7 +1372,7 @@ class TabbedPickerTests(unittest.TestCase):
             staged = {None: "panda-syntax", "zed": "blume"}
 
             for cols, rows in ((140, 40), (100, 30), (70, 20)):
-                for tab_idx, show_help in ((0, False), (2, False), (4, False), (0, True)):
+                for tab_idx, show_help in ((0, False), (1, False), (3, False), (5, False), (0, True)):
                     frame = render_picker_frame(
                         ordered_ids=ordered,
                         catalog=cat,
@@ -1381,7 +1381,7 @@ class TabbedPickerTests(unittest.TestCase):
                         main_palette_id="panda-syntax",
                         exceptions=exceptions,
                         staged_tabs=staged,
-                        notice_msg="Selected zed → blume · keep browsing or press Enter to apply" if tab_idx == 4 else None,
+                        notice_msg="Selected zed → blume · keep browsing or press Enter to apply" if tab_idx == 5 else None,
                         show_help=show_help,
                         size=(cols, rows),
                     )
@@ -1394,7 +1394,7 @@ class TabbedPickerTests(unittest.TestCase):
                             cols,
                             f"width mismatch row {idx} at {cols}x{rows} tab={tab_idx} help={show_help}",
                         )
-                    if tab_idx == 2 and not show_help:
+                    if tab_idx == 3 and not show_help:
                         self.assertIn("Follow main (panda-syntax)", frame)
                     if show_help:
                         self.assertIn("Quick Guide", frame)
@@ -1427,7 +1427,7 @@ class TabbedPickerTests(unittest.TestCase):
             f_t3 = render_picker_frame(
                 ordered_ids=ordered,
                 catalog=cat,
-                tab_idx=7,  # t3
+                tab_idx=8,  # t3
                 cursor=0,
                 main_palette_id="panda-syntax",
                 exceptions=many_exc,
@@ -1480,8 +1480,8 @@ class TabbedPickerTests(unittest.TestCase):
             # 3) Backspace unstages current tab while preserving other staged tabs,
             #    and completion summary reports the actual changed tab (`zed`), not unchanged `t3`
             seq = iter([
-                "tab:4", "down", "select",     # stage zed -> blume
-                "tab:7", "end", "select",      # stage t3 -> last
+                "tab:5", "down", "select",     # stage zed -> blume
+                "tab:8", "end", "select",      # stage t3 -> last
                 "unstage",                     # Backspace: unstage t3 back to follow main
                 "enter",                       # Enter while focused on unchanged t3 -> commits zed=blume
             ])
@@ -1504,7 +1504,7 @@ class TabbedPickerTests(unittest.TestCase):
             # 4) Failed save_local_config rolls back live preview files AND terminal OSC
             apply_effective(ctx, eff0, cat, apps=["zed"])
             orig_zed2 = ctx.zed_theme_path.read_bytes()
-            keys_fail = iter(["tab:4", "down", None, "enter"])
+            keys_fail = iter(["tab:5", "down", None, "enter"])
             ticks_fail = iter([0.0, 0.0, 0.5, 0.5, 1.0])
             tty_out = io.StringIO()
             err_buf = io.StringIO()
@@ -2143,7 +2143,7 @@ class PhaseC1ArchitectureAndWorkflowTests(unittest.TestCase):
 
             # Picker `u` key toggles unmanaged on an app tab
             self.assertEqual(parse_key_bytes(b"u"), "unmanage")
-            keys = iter(["tab:2", "unmanage", "enter"])
+            keys = iter(["tab:3", "unmanage", "enter"])
             with mock.patch("sys.stdout", io.StringIO()):
                 rc_p = run_picker(
                     ctx,
@@ -3452,6 +3452,8 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertIn(f"/* === {mod_name} === */", js)
 
     def test_help_flag_returns_clean_grouped_usage(self) -> None:
+        from theme.cli import _has_local_gui
+
         buf = io.StringIO()
         with redirect_stdout(buf):
             rc = theme_main(["--help"])
@@ -3461,7 +3463,121 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         self.assertIn("Switch & Inspect:", out)
         self.assertIn("Customize Terminal & UI:", out)
         self.assertIn("Targets:", out)
+        self.assertIn("tui [--app APP|looks]", out)
         self.assertNotIn("{pick,set,follow,", out)
+
+        # Smart default: studio locally on macOS/GUI Linux; tui over SSH or headless Linux
+        self.assertTrue(_has_local_gui({}, platform="darwin"))
+        self.assertFalse(_has_local_gui({"SSH_CONNECTION": "1 2 3 4"}, platform="darwin"))
+        self.assertTrue(_has_local_gui({"WAYLAND_DISPLAY": "wayland-0"}, platform="linux"))
+        self.assertFalse(_has_local_gui({}, platform="linux"))
+        self.assertFalse(_has_local_gui({"DISPLAY": ":0", "SSH_TTY": "/dev/pts/0"}, platform="linux"))
+
+        with tempfile.TemporaryDirectory() as td:
+            _repo, ctx = _make_isolated_env(td)
+            with (
+                mock.patch("theme.cli._has_local_gui", return_value=True),
+                mock.patch("theme.cli._cmd_index", return_value=0) as m_studio,
+            ):
+                self.assertEqual(theme_main([], ctx=ctx), 0)
+                m_studio.assert_called_once()
+                self.assertTrue(m_studio.call_args.kwargs["live"])
+            with (
+                mock.patch("theme.cli._has_local_gui", return_value=False),
+                mock.patch("theme.cli._cmd_pick", return_value=0) as m_tui,
+            ):
+                self.assertEqual(theme_main([], ctx=ctx), 0)
+                m_tui.assert_called_once()
+            with mock.patch("theme.cli._cmd_pick", return_value=0) as m_tui2:
+                self.assertEqual(theme_main(["tui", "--app", "looks"], ctx=ctx), 0)
+                self.assertEqual(m_tui2.call_args.kwargs["app"], "looks")
+            with mock.patch("theme.cli._cmd_pick", return_value=0) as m_pick_alias:
+                self.assertEqual(theme_main(["pick"], ctx=ctx), 0)
+                m_pick_alias.assert_called_once()
+
+    def test_tui_looks_tab_switch_stage_unstage_and_follow_main(self) -> None:
+        from theme.looks import load_looks
+
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            cat = load_catalog(repo, ctx.xdg_config_home)
+            looks = load_looks(repo, ctx.xdg_config_home, cat)
+            self.assertIn("velvet-dream", looks.looks)
+
+            # Frame renders cleanly at wide and compact sizes with Looks tab focused
+            for cols, rows in ((130, 36), (96, 28), (70, 20)):
+                frame = render_picker_frame(
+                    ordered_ids=cat.ordered_ids(),
+                    catalog=cat,
+                    tab_idx=1,
+                    cursor=1,
+                    main_palette_id="monokai-pro-spectrum",
+                    exceptions={"ghostty": "ember-dread", "shell": "ember-dread"},
+                    look_catalog=looks,
+                    active_look_id="ember-dread",
+                    size=(cols, rows),
+                )
+                lines = frame[len("\x1b[H") :].split("\n")
+                self.assertEqual(len(lines), rows)
+                for idx, ln in enumerate(lines):
+                    self.assertEqual(_vis_len(ln), cols, f"Looks width mismatch row {idx} at {cols}x{rows}")
+                self.assertIn("TERMINAL LOOKS", frame)
+
+            # Switch to last look (velvet-dream) via Looks tab (`app="looks"`)
+            out_switch = io.StringIO()
+            with mock.patch("sys.stdout", out_switch):
+                keys = iter(["end", "enter"])
+                self.assertEqual(
+                    run_picker(
+                        ctx,
+                        app="looks",
+                        stdout=io.StringIO(),
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: next(keys, "cancel"),
+                    ),
+                    0,
+                )
+            loc1, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            last_look_id = looks.ordered_ids()[-1]
+            self.assertEqual(loc1.terminal_look, last_look_id)
+            self.assertEqual(loc1.apps_dict()["ghostty"], looks.looks[last_look_id].palette)
+            self.assertEqual(loc1.apps_dict()["shell"], looks.looks[last_look_id].palette)
+            self.assertIn("Terminal Look", out_switch.getvalue())
+
+            # Stage a different look then Backspace unstages cleanly back to saved look
+            with mock.patch("sys.stdout", io.StringIO()):
+                keys_unstage = iter(["home", "select", "unstage", "enter"])
+                self.assertEqual(
+                    run_picker(
+                        ctx,
+                        app="looks",
+                        stdout=io.StringIO(),
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: next(keys_unstage, "cancel"),
+                    ),
+                    0,
+                )
+            loc_same, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(loc_same.terminal_look, last_look_id)
+
+            # Row 0 (Follow main) resets terminal look & unpins ghostty/shell
+            with mock.patch("sys.stdout", io.StringIO()):
+                keys_follow = iter(["home", "enter"])
+                self.assertEqual(
+                    run_picker(
+                        ctx,
+                        app="looks",
+                        stdout=io.StringIO(),
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: next(keys_follow, "cancel"),
+                    ),
+                    0,
+                )
+            loc_follow, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertIsNone(loc_follow.terminal_look)
+            self.assertEqual(loc_follow.terminal_bg_shift, 0)
+            self.assertNotIn("ghostty", loc_follow.apps_dict())
+            self.assertNotIn("shell", loc_follow.apps_dict())
 
 
 if __name__ == "__main__":

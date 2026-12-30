@@ -32,6 +32,7 @@ from theme.config import (
 )
 from theme.history import push_history
 from theme.io_safety import FileLock, ThemeIOError, safe_atomic_write, safe_unlink
+from theme.looks import load_looks
 from theme.output import (
     BOLD,
     DIM,
@@ -46,6 +47,7 @@ from theme.output import (
 from theme.palettes import Palette, PaletteCatalog
 from theme.picker_view import (
     FOLLOW_MAIN_ROW,
+    LOOKS_TAB,
     TABS,
     _clip_ansi,
     _items_for_tab,
@@ -72,6 +74,7 @@ __all__ = [
     "DEBOUNCE_SECONDS",
     "ESC_SEQ_TIMEOUT",
     "FOLLOW_MAIN_ROW",
+    "LOOKS_TAB",
     "TABS",
     "FileSnapshot",
     "PreviewTransaction",
@@ -367,7 +370,7 @@ def parse_key_bytes(raw: bytes) -> str:
         return "help"
     if raw == b"u":
         return "unmanage"
-    if len(raw) == 1 and b"0" <= raw <= b"7":
+    if len(raw) == 1 and b"0" <= raw <= b"8":
         return f"tab:{raw[0] - ord('0')}"
     if raw == b"q":
         return "cancel"
@@ -459,6 +462,8 @@ def run_picker(
 
     with FileLock(ctx.lock_path, repo_root=ctx.repo_root):
         catalog, seed, local, initial_eff = load_state(ctx.repo_root, ctx.xdg_config_home)
+        look_catalog = load_looks(ctx.repo_root, ctx.xdg_config_home, catalog)
+        look_ids = look_catalog.ordered_ids()
         ordered_ids = catalog.ordered_ids()
         installed_apps = detect_installed_apps(ctx)
         inactive_apps = detect_inactive_apps(
@@ -466,14 +471,28 @@ def run_picker(
             installed=installed_apps,
             unmanaged=initial_eff.unmanaged_apps(),
         )
-        tab_idx = TABS.index(app) if app in TABS else 0
+        req_tab = LOOKS_TAB if app == "looks" else app
+        tab_idx = TABS.index(req_tab) if req_tab in TABS else 0
         draft_local = materialize_local(seed, local, effective=initial_eff)
         draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
+
+        _terminal_host_apps: tuple[str, ...] = ("ghostty", "shell", "zed", "vscode", "t3")
+
+        def _terminal_knobs_changed(cur_eff: EffectiveSelection) -> bool:
+            return (
+                cur_eff.terminal_look != initial_eff.terminal_look
+                or cur_eff.terminal_bg_shift != initial_eff.terminal_bg_shift
+                or cur_eff.prompt_roles != initial_eff.prompt_roles
+                or cur_eff.dircolor_roles != initial_eff.dircolor_roles
+                or cur_eff.surface_roles != initial_eff.surface_roles
+            )
 
         def _compute_staged_tabs(cur_eff: EffectiveSelection) -> dict[str | None, str]:
             staged: dict[str | None, str] = {}
             if cur_eff.main_palette != initial_eff.main_palette:
                 staged[None] = cur_eff.main_palette
+            if _terminal_knobs_changed(cur_eff):
+                staged[LOOKS_TAB] = cur_eff.terminal_look or FOLLOW_MAIN_ROW
             for a in VALID_APPS:
                 init_val = initial_eff.exceptions.get(a)
                 cur_val = cur_eff.exceptions.get(a)
@@ -483,12 +502,13 @@ def run_picker(
 
         def _default_cursor_for_tab(t_idx: int) -> int:
             t_app = TABS[t_idx]
-            items = _items_for_tab(ordered_ids, t_app)
-            saved = (
-                draft_eff.main_palette
-                if t_app is None
-                else draft_eff.exceptions.get(t_app, FOLLOW_MAIN_ROW)
-            )
+            items = _items_for_tab(ordered_ids, t_app, look_ids)
+            if t_app is None:
+                saved = draft_eff.main_palette
+            elif t_app == LOOKS_TAB:
+                saved = draft_eff.terminal_look or FOLLOW_MAIN_ROW
+            else:
+                saved = draft_eff.exceptions.get(t_app, FOLLOW_MAIN_ROW)
             return items.index(saved) if saved in items else 0
 
         cursor = _default_cursor_for_tab(tab_idx)
@@ -528,7 +548,7 @@ def run_picker(
         live_shell_scheme = load_live_shell_scheme(ctx.repo_root)
         init_tab_app = TABS[tab_idx]
         cur_tab_unmanaged = bool(
-            init_tab_app is not None and initial_eff.exceptions.get(init_tab_app) == UNMANAGED_VALUE
+            init_tab_app not in (None, LOOKS_TAB) and initial_eff.exceptions.get(init_tab_app) == UNMANAGED_VALUE
         )
         pending_preview_at: float | None = None
         osc_touched = False
@@ -542,7 +562,7 @@ def run_picker(
             cur_pos: int,
         ) -> tuple[SelectionDoc, tuple[str, ...]]:
             t_app = TABS[t_idx]
-            chosen = _items_for_tab(ordered_ids, t_app)[cur_pos]
+            chosen = _items_for_tab(ordered_ids, t_app, look_ids)[cur_pos]
             if t_app is None:
                 following = base_eff.following_apps()
                 clear_look = any(a in APP_GROUPS["terminal"] for a in following) and chosen != base_eff.main_palette
@@ -552,6 +572,34 @@ def run_picker(
                     terminal_look=None if clear_look else base_local.terminal_look,
                 )
                 target_apps = following
+            elif t_app == LOOKS_TAB:
+                if chosen == FOLLOW_MAIN_ROW:
+                    cand_local = with_updated_selection(
+                        base_local,
+                        apps=("ghostty", "shell"),
+                        unset=True,
+                        terminal_look=None,
+                        terminal_bg_shift=0,
+                        reset_surface=True,
+                        reset_prompt=True,
+                        reset_dircolors=True,
+                    )
+                else:
+                    lk = look_catalog.looks[chosen]
+                    cand_local = with_updated_selection(
+                        base_local,
+                        palette_id=lk.palette,
+                        apps=("ghostty", "shell"),
+                        terminal_look=lk.id,
+                        terminal_bg_shift=lk.bg_shift,
+                        reset_surface=True,
+                        surface_updates=lk.resolved_surface(),
+                        reset_prompt=True,
+                        prompt_updates=lk.resolved_prompt(),
+                        reset_dircolors=True,
+                        dircolor_updates=lk.resolved_dircolors(),
+                    )
+                target_apps = _terminal_host_apps
             elif chosen == FOLLOW_MAIN_ROW:
                 clear_look = t_app in APP_GROUPS["terminal"] and t_app in base_eff.exceptions
                 cand_local = with_updated_selection(
@@ -578,10 +626,14 @@ def run_picker(
             pending_preview_at = None
             if no_live:
                 return
+            term_changed = _terminal_knobs_changed(draft_eff)
             to_rollback: list[str] = []
             to_preview: list[str] = []
             for a in all_live_apps:
-                if draft_eff.per_app[a] == initial_eff.per_app[a]:
+                app_changed = draft_eff.per_app[a] != initial_eff.per_app[a] or (
+                    term_changed and a in _terminal_host_apps
+                )
+                if not app_changed:
                     to_rollback.append(a)
                 else:
                     to_preview.append(a)
@@ -595,7 +647,8 @@ def run_picker(
             term_mode = detect_osc_mode(env_map, VALID_APPS)
             if term_mode != "none":
                 draft_pid = draft_eff.per_app[term_mode]
-                if draft_pid != initial_eff.per_app[term_mode] and draft_pid in catalog.palettes:
+                osc_diff = draft_pid != initial_eff.per_app[term_mode] or term_changed
+                if osc_diff and draft_pid in catalog.palettes:
                     osc_pal = catalog.palettes[draft_pid]
                     _safe_write_tty(
                         out_stream,
@@ -652,7 +705,9 @@ def run_picker(
             tab_idx = new_idx
             cursor = _default_cursor_for_tab(tab_idx)
             cur_tab = TABS[tab_idx]
-            cur_tab_unmanaged = bool(cur_tab is not None and draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE)
+            cur_tab_unmanaged = bool(
+                cur_tab not in (None, LOOKS_TAB) and draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE
+            )
 
         def _rollback_all() -> list[str]:
             nonlocal osc_touched, last_osc_mode
@@ -727,6 +782,9 @@ def run_picker(
                     dircolor_roles=draft_eff.dircolor_roles,
                     surface_roles=draft_eff.surface_roles,
                     terminal_bg_shift=draft_eff.terminal_bg_shift,
+                    look_catalog=look_catalog,
+                    active_look_id=draft_eff.terminal_look,
+                    saved_look_id=initial_eff.terminal_look,
                 )
                 _safe_write_tty(out_stream, frame)
 
@@ -758,7 +816,7 @@ def run_picker(
 
                 error_msg = None
                 notice_msg = None
-                items = _items_for_tab(ordered_ids, TABS[tab_idx])
+                items = _items_for_tab(ordered_ids, TABS[tab_idx], look_ids)
                 prev_cursor = cursor
 
                 if key == "help":
@@ -783,14 +841,20 @@ def run_picker(
                     chosen = items[cursor]
                     if cur_tab is None:
                         notice_msg = f"Staged Main → {chosen} · keep browsing or press Enter to apply"
+                    elif cur_tab == LOOKS_TAB:
+                        if chosen == FOLLOW_MAIN_ROW:
+                            notice_msg = f"Staged Terminal → follow main ({draft_eff.main_palette}) · press Enter to apply"
+                        else:
+                            lk_name = look_catalog.looks[chosen].name
+                            notice_msg = f"Staged Look → {lk_name} · keep browsing or press Enter to apply"
                     elif chosen == FOLLOW_MAIN_ROW:
                         notice_msg = f"Staged {cur_tab} → follow main ({draft_eff.main_palette}) · press Enter to apply"
                     else:
                         notice_msg = f"Staged {cur_tab} → {chosen} · keep browsing or press Enter to apply"
                 elif key == "unmanage":
                     cur_tab = TABS[tab_idx]
-                    if cur_tab is None:
-                        notice_msg = "Switch to an app tab (←/→ or 1–7) to set App default (unmanaged)"
+                    if cur_tab in (None, LOOKS_TAB):
+                        notice_msg = "Switch to an app tab (←/→ or 2–8) to set App default (unmanaged)"
                     else:
                         clear_look = cur_tab in APP_GROUPS["terminal"]
                         if draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE:
@@ -822,6 +886,26 @@ def run_picker(
                         if cur_tab is None:
                             draft_local = with_updated_selection(draft_local, palette_id=initial_eff.main_palette)
                             label = "Main"
+                        elif cur_tab == LOOKS_TAB:
+                            init_local_mat = materialize_local(seed, local, effective=initial_eff)
+                            draft_local = with_updated_selection(
+                                draft_local,
+                                terminal_look=initial_eff.terminal_look,
+                                terminal_bg_shift=initial_eff.terminal_bg_shift,
+                                reset_surface=True,
+                                surface_updates=init_local_mat.surface_dict() or None,
+                                reset_prompt=True,
+                                prompt_updates=init_local_mat.prompt_dict() or None,
+                                reset_dircolors=True,
+                                dircolor_updates=init_local_mat.dircolors_dict() or None,
+                            )
+                            for term_app in ("ghostty", "shell"):
+                                init_exc = initial_eff.exceptions.get(term_app)
+                                if init_exc is None:
+                                    draft_local = with_updated_selection(draft_local, app=term_app, unset=True)
+                                else:
+                                    draft_local = with_updated_selection(draft_local, palette_id=init_exc, app=term_app)
+                            label = "Looks"
                         else:
                             init_exc = initial_eff.exceptions.get(cur_tab)
                             if init_exc is None:
@@ -842,7 +926,7 @@ def run_picker(
                             draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
                         cursor = _default_cursor_for_tab(tab_idx)
                         cur_tab_unmanaged = bool(
-                            cur_tab is not None and draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE
+                            cur_tab not in (None, LOOKS_TAB) and draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE
                         )
                         _sync_preview_to_draft()
                         notice_msg = f"Unstaged {label} (reverted to saved choice)"
@@ -900,8 +984,8 @@ def run_picker(
 
         # Commit accumulated staged changes + current tab choice (rollback if local save fails!)
         tab_app = TABS[tab_idx]
-        chosen_item = _items_for_tab(ordered_ids, tab_app)[cursor]
-        if cur_tab_unmanaged and tab_app is not None:
+        chosen_item = _items_for_tab(ordered_ids, tab_app, look_ids)[cursor]
+        if cur_tab_unmanaged and tab_app not in (None, LOOKS_TAB):
             final_local = draft_local
             cur_target_apps: tuple[str, ...] = (tab_app,)
         else:
@@ -917,7 +1001,7 @@ def run_picker(
                         ctx.repo_root,
                         local,
                         local_existed=initial_eff.local_exists,
-                        label="pick",
+                        label="tui",
                     )
                 save_local_config(ctx.xdg_config_home, ctx.repo_root, final_local)
                 final_eff = resolve_effective(
@@ -940,8 +1024,10 @@ def run_picker(
             apply_apps: tuple[str, ...] = VALID_APPS
         else:
             touched = set(cur_target_apps)
+            if LOOKS_TAB in final_changes or tab_app == LOOKS_TAB:
+                touched.update(_terminal_host_apps)
             for k in final_changes:
-                if k is not None:
+                if k not in (None, LOOKS_TAB):
                     touched.add(k)
             for a in VALID_APPS:
                 if final_eff.per_app[a] != initial_eff.per_app[a]:
@@ -1027,8 +1113,16 @@ def run_picker(
         if final_changes:
             if None in final_changes:
                 print(f"{style('Main theme', BOLD)} → {_fmt_pal(final_eff.main_palette)}")
+            if LOOKS_TAB in final_changes:
+                if final_eff.terminal_look and final_eff.terminal_look in look_catalog.looks:
+                    lk = look_catalog.looks[final_eff.terminal_look]
+                    print(f"{style('Terminal Look', BOLD)} → {style(lk.name, BOLD)} ({_fmt_pal(lk.palette)})")
+                elif final_changes[LOOKS_TAB] == FOLLOW_MAIN_ROW:
+                    print(f"{style('Terminal', BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
             for a in VALID_APPS:
                 if a not in final_changes:
+                    continue
+                if LOOKS_TAB in final_changes and a in ("ghostty", "shell"):
                     continue
                 if final_changes[a] == FOLLOW_MAIN_ROW:
                     print(f"{style(a, BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
@@ -1036,6 +1130,12 @@ def run_picker(
                     print(f"{style(a, BOLD)} → {_fmt_pal(final_changes[a])}")
         elif tab_app is None:
             print(f"{style('Main theme', BOLD)} → {_fmt_pal(final_eff.main_palette)}")
+        elif tab_app == LOOKS_TAB:
+            if chosen_item == FOLLOW_MAIN_ROW:
+                print(f"{style('Terminal', BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
+            else:
+                lk = look_catalog.looks[chosen_item]
+                print(f"{style('Terminal Look', BOLD)} → {style(lk.name, BOLD)} ({_fmt_pal(lk.palette)})")
         elif chosen_item == FOLLOW_MAIN_ROW:
             print(f"{style(tab_app, BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
         else:
