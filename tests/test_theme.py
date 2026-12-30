@@ -3157,7 +3157,17 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
         self.assertEqual(eff.terminal_bg_shift, -15)
 
         html = render_gallery_html(cat, eff, load_gallery_tokens(REPO_ROOT), initial_theme="velvet-dream")
-        for marker in ("btn-new-look", "look-tree-children", "overview-grid", "import-btn", "surface-slots-grid"):
+        for marker in (
+            "btn-new-look",
+            "look-tree-children",
+            "overview-grid",
+            "import-btn",
+            "surface-slots-grid",
+            "FOLLOW_MAIN_NODE",
+            "Built-in preset (read-only)",
+            "Save & Apply",
+            "Duplicate…",
+        ):
             self.assertIn(marker, html)
 
     def test_terminal_surface_overrides_across_renderers_looks_and_undo(self) -> None:
