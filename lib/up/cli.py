@@ -53,7 +53,7 @@ _SUBCOMMANDS = frozenset({"list", "diff", "run", "pick"})
 
 
 def _c(text: str, code: str) -> str:
-    if not (sys.stdout.isatty() and not os.environ.get("NO_COLOR")):
+    if not (sys.stdout.isatty() and os.environ.get("NO_COLOR") is None and os.environ.get("TERM") != "dumb"):
         return text
     return f"\033[{code}m{text}\033[0m"
 

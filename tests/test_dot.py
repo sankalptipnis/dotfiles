@@ -1679,9 +1679,11 @@ class EngineAndCLISafetyTests(_IsolatedEnvTestCase):
             rc = dot_main([])
         self.assertEqual(rc, 0)
         out = buf.getvalue()
-        self.assertIn("usage: dot", out)
-        self.assertIn("quick health check:", out)
+        self.assertIn("dot <command> [targets...] [flags]", out)
+        self.assertIn("Targets (", out)
+        self.assertIn("Quick Health Check:", out)
         self.assertIn("dot doctor", out)
+        self.assertNotIn("{list,diff,apply", out)
 
 
 class BatchBAuditRegressionTests(unittest.TestCase):

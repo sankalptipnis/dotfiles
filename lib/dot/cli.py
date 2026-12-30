@@ -63,7 +63,7 @@ _GLYPHS = {
 
 
 def _c(text: str, code: str) -> str:
-    if not (sys.stdout.isatty() and not os.environ.get("NO_COLOR")):
+    if not (sys.stdout.isatty() and os.environ.get("NO_COLOR") is None and os.environ.get("TERM") != "dumb"):
         return text
     return f"\033[{code}m{text}\033[0m"
 
@@ -434,32 +434,140 @@ def _add_plan_args(subparser: argparse.ArgumentParser) -> None:
     subparser.add_argument("--test", action="store_true", help="Use *.test manifests (VM/CI smoke test)")
 
 
-_HELP_EPILOG = """\
-quick health check:
-  dot doctor               Host & security health (CLT, FileVault, sudoers, op)
-  dot diff                 Check all symlinks, packages & OS settings for drift
-  theme status             Check all 7 theme targets (run `theme` to switch)
+def _wrap_tokens(
+    tokens: Sequence[tuple[str, str]],
+    *,
+    indent: str,
+    max_width: int = 80,
+    sep_plain: str = ", ",
+    sep_styled: str | None = None,
+) -> list[str]:
+    """Wrap `(plain, styled)` items at `max_width` visible characters with hanging indent."""
+    sep = sep_plain if sep_styled is None else sep_styled
+    lines: list[str] = []
+    cur_parts: list[str] = []
+    cur_len = len(indent)
+    for plain, styled in tokens:
+        add_len = len(plain) + (len(sep_plain) if cur_parts else 0)
+        if cur_parts and cur_len + add_len > max_width:
+            lines.append(indent + sep.join(cur_parts) + sep.rstrip())
+            cur_parts = [styled]
+            cur_len = len(indent) + len(plain)
+        else:
+            cur_parts.append(styled)
+            cur_len += add_len
+    if cur_parts:
+        lines.append(indent + sep.join(cur_parts))
+    return lines
 
-examples:
-  dot list                 Show all modules, groups, and OS applicability
-  dot diff links           Preview symlink drift only (read-only)
-  dot diff -p              Show unified diffs for file conflicts
-  dot apply                Converge all applicable modules (with confirmation)
-  dot apply links          Apply symlink modules only
-  dot apply duti           Opt-in (macOS): apply default file handlers
-  dot cleanup              Opt-in: remove untracked Brew/VS Code items or old logs
-  dot unlink               Safely remove repo-owned symlinks
-"""
+
+def _format_main_help(root: Path, current_os: str) -> str:
+    def _row(left: str, right: str, *, width: int = 30, color: str = "36") -> str:
+        return f"  {_c(f'{left:<{width}}', color)} {_c(right, '90')}"
+
+    lines = [
+        _c("Usage:", "1"),
+        f"  {_c('dot', '1')} {_c('<command>', '36')} {_c('[targets...]', '36')} {_c('[flags]', '33')}",
+        "",
+        _c("Declarative cross-OS (macOS & Ubuntu) dotfiles, packages & machine setup engine.", "90"),
+        "",
+        _c("Commands:", "1"),
+        _row("doctor", "Fast local read-only health audit (CLT, FileVault, sudoers, op)"),
+        _row("list", "Show all modules, groups & OS applicability"),
+        _row("diff [targets...]", "Preview symlink, package & OS drift (read-only)"),
+        _row("apply [targets...]", "Preview plan -> confirm -> converge -> verify"),
+        _row("unlink [targets...]", "Safely remove repo-owned symlinks (default: links)"),
+        _row("cleanup [targets...]", "Opt-in: remove untracked brew/vscode-ext items or old state"),
+    ]
+    if current_os == "linux":
+        lines.append(_row("update-linux-binaries", "Update standalone Linux GitHub release binaries"))
+
+    lines.extend(
+        [
+            "",
+            _c("Flags:", "1"),
+            _row("-p, --patch", "(`diff`, `apply`) Show unified diff for file conflicts", color="33"),
+            _row("-v, --verbose", "(`diff`, `apply`) Include already-synced items", color="33"),
+            _row("-y, --yes", "(`apply`, `unlink`, `cleanup`) Skip confirmation prompt", color="33"),
+            _row("--test", "(`diff`, `apply`) Use *.test manifests (VM/CI smoke test)", color="33"),
+            _row("-h, --help", "Show help (use `dot <command> -h` for command details)", color="33"),
+        ]
+    )
+
+    try:
+        manifest = load_manifest(root, current_os)
+    except ConfigError:
+        manifest = None
+
+    if manifest is not None:
+        lines.extend(["", _c(f"Targets ({current_os}):", "1")])
+        all_label = f"{'all':<10}"
+        lines.append(f"  {_c(all_label, '36')} {_c('All applicable modules for this OS (default)', '90')}")
+        for gname, members in manifest.groups.items():
+            applicable = [m for m in members if m in manifest.modules and manifest.modules[m].applies_to(current_os)]
+            if not applicable:
+                continue
+            wrapped = _wrap_tokens(
+                [(m, _c(m, "90")) for m in applicable],
+                indent=" " * 13,
+                max_width=84,
+                sep_plain=", ",
+                sep_styled=_c(", ", "90"),
+            )
+            first_rest = wrapped[0].lstrip()
+            lines.append(f"  {_c(f'{gname:<10}', '36')} {first_rest}")
+            lines.extend(wrapped[1:])
+
+        mod_tokens: list[tuple[str, str]] = []
+        for name in manifest.module_order:
+            spec = manifest.modules[name]
+            if not spec.applies_to(current_os):
+                continue
+            if spec.opt_in:
+                mod_tokens.append((f"{name} (opt-in)", f"{_c(name, '36')} {_c('(opt-in)', '90')}"))
+            else:
+                mod_tokens.append((name, _c(name, "36")))
+        lines.append("")
+        lines.append(f"  {_c('Or any individual module:', '90')}")
+        lines.extend(
+            _wrap_tokens(
+                mod_tokens,
+                indent="  ",
+                max_width=84,
+                sep_plain=", ",
+                sep_styled=_c(", ", "90"),
+            )
+        )
+
+    lines.extend(
+        [
+            "",
+            _c("Quick Health Check:", "1"),
+            _row("dot doctor", "Host & security health (CLT, FileVault, sudoers, op)", color="32"),
+            _row("dot diff", "Check all symlinks, packages & OS settings for drift", color="32"),
+            _row("theme status", "Check all 7 theme targets (run `theme` to switch)", color="32"),
+            _row("up diff", "Check outdated packages (run `up quick` to upgrade)", color="32"),
+            "",
+            _c("Examples:", "1"),
+            _row("dot list", "Show all modules, groups & OS applicability", color="32"),
+            _row("dot diff links", "Preview symlink drift only (read-only)", color="32"),
+            _row("dot diff -p", "Show unified diffs for file conflicts", color="32"),
+            _row("dot apply", "Converge all applicable modules (with confirmation)", color="32"),
+            _row("dot apply links", "Apply symlink modules only", color="32"),
+            _row("dot apply duti", "Opt-in (macOS): apply default file handlers", color="32"),
+            _row("dot cleanup", "Opt-in: remove untracked Brew/VS Code items or old logs", color="32"),
+            _row("dot unlink", "Safely remove repo-owned symlinks", color="32"),
+        ]
+    )
+    return "\n".join(lines)
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="dot",
         description="Declarative cross-OS (macOS & Ubuntu) dotfiles, packages, and machine setup engine.",
-        epilog=_HELP_EPILOG,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    sub = p.add_subparsers(dest="command")
+    sub = p.add_subparsers(dest="command", title="commands", metavar="<command>")
 
     sub.add_parser("list", help="Show all modules, groups, and OS applicability")
 
@@ -487,16 +595,22 @@ def main(argv: Sequence[str] | None = None, repo_root: str | None = None) -> int
         print("Error: dot refuses to run as root (it primes scoped sudo automatically when needed).", file=sys.stderr)
         return 2
 
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if not args.command:
-        parser.print_help()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]
+    current_os = detect_os()
+    if not raw_argv or raw_argv in (["-h"], ["--help"]):
+        print(_format_main_help(root, current_os))
         return 0
 
-    root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]
+    parser = build_parser()
+    args = parser.parse_args(raw_argv)
+    if not args.command:
+        print(_format_main_help(root, current_os))
+        return 0
+
     ctx = Context(
         repo_root=root,
-        current_os=detect_os(),
+        current_os=current_os,
         arch=detect_arch(),
         test_mode=bool(getattr(args, "test", False)),
         verbose=bool(getattr(args, "verbose", False)),

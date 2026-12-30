@@ -267,7 +267,52 @@ def _parse_port(raw: str) -> int:
     return val
 
 
+def _c(text: str, code: str) -> str:
+    if not (sys.stdout.isatty() and os.environ.get("NO_COLOR") is None and os.environ.get("TERM") != "dumb"):
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+
+def _format_main_help() -> str:
+    def _row(left: str, right: str, *, width: int = 30, color: str = "33") -> str:
+        return f"  {_c(f'{left:<{width}}', color)} {_c(right, '90')}"
+
+    lines = [
+        _c("Usage:", "1"),
+        f"  {_c('rzed', '1')} {_c('[flags]', '33')} {_c('[path[:line[:col]] ...]', '36')}      {_c('Open path(s) in local Zed (default: `.`)', '90')}",
+        f"  {_c('rzed', '1')} {_c('--install-agent | --uninstall-agent', '33')}  {_c('Manage macOS launchd listener', '90')}",
+        f"  {_c('rzed', '1')} {_c('--copy-to <ssh-host>', '33')}                 {_c('Install standalone `rzed` on remote host', '90')}",
+        "",
+        _c("Open remote files/folders in local Zed over SSH RemoteForward (falls back to local `zed`).", "90"),
+        "",
+        _c("Flags:", "1"),
+        _row("-n, --new", "Open in a new Zed window"),
+        _row("-a, --add", "Add to the current Zed window"),
+        _row("--host <ssh-alias>", "Override SSH host alias (default: $RZED_HOST or hostname -s)"),
+        _row("--port <port>", f"Forwarded TCP port (default: {DEFAULT_PORT}, or $RZED_PORT)"),
+        _row("--sock <path>", "Forwarded Unix socket path (default: $RZED_SOCK or auto)"),
+        _row("--remote", "Force remote tunnel mode even outside an SSH session"),
+        _row("--install-agent", "macOS: install & load on-demand launchd socket listener"),
+        _row("--uninstall-agent", "macOS: unload & remove launchd socket listener"),
+        _row("--copy-to <ssh-host>", "Copy standalone `rzed` to remote host's ~/.local/bin/"),
+        _row("-h, --help", "Show this help message"),
+        "",
+        _c("Examples:", "1"),
+        _row("rzed", "Open current directory in local Zed", color="32"),
+        _row("rzed src/main.py:42", "Open file at line 42", color="32"),
+        _row("rzed -n ~/olympus", "Open directory in a new Zed window", color="32"),
+        _row("rzed --install-agent", "Set up local macOS launchd listener (once per Mac)", color="32"),
+        _row("rzed --copy-to atlas", "Install standalone `rzed` on remote host `atlas`", color="32"),
+    ]
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv in (["-h"], ["--help"]):
+        print(_format_main_help())
+        return 0
+
     parser = argparse.ArgumentParser(
         prog="rzed",
         description="Open remote files/folders in local Zed over SSH RemoteForward (falls back to local zed).",
@@ -283,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install-agent", action="store_true", help="macOS: install & load launchd socket listener")
     parser.add_argument("--uninstall-agent", action="store_true", help="macOS: unload & remove launchd socket listener")
     parser.add_argument("--copy-to", metavar="HOST", help="Copy standalone rzed to a remote host's ~/.local/bin/")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
 
     if args.install_agent:
         return install_agent()

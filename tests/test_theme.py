@@ -15,6 +15,7 @@ import time
 import unittest
 import zipfile
 from collections.abc import Sequence
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -3449,6 +3450,18 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             "08-api-events.js",
         ):
             self.assertIn(f"/* === {mod_name} === */", js)
+
+    def test_help_flag_returns_clean_grouped_usage(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = theme_main(["--help"])
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn("Usage:", out)
+        self.assertIn("Switch & Inspect:", out)
+        self.assertIn("Customize Terminal & UI:", out)
+        self.assertIn("Targets:", out)
+        self.assertNotIn("{pick,set,follow,", out)
 
 
 if __name__ == "__main__":

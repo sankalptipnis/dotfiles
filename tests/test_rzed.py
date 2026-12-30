@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -247,6 +248,16 @@ class RzedTests(unittest.TestCase):
                 called,
                 [["/opt/homebrew/bin/zed", "-a", "ssh://my-server/home/dev/project/README.md:12"]],
             )
+
+    def test_help_flag_returns_clean_usage(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = rzed.main(["--help"])
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn("Usage:", out)
+        self.assertIn("rzed [flags]", out)
+        self.assertIn("Examples:", out)
 
 
 if __name__ == "__main__":

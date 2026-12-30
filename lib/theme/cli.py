@@ -943,44 +943,86 @@ def _cmd_index(
 
 # ─── Argument Parser ─────────────────────────────────────────────────────────
 
-_HELP_EPILOG = f"""\
-targets:
-  {', '.join(VALID_APPS)}
+def _format_main_help() -> str:
+    def _row(left: str, right: str, *, width: int = 32, color: str = _CYAN) -> str:
+        return f"  {_style(f'{left:<{width}}', color)} {_style(right, _DIM)}"
 
-how it works:
-  1. Every app follows your Main theme, unless you give that app its own theme.
-  2. Interactive `theme` and `theme set` only write `~/.config/dot/theme.toml` (never dirty Git).
-  3. `themes/active.toml` is the repo starter seed for fresh machines (`theme seed` updates it).
+    app_list = _style(", ", _DIM).join(_style(a, _CYAN) for a in VALID_APPS)
+    group_lines = [
+        f"  {_style(f'{g:<10}', _CYAN)} {_style(', '.join(members) + f' (group shorthand for `--app {g}`)', _DIM)}"
+        for g, members in sorted(APP_GROUPS.items())
+    ]
 
-examples:
-  theme                              Open interactive switcher (↑/↓ palette, ←/→ app, Space stage, Bksp unstage, Enter apply)
-  theme pick --app t3                Open interactive switcher directly on the T3 Code tab
-  theme list                         List all built-in and private palettes with color swatches
-  theme status                       Show main theme, per-app exceptions, and sync state
-  theme verify                       Open showcase file in Sublime, VS Code, Zed & Ghostty (add --with-t3 for T3 sandbox)
-  theme verify --clean-t3            Remove the T3 Code 'sandbox' verification project & threads
-  theme index                        Generate self-contained HTML gallery (all themes × 9 languages + Shell) & open it
-  theme index --out ~/Desktop/themes.html --no-open  Write gallery HTML to a custom path without opening browser
-  theme set dark-modern              Change the main theme (keeps existing app exceptions)
-  theme set dark-modern --all        Change the main theme AND clear all app exceptions
-  theme set velvet-dream --app shell Keep shell on 'velvet-dream' while other apps follow main
-  theme follow shell                 Make shell follow the main theme again
-  theme follow --all                 Make every app follow the main theme
-  theme reset                        Delete ~/.config/dot/theme.toml and follow repo seed
-  theme seed monokai-pro             Update tracked themes/active.toml starter (repo palettes only)
-"""
+    lines = [
+        _style("Usage:", _BOLD),
+        f"  {_style('theme', _BOLD)}                            {_style('Open interactive TUI theme switcher (default)', _DIM)}",
+        f"  {_style('theme', _BOLD)} {_style('<command>', _CYAN)} {_style('[options]', _YELLOW)}        {_style('Run a subcommand below', _DIM)}",
+        "",
+        _style("Unified cross-OS theme & palette switcher for terminal, editors, bat/delta & T3 Code.", _DIM),
+        "",
+        _style("Switch & Inspect:", _BOLD),
+        _row("pick [--app APP]", "Open interactive full-window theme switcher"),
+        _row("studio [--theme ID]", "Launch live localhost Theme Studio workbench"),
+        _row("status", "Show main theme, per-app exceptions & sync state"),
+        _row("list [--no-swatch]", "List built-in & private palettes with color swatches"),
+        _row("set <palette> [--app APP]", "Set main theme, or pin app(s) (`--all` clears pins)"),
+        _row("follow [apps... | --all]", "Make pinned app(s) follow the main theme again"),
+        _row("undo", "Revert the previous theme change from local history"),
+        _row("reset", "Delete ~/.config/dot/theme.toml and follow repo seed"),
+        "",
+        _style("Customize Terminal & UI:", _BOLD),
+        _row("look [list|use|save|delete]", "Manage bundled Terminal Looks (palette+bg+prompt+files)"),
+        _row("prompt [show|set|reset]", "Customize Starship prompt segment colors"),
+        _row("dircolors [show|set|reset]", "Customize ls/eza file & directory colors"),
+        _row("terminal-bg [SHIFT|show|reset]", "Shift terminal background darker (-100..0) or lighter (+100)"),
+        _row("t3-base <id|default>", "Set T3 Code UI base theme JSON locally"),
+        "",
+        _style("Apply, Verify & Maintain:", _BOLD),
+        _row("apply [--app APP] [-v]", "Re-render generated theme files without changing config"),
+        _row("diff [--app APP]", "Dry-run preview of files `theme apply` would change"),
+        _row("explain [--app APP]", "Show per-app palette provenance & output file paths"),
+        _row("verify [--with-t3|--clean-t3]", "Open showcase file across installed apps"),
+        _row("index [--out PATH] [--live]", "Generate self-contained HTML gallery (9 langs + Shell)"),
+        _row("lint [--strict] [--raw-ansi]", "Audit ANSI contrast (WCAG), brights & blue hue"),
+        _row("import <file> [--id SLUG]", "Import VS Code, iTerm2, Ghostty or Zed theme privately"),
+        _row("seed [palette | --from-local]", "Update tracked themes/active.toml starter for new machines"),
+        "",
+        _style("Targets:", _BOLD),
+        *group_lines,
+        "",
+        f"  {_style('Or any individual app (`--app`):', _DIM)}",
+        f"  {app_list}",
+        "",
+        _style("How It Works:", _BOLD),
+        f"  {_style('1.', _CYAN)} {_style('Every app follows your Main theme unless pinned with `--app`.', _DIM)}",
+        f"  {_style('2.', _CYAN)} {_style('`theme` and `theme set` only write `~/.config/dot/theme.toml` (never dirty Git).', _DIM)}",
+        f"  {_style('3.', _CYAN)} {_style('`themes/active.toml` is the repo starter seed for fresh machines (`theme seed`).', _DIM)}",
+        "",
+        _style("Examples:", _BOLD),
+        _row("theme", "Interactive TUI switcher (↑/↓ palette, ←/→ app, Enter apply)", color=_GREEN),
+        _row("theme studio", "Open live Theme Studio workbench in browser", color=_GREEN),
+        _row("theme status", "Show main theme, per-app pins & sync state", color=_GREEN),
+        _row("theme list", "Browse all palettes with inline color swatches", color=_GREEN),
+        _row("theme set dark-modern", "Change main theme (keeps existing app pins)", color=_GREEN),
+        _row("theme set dark-modern --all", "Change main theme and clear all app pins", color=_GREEN),
+        _row("theme set velvet-dream --app t3", "Pin T3 Code while other apps follow main", color=_GREEN),
+        _row("theme follow --all", "Make every app follow the main theme again", color=_GREEN),
+        _row("theme verify", "Open showcase in Sublime, VS Code, Zed & Ghostty", color=_GREEN),
+        "",
+        _style("Use `theme <command> -h` for full options on any command.", _DIM),
+    ]
+    return "\n".join(lines)
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="theme",
         description="Unified cross-OS theme & palette switcher for terminal, editors, bat/delta, and T3 Code.",
-        epilog=_HELP_EPILOG,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sub = p.add_subparsers(
         dest="cmd",
-        metavar="{pick,set,follow,look,prompt,dircolors,terminal-bg,undo,reset,seed,apply,diff,explain,list,status,lint,import,verify,index,studio,t3-base}",
+        title="commands",
+        metavar="<command>",
     )
 
     p_pick = sub.add_parser("pick", help="Open interactive full-window theme switcher (default)")
@@ -1131,11 +1173,16 @@ def main(
     repo_root: str | None = None,
     ctx: TargetContext | None = None,
 ) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv in (["-h"], ["--help"]):
+        print(_format_main_help())
+        return 0
+
     if ctx is None:
         root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]
         ctx = TargetContext.from_env(root)
     parser = build_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
+    args = parser.parse_args(raw_argv)
 
     cmd = args.cmd or "pick"
     try:
