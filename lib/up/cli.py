@@ -154,7 +154,16 @@ def _write_run_log(
 def _format_help_epilog(current_os: str) -> str:
     groups = groups_for_os(current_os)
     steps = steps_for_os(current_os)
-    lines = [f"groups ({current_os}):"]
+    lines = [
+        "common flags (for `up <targets>`, `up run`, `up diff`):",
+        "  -x, --exclude S[,S]   Exclude groups/steps (comma-separated or repeated)",
+        "  -i, --interactive     Enable Topgrade prompts & retries (`up -i` opens picker)",
+        "  -n, --dry-run         Preview resolved plan & run `topgrade --dry-run`",
+        "  -v, --verbose         (`diff`) Include up-to-date, unchecked & skipped steps",
+        "  --no-cleanup          Skip package cleanup for this run",
+        "",
+        f"groups ({current_os}):",
+    ]
     for gname, members in groups.items():
         desc = GROUP_DESCRIPTIONS.get(gname, "")
         member_list = ", ".join(members)
@@ -174,7 +183,7 @@ def _format_help_epilog(current_os: str) -> str:
             "  up quick                   Fast daily user-space updates (non-interactive)",
             "  up system                  OS & privileged system updates",
             "  up all -x tlmgr,os         Everything except TeX Live & macOS updates",
-            "  up brew mas                Upgrade only specific steps",
+            "  up brew mas                Upgrade multiple targets (space or comma separated)",
             "  up -i brew mas             Run interactively (prompts & retry questions)",
             "  up pick   (or: up -i)      Open interactive checkbox picker",
             "  up -n all                  Preview exact Topgrade dry-run for 'all'",
@@ -186,16 +195,17 @@ def _format_help_epilog(current_os: str) -> str:
 def _build_parser(current_os: str) -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="up",
+        usage="\n  up <group|step> [group|step ...] [-x STEP[,STEP]] [-i] [-n]\n  up <command> [options]",
         description="Cross-OS upgrade utility built on Topgrade (styled to match ./dot).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_format_help_epilog(current_os),
     )
-    sub = p.add_subparsers(dest="command")
+    sub = p.add_subparsers(dest="command", title="commands", metavar="")
 
-    sub.add_parser("list", help="List available groups and steps for this OS")
+    sub.add_parser("list", help="Detailed groups, steps, sudo tags & auto-skip status")
 
-    p_diff = sub.add_parser("diff", help="Check outdated packages (read-only preview)")
-    p_diff.add_argument("targets", nargs="*", help="Groups or steps to check (default: quick)")
+    p_diff = sub.add_parser("diff", help="Check outdated packages (read-only; default: quick)")
+    p_diff.add_argument("targets", nargs="*", help="Groups or steps to check (space or comma separated; default: quick)")
     p_diff.add_argument(
         "-x",
         "--exclude",
@@ -204,11 +214,11 @@ def _build_parser(current_os: str) -> argparse.ArgumentParser:
         metavar="STEP",
         help="Group or step to exclude (repeatable or comma-separated, e.g. -x tlmgr,os)",
     )
-    p_diff.add_argument("-v", "--verbose", action="store_true", help="Include up-to-date and unchecked steps")
+    p_diff.add_argument("-v", "--verbose", action="store_true", help="Include up-to-date, unchecked & skipped steps")
     p_diff.add_argument("--refresh", action="store_true", help="Refresh Homebrew index (`brew update`) before checking")
 
-    p_run = sub.add_parser("run", help="Run upgrades via Topgrade (shorthand: `up <target>...`)")
-    p_run.add_argument("targets", nargs="*", help="Groups or steps to upgrade (e.g. quick, all, brew, mas)")
+    p_run = sub.add_parser("run", help="Run upgrades via Topgrade (shorthand: omit `run` → `up <targets>`)")
+    p_run.add_argument("targets", nargs="*", help="Groups or steps to upgrade (space or comma separated)")
     p_run.add_argument(
         "-x",
         "--exclude",
@@ -289,7 +299,7 @@ def _print_diff(
     return counts[OUTDATED], counts[ERROR]
 
 
-def _split_excludes(raw: Sequence[str]) -> list[str]:
+def _split_csv_args(raw: Sequence[str]) -> list[str]:
     out: list[str] = []
     for item in raw:
         out.extend(part.strip() for part in item.split(",") if part.strip())
@@ -297,8 +307,8 @@ def _split_excludes(raw: Sequence[str]) -> list[str]:
 
 
 def _cmd_diff(args: argparse.Namespace, current_os: str) -> int:
-    targets = args.targets or ["quick"]
-    active, skipped_steps = resolve_steps(targets, current_os=current_os, excludes=_split_excludes(args.exclude))
+    targets = _split_csv_args(args.targets) or ["quick"]
+    active, skipped_steps = resolve_steps(targets, current_os=current_os, excludes=_split_csv_args(args.exclude))
     if not active:
         _print_diff({}, skipped_steps, verbose=True)
         return 0
@@ -424,12 +434,13 @@ def _execute_steps(
 
 
 def _cmd_run(args: argparse.Namespace, current_os: str, repo_root: Path) -> int:
-    if not args.targets:
+    targets = _split_csv_args(args.targets)
+    if not targets:
         if args.interactive:
             return _cmd_pick(args, current_os, repo_root)
         raise UpError("Specify one or more targets (e.g. `up quick`, `up all`, `up brew mas`), or use `up pick`.")
 
-    active, skipped_steps = resolve_steps(args.targets, current_os=current_os, excludes=_split_excludes(args.exclude))
+    active, skipped_steps = resolve_steps(targets, current_os=current_os, excludes=_split_csv_args(args.exclude))
     return _execute_steps(
         active,
         skipped_steps=skipped_steps,
