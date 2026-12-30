@@ -212,8 +212,12 @@ class UpCLITests(unittest.TestCase):
         with redirect_stdout(buf):
             rc = main([], repo_root=str(REPO_ROOT))
         self.assertEqual(rc, 0)
-        self.assertIn("up <targets...> [flags]", buf.getvalue())
-        self.assertNotIn("{list,diff,run,pick}", buf.getvalue())
+        out = buf.getvalue()
+        self.assertIn("up <targets...> [flags]", out)
+        self.assertIn("Targets (", out)
+        self.assertNotIn("Groups (", out)
+        self.assertNotIn("Steps (", out)
+        self.assertNotIn("{list,diff,run,pick}", out)
 
         self.assertEqual(normalize_argv([]), ["--help"])
         self.assertEqual(normalize_argv(["list"]), ["list"])

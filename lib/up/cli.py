@@ -166,39 +166,38 @@ def _format_main_help(current_os: str) -> str:
         _c("Cross-OS upgrade utility built on Topgrade (styled to match ./dot).", "90"),
         "",
         _c("Commands:", "1"),
-        _row("list", "Show groups, steps, sudo tags & auto-skip status"),
+        _row("list", "Show targets, sudo tags & auto-skip status"),
         _row("diff [targets...]", "Check outdated packages (read-only; default: quick)"),
         _row("run  <targets...>", "Run upgrades via Topgrade"),
         _row("pick", "Open interactive checkbox picker"),
         "",
         _c("Flags:", "1"),
-        _row("-x, --exclude <targets>", "Exclude groups/steps (comma-separated or repeated)", color="33"),
+        _row("-x, --exclude <target>", "Exclude targets (repeatable, e.g. -x tlmgr -x os)", color="33"),
         _row("-i, --interactive", "Prompt before steps & retries (`up -i` opens picker)", color="33"),
         _row("-n, --dry-run", "Preview resolved plan & run `topgrade --dry-run`", color="33"),
         _row("-v, --verbose", "(`diff`) Include up-to-date, unchecked & skipped steps", color="33"),
         _row("--no-cleanup", "Skip package cleanup for this run", color="33"),
         _row("-h, --help", "Show help (use `up <command> -h` for command details)", color="33"),
         "",
-        _c(f"Groups ({current_os}):", "1"),
+        _c(f"Targets ({current_os}):", "1"),
     ]
     for gname, members in groups.items():
-        if gname == "all":
-            lines.append(f"  {_c(f'{gname:<10}', '36')} {_c(GROUP_DESCRIPTIONS['all'], '90')}")
-        else:
-            lines.append(f"  {_c(f'{gname:<10}', '36')} {', '.join(members)}")
+        summary = GROUP_DESCRIPTIONS["all"] if gname == "all" else ", ".join(members)
+        lines.append(f"  {_c(f'{gname:<10}', '36')} {_c(summary, '90')}")
+    step_list = _c(", ", "90").join(_c(s.name, "36") for s in steps)
     lines.extend(
         [
             "",
-            _c(f"Steps ({current_os}):", "1"),
-            "  " + ", ".join(s.name for s in steps),
+            f"  {_c('Or any individual step:', '90')}",
+            f"  {step_list}",
             "",
             _c("Examples:", "1"),
-            _row("up list", "Detailed groups, steps & auto-skip status", color="32"),
+            _row("up list", "Detailed targets & auto-skip status", color="32"),
             _row("up diff", "Check outdated packages in 'quick' (-v for all)", color="32"),
             _row("up quick", "Fast daily user-space updates (non-interactive)", color="32"),
             _row("up system", "OS & privileged system updates", color="32"),
-            _row("up all -x tlmgr,os", "Everything except TeX Live & macOS updates", color="32"),
-            _row("up brew mas", "Upgrade specific steps (spaces or commas work)", color="32"),
+            _row("up all -x tlmgr -x os", "Everything except TeX Live & macOS updates", color="32"),
+            _row("up brew mas", "Upgrade specific targets", color="32"),
             _row("up -i brew mas", "Run interactively (prompts & retries)", color="32"),
             _row("up pick   (or: up -i)", "Open interactive checkbox picker", color="32"),
             _row("up -n all", "Dry-run preview", color="32"),
