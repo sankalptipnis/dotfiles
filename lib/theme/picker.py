@@ -136,8 +136,10 @@ def build_osc_palette_seq(
 def build_osc_reset_seq(mode: str, restore_shell_palette: Palette | None = None) -> str:
     if mode == "ghostty":
         return "\x1b]104\x07\x1b]110\x07\x1b]111\x07\x1b]112\x07"
-    if mode == "shell" and restore_shell_palette is not None:
-        return build_osc_palette_seq(restore_shell_palette, "shell")
+    if mode == "shell":
+        if restore_shell_palette is not None:
+            return build_osc_palette_seq(restore_shell_palette, "shell")
+        return "\x1b]104\x07"
     return ""
 
 
@@ -459,7 +461,7 @@ def run_picker(
 
     if read_key_fn is None and not (in_stream.isatty() and out_stream.isatty()):
         sys.stderr.write(
-            "error: interactive picker requires a TTY "
+            "error: interactive TUI requires a TTY "
             "(use 'theme list' or 'theme set <id>' instead)\n"
         )
         return 1
@@ -671,21 +673,17 @@ def run_picker(
                     )
                 target_apps = _terminal_host_apps
             elif chosen == FOLLOW_MAIN_ROW:
-                clear_look = t_app in APP_GROUPS["terminal"] and t_app in base_eff.exceptions
                 cand_local = with_updated_selection(
                     base_local,
                     app=t_app,
                     unset=True,
-                    terminal_look=None if clear_look else base_local.terminal_look,
                 )
                 target_apps = (t_app,)
             else:
-                clear_look = t_app in APP_GROUPS["terminal"] and chosen != base_eff.per_app[t_app]
                 cand_local = with_updated_selection(
                     base_local,
                     palette_id=chosen,
                     app=t_app,
-                    terminal_look=None if clear_look else base_local.terminal_look,
                 )
                 target_apps = (t_app,)
             return cand_local, target_apps
@@ -700,6 +698,9 @@ def run_picker(
             to_rollback: list[str] = []
             to_preview: list[str] = []
             for a in all_live_apps:
+                if draft_eff.per_app[a] == UNMANAGED_VALUE:
+                    to_rollback.append(a)
+                    continue
                 app_changed = draft_eff.per_app[a] != initial_eff.per_app[a] or (
                     term_changed and a in _terminal_host_apps
                 )
@@ -857,12 +858,14 @@ def run_picker(
                     active_look_id=draft_eff.terminal_look,
                     saved_look_id=initial_eff.terminal_look,
                     has_custom_look=_has_custom_look_row(draft_eff),
+                    tab_is_custom_look=_is_custom_terminal(draft_eff),
                     saved_is_custom_look=init_is_custom,
                     custom_look_palette_id=custom_ref.per_app["ghostty"],
                     custom_prompt_roles=custom_ref.prompt_roles,
                     custom_dircolor_roles=custom_ref.dircolor_roles,
                     custom_surface_roles=custom_ref.surface_roles,
                     custom_terminal_bg_shift=custom_ref.terminal_bg_shift,
+                    cur_tab_unmanaged=cur_tab_unmanaged,
                 )
                 _safe_write_tty(out_stream, frame)
 
@@ -917,11 +920,22 @@ def run_picker(
                 elif key == "pgdn":
                     cursor = min(len(items) - 1, cursor + 5)
                 elif key == "select":
-                    draft_local, _ = _candidate_local_and_apps(draft_local, draft_eff, tab_idx, cursor)
-                    draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
-                    _sync_preview_to_draft()
                     cur_tab = TABS[tab_idx]
                     chosen = items[cursor]
+                    draft_local, _ = _candidate_local_and_apps(draft_local, draft_eff, tab_idx, cursor)
+                    draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
+                    cur_tab_unmanaged = False
+                    new_items = _items_for_tab(
+                        ordered_ids,
+                        cur_tab,
+                        look_ids,
+                        include_custom_look=_has_custom_look_row(draft_eff),
+                    )
+                    if chosen in new_items:
+                        cursor = new_items.index(chosen)
+                    else:
+                        cursor = min(cursor, len(new_items) - 1)
+                    _sync_preview_to_draft()
                     if cur_tab is None:
                         notice_msg = f"Staged Main → {chosen} · keep browsing or press Enter to apply"
                     elif cur_tab == LOOKS_TAB:
@@ -933,7 +947,7 @@ def run_picker(
                             lk_name = look_catalog.looks[chosen].name
                             notice_msg = f"Staged Look → {lk_name} · keep browsing or press Enter to apply"
                     elif chosen == FOLLOW_MAIN_ROW:
-                        notice_msg = f"Staged {cur_tab} → follow main ({draft_eff.main_palette}) · press Enter to apply"
+                        notice_msg = f"Staged {cur_tab} → Follow Main ({draft_eff.main_palette}) · press Enter to apply"
                     else:
                         notice_msg = f"Staged {cur_tab} → {chosen} · keep browsing or press Enter to apply"
                 elif key == "unmanage":
@@ -941,24 +955,21 @@ def run_picker(
                     if cur_tab in (None, LOOKS_TAB):
                         notice_msg = "Switch to an editor tab (←/→ or 2–6) to set App default (unmanaged)"
                     else:
-                        clear_look = cur_tab in APP_GROUPS["terminal"]
                         if draft_eff.exceptions.get(cur_tab) == UNMANAGED_VALUE:
                             draft_local = with_updated_selection(
                                 draft_local,
                                 app=cur_tab,
                                 unset=True,
-                                terminal_look=None if clear_look else draft_local.terminal_look,
                             )
                             draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
                             cur_tab_unmanaged = False
                             _sync_preview_to_draft()
-                            notice_msg = f"Staged {cur_tab} → follow main ({draft_eff.main_palette})"
+                            notice_msg = f"Staged {cur_tab} → Follow Main ({draft_eff.main_palette})"
                         else:
                             draft_local = with_updated_selection(
                                 draft_local,
                                 palette_id=UNMANAGED_VALUE,
                                 app=cur_tab,
-                                terminal_look=None if clear_look else draft_local.terminal_look,
                             )
                             draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
                             cur_tab_unmanaged = True
@@ -987,6 +998,10 @@ def run_picker(
                             and draft_local.terminal_look is None
                             and draft_eff.per_app["ghostty"] == initial_eff.per_app["ghostty"]
                             and draft_eff.per_app["shell"] == initial_eff.per_app["shell"]
+                            and draft_eff.terminal_bg_shift == initial_eff.terminal_bg_shift
+                            and draft_eff.prompt_roles == initial_eff.prompt_roles
+                            and draft_eff.dircolor_roles == initial_eff.dircolor_roles
+                            and draft_eff.surface_roles == initial_eff.surface_roles
                         ):
                             draft_local = with_updated_selection(
                                 draft_local, terminal_look=initial_eff.terminal_look
@@ -1157,7 +1172,7 @@ def run_picker(
             ghostty_res = next((r for r in results if r.app == "ghostty"), None)
             if ghostty_res is not None and not ghostty_res.hints:
                 _safe_write_tty(out_stream, build_osc_reset_seq("ghostty"))
-            elif osc_touched:
+            elif osc_touched or (ghostty_res is not None and ghostty_res.status == "applied"):
                 _safe_write_tty(
                     out_stream,
                     build_osc_palette_seq(
@@ -1191,14 +1206,14 @@ def run_picker(
                     lk = look_catalog.looks[final_eff.terminal_look]
                     print(f"{style('Terminal Look', BOLD)} → {style(lk.name, BOLD)} ({_fmt_pal(lk.palette)})")
                 elif final_changes[LOOKS_TAB] == FOLLOW_MAIN_ROW:
-                    print(f"{style('Terminal', BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
-            for a in VALID_APPS:
+                    print(f"{style('Terminal', BOLD)} → Follow Main ({_fmt_pal(final_eff.main_palette)})")
+                elif final_changes[LOOKS_TAB] == CUSTOM_LOOK_ROW:
+                    print(f"{style('Terminal', BOLD)} → Current (CLI) ({_fmt_pal(final_eff.per_app['ghostty'])})")
+            for a in EDITOR_APPS:
                 if a not in final_changes:
                     continue
-                if LOOKS_TAB in final_changes and a in ("ghostty", "shell"):
-                    continue
                 if final_changes[a] == FOLLOW_MAIN_ROW:
-                    print(f"{style(a, BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
+                    print(f"{style(a, BOLD)} → Follow Main ({_fmt_pal(final_eff.main_palette)})")
                 else:
                     print(f"{style(a, BOLD)} → {_fmt_pal(final_changes[a])}")
         elif tab_app is None:
@@ -1211,8 +1226,10 @@ def run_picker(
             else:
                 lk = look_catalog.looks[chosen_item]
                 print(f"{style('Terminal Look', BOLD)} → {style(lk.name, BOLD)} ({_fmt_pal(lk.palette)})")
+        elif cur_tab_unmanaged:
+            print(f"{style(tab_app, BOLD)} → {_fmt_pal(UNMANAGED_VALUE)}")
         elif chosen_item == FOLLOW_MAIN_ROW:
-            print(f"{style(tab_app, BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
+            print(f"{style(tab_app, BOLD)} → Follow Main ({_fmt_pal(final_eff.main_palette)})")
         else:
             print(f"{style(tab_app, BOLD)} → {_fmt_pal(chosen_item)}")
 

@@ -229,6 +229,19 @@ def render_gallery_html(
         if active_look not in visible_look_ids:
             active_look = "(private)"
 
+    term_pal = effective.per_app.get("ghostty") or effective.per_app.get("shell") or selected
+    if term_pal not in visible_ids:
+        term_pal = selected
+    term_follows_main = (
+        active_look is None
+        and "ghostty" not in effective.exceptions
+        and "shell" not in effective.exceptions
+        and effective.terminal_bg_shift == 0
+        and not effective.surface_overrides
+        and not effective.prompt_overrides
+        and not effective.dircolor_overrides
+    )
+
     payload = {
         "roles": roles,
         "langs": langs,
@@ -242,6 +255,8 @@ def render_gallery_html(
         "dircolors": dircolors_meta,
         "terminalBgShift": effective.terminal_bg_shift,
         "terminalLook": active_look,
+        "terminalPalette": term_pal,
+        "terminalFollowsMain": term_follows_main,
         "looks": looks_list,
         "studio": studio_config or {"live": False},
     }

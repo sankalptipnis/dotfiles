@@ -673,7 +673,7 @@ def _build_right_preview(
             cli_budget = max(3, min(len(cli_lines), height - len(rows) - 3))
             cli_card = _box_card(
                 f"{_fg(u['fg'])}{_BOLD}cli & commands{_RESET}  {_fg(u['fg_muted'])}prompt · rg · dot · up",
-                f"{_fg(u['fg_subtle'])}{(shell_scheme.label if shell_scheme else CALM_SCHEME.label)}",
+                f"{_fg(u['fg_subtle'])}{pal.name}",
                 cli_lines[:cli_budget],
                 width=card_w,
                 palette=pal,
@@ -908,6 +908,7 @@ def _build_impact_line(
     installed_apps: Mapping[str, bool] | None = None,
     no_live: bool = False,
     look_catalog: LookCatalog | None = None,
+    cur_tab_unmanaged: bool = False,
 ) -> str:
     u = pal.ui
     s = pal.syntax
@@ -993,15 +994,19 @@ def _build_impact_line(
             f"{_fg(u['fg_muted'])}— {inactive[tab_app]}{staged_suffix}"
         )
 
+    if cur_tab_unmanaged:
+        return (
+            f" {_fg(u['fg_muted'])}{tab_app} is set to App default (unmanaged)"
+            f"  {_fg(u['fg_subtle'])}· press 'u' to Follow Main, or pick a palette{staged_suffix}"
+        )
+
     if selected_item == FOLLOW_MAIN_ROW:
-        base = f" {_fg(u['accent'])}Makes {tab_app} follow main ({main_palette_id})"
+        base = f" {_fg(u['accent'])}Makes {tab_app} Follow Main ({main_palette_id})"
     else:
         base = f" {_fg(u['fg'])}Applies {selected_item} to {tab_app} only"
 
     if staged_suffix:
         return f"{base}{staged_suffix}"
-    if tab_app == "shell":
-        return f"{base}  {_fg(u['fg_subtle'])}· non-Ghostty terminals (set ghostty tab too for Ghostty)"
     if tab_app in LIVE_PREVIEW_APPS and not no_live:
         return f"{base}  {_fg(s['added'])}· live preview"
     return f"{base}  {_fg(u['fg_subtle'])}· applies on Enter"
@@ -1049,17 +1054,20 @@ def render_picker_frame(
     active_look_id: str | None = None,
     saved_look_id: str | None = None,
     has_custom_look: bool = False,
+    tab_is_custom_look: bool | None = None,
     saved_is_custom_look: bool = False,
     custom_look_palette_id: str | None = None,
     custom_prompt_roles: Mapping[str, str] | None = None,
     custom_dircolor_roles: Mapping[str, str] | None = None,
     custom_surface_roles: Mapping[str, str] | None = None,
     custom_terminal_bg_shift: int | None = None,
+    cur_tab_unmanaged: bool = False,
 ) -> str:
     tab_app = TABS[tab_idx]
     staged = staged_tabs or {}
     look_ids = look_catalog.ordered_ids() if look_catalog is not None else ()
     items = _items_for_tab(ordered_ids, tab_app, look_ids, include_custom_look=has_custom_look)
+    cursor = max(0, min(cursor, len(items) - 1))
     selected_item = items[cursor]
     pal = _preview_palette_for_item(
         selected_item,
@@ -1166,7 +1174,8 @@ def render_picker_frame(
         inactive_apps=inactive_apps,
         installed_apps=installed_apps,
         active_look_id=active_look_id,
-        has_custom_look=has_custom_look and active_look_id is None,
+        has_custom_look=(has_custom_look if tab_is_custom_look is None else tab_is_custom_look)
+        and active_look_id is None,
     )
 
     body_h = max(4, rows_total - 4)
@@ -1274,6 +1283,7 @@ def render_picker_frame(
             installed_apps=installed_apps,
             no_live=no_live,
             look_catalog=look_catalog,
+            cur_tab_unmanaged=cur_tab_unmanaged,
         )
     row_info = _fill(info_txt, cols, u["bg_chrome"])
 
@@ -1282,9 +1292,10 @@ def render_picker_frame(
 
     if cols >= 78:
         unstage_cap = f"{_cap('Bksp', 'Unstage')} " if staged_item is not None else ""
+        item_lbl = "Look" if tab_app == LOOKS_TAB else "Palette"
         ft_left = (
-            f" {_cap('↑/↓', 'Palette')} "
-            f"{_cap('←/→', 'App')} "
+            f" {_cap('↑/↓', item_lbl)} "
+            f"{_cap('←/→', 'Tab')} "
             f"{_cap('Space', 'Stage')} "
             f"{unstage_cap}"
             f"{_cap('Enter', 'Apply')} "

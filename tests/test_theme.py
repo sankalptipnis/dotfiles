@@ -3632,6 +3632,42 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertEqual(loc_custom.apps_dict()["ghostty"], "panda-syntax")
             self.assertEqual(loc_custom.terminal_bg_shift, -20)
 
+    def test_holistic_review_regressions(self) -> None:
+        from theme.config import load_state
+        from theme.gallery import load_gallery_tokens, render_gallery_html
+        from theme.picker import build_osc_reset_seq
+
+        # 1) Shell OSC reset with None palette resets ANSI 0..15 instead of leaking
+        self.assertEqual(build_osc_reset_seq("shell", None), "\x1b]104\x07")
+
+        with tempfile.TemporaryDirectory() as td:
+            repo, ctx = _make_isolated_env(td)
+            # 2) `theme seed` without local theme.toml preserves seed.terminal_look (no immediate drift)
+            with mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(theme_main(["seed", "dark-modern"], ctx=ctx), 0)
+            cat, seed, _local, eff = load_state(repo, ctx.xdg_config_home)
+            self.assertEqual(seed.default, "dark-modern")
+            self.assertEqual(seed.terminal_look, "ember-dread")
+            self.assertEqual(eff.terminal_look, "ember-dread")
+            self.assertEqual(eff.terminal_bg_shift, -15)
+            # Ghostty was rendered with ember-dread (shifted bg), not raw dark-modern
+            self.assertIn("141517", ctx.ghostty_theme_path.read_text(encoding="utf-8"))
+
+            # 3) `theme terminal-bg -40%` (negative with trailing %) & case-insensitive `--app Looks`
+            with mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(theme_main(["terminal-bg", "-40%"], ctx=ctx), 0)
+            loc_bg, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertEqual(loc_bg.terminal_bg_shift, -40)
+            with mock.patch("theme.cli._cmd_pick", return_value=0) as m_tui:
+                self.assertEqual(theme_main(["tui", "--app", "Looks"], ctx=ctx), 0)
+                self.assertEqual(m_tui.call_args.kwargs["app"], "looks")
+
+            # 4) Static gallery embeds terminalPalette & terminalFollowsMain accurately
+            _c, _s, _l, eff_now = load_state(repo, ctx.xdg_config_home)
+            html = render_gallery_html(cat, eff_now, load_gallery_tokens(repo))
+            self.assertIn('"terminalPalette":"ember-dread"', html)
+            self.assertIn('"terminalFollowsMain":false', html)
+
 
 if __name__ == "__main__":
     unittest.main()

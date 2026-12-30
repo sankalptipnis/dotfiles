@@ -1340,7 +1340,7 @@ def apply_effective(
 
 
 def live_preview_paths_for_apps(ctx: TargetContext, apps: Iterable[str]) -> list[Path]:
-    """Return all file paths mutated during `theme pick` live preview for `apps`."""
+    """Return all file paths mutated during `theme tui` live preview for `apps`."""
     app_set = set(apps)
     paths: list[Path] = []
     for app in VALID_APPS:

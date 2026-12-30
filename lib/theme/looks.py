@@ -1,9 +1,10 @@
 """Saved Terminal Looks (`themes/looks/*.toml` and `~/.config/dot/looks/*.toml`).
 
-A Terminal Look bundles the 4 interdependent parts of a terminal aesthetic into
+A Terminal Look bundles the 5 interdependent parts of a terminal aesthetic into
 one named, switchable, comparable profile:
   - `palette`   (palette ID from the palette catalog)
   - `bg_shift`  (integer -100..+100 background lightness shift)
+  - `[surface]` (terminal surface slot overrides: fg, cursor, selection)
   - `[prompt]`  (Starship prompt segment overrides)
   - `[dircolors]` (`LS_COLORS` / `eza` file-category overrides)
 """

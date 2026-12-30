@@ -404,9 +404,15 @@ def _cmd_seed(
             print(_style("  note: this machine has a local ~/.config/dot/theme.toml (run 'theme reset' to match seed)", _DIM))
             return 0
 
-        # No local override on this machine -> apply the new seed immediately
-        new_eff = resolve_effective(new_seed, SelectionDoc(), catalog, local_exists=False)
+        # No local override on this machine -> apply the new seed immediately (preserving seed terminal_look)
+        seed_look = None
+        if new_seed.terminal_look:
+            from theme.looks import load_looks
+
+            seed_look = load_looks(ctx.repo_root, ctx.xdg_config_home, catalog).get(new_seed.terminal_look)
+        new_eff = resolve_effective(new_seed, SelectionDoc(), catalog, local_exists=False, seed_look=seed_look)
         results = apply_effective(ctx, new_eff, catalog)
+        _emit_live_osc_if_tty(new_eff, catalog, results)
         return _print_results(results, home=ctx.home, catalog=catalog, effective=new_eff)
 
 
@@ -586,7 +592,8 @@ def _cmd_look(
             sw = (_format_palette_swatches(pal, compact=True) + " ") if _use_color() else ""
             bg_note = f", bg {lk.bg_shift:+d}%" if lk.bg_shift else ""
             src_tag = _style(f"[{lk.source}]", _DIM)
-            print(f" {marker} {_style(f'{lid:<22}', _BOLD if is_act else '')} {sw}{lk.name:<22} {_style(f'({lk.palette}{bg_note})', _DIM)} {src_tag}")
+            id_col = _style(f"{lid:<22}", _BOLD) if is_act else f"{lid:<22}"
+            print(f" {marker} {id_col} {sw}{lk.name:<22} {_style(f'({lk.palette}{bg_note})', _DIM)} {src_tag}")
         print(_style("\n  Use: 'theme look use <id>'  •  Save current: 'theme look save <name>'  •  Delete: 'theme look delete <id>'", _DIM))
         return 0
 
@@ -987,7 +994,7 @@ def _format_main_help() -> str:
         _row("reset", "Delete ~/.config/dot/theme.toml and follow repo seed"),
         "",
         _style("Customize Terminal & UI:", _BOLD),
-        _row("look [list|use|save|delete]", "Manage bundled Terminal Looks (palette+bg+prompt+files)"),
+        _row("look [list|use|save|delete]", "Manage Terminal Looks (palette+surface+prompt+files)"),
         _row("prompt [show|set|reset]", "Customize Starship prompt segment colors"),
         _row("dircolors [show|set|reset]", "Customize ls/eza file & directory colors"),
         _row("terminal-bg [SHIFT|show|reset]", "Shift terminal background darker (-100..0) or lighter (+100)"),
@@ -1010,7 +1017,7 @@ def _format_main_help() -> str:
         f"  {app_list}",
         "",
         _style("How It Works:", _BOLD),
-        f"  {_style('1.', _CYAN)} {_style('Every app follows your Main theme unless pinned with `--app`.', _DIM)}",
+        f"  {_style('1.', _CYAN)} {_style('Every app follows Main unless pinned (`--app`) or using a Terminal Look (`theme look`).', _DIM)}",
         f"  {_style('2.', _CYAN)} {_style('`theme` and `theme set` only write `~/.config/dot/theme.toml` (never dirty Git).', _DIM)}",
         f"  {_style('3.', _CYAN)} {_style('`themes/active.toml` is the repo starter seed for fresh machines (`theme seed`).', _DIM)}",
         "",
@@ -1049,14 +1056,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_tui.add_argument(
         "--app",
+        type=str.lower,
         choices=(*VALID_APPS, "looks", "terminal"),
         help="Open directly on one editor tab or 'looks' (terminal)",
     )
     p_tui.add_argument("--no-live", action="store_true", help="Disable live preview while browsing")
 
     p_set = sub.add_parser("set", help="Set main theme or give specific app(s) their own theme")
-    p_set.add_argument("palette", help="Palette ID (run 'theme list' to see all)")
-    p_set.add_argument("--app", action="append", metavar="APP[,APP...]", help="Apply only to specific app(s)")
+    p_set.add_argument("palette", help="Palette ID (run 'theme list' to see all; or 'default' with --app to unmanage)")
+    p_set.add_argument("--app", action="append", metavar="APP[,APP...]", help="Apply only to specific app(s) or group ('terminal')")
     p_set.add_argument("--all", dest="all_apps", action="store_true", help="Set main theme and clear all exceptions")
 
     p_follow = sub.add_parser("follow", help="Make app(s) follow the main theme again")
@@ -1174,7 +1182,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_look = sub.add_parser(
         "look",
-        help="List, apply, save, or delete bundled Terminal Looks (palette + bg + prompt + dircolors)",
+        help="List, apply, save, or delete bundled Terminal Looks (palette + surface + prompt + dircolors)",
     )
     p_look.add_argument(
         "look_action",
@@ -1206,6 +1214,9 @@ def main(
     if ctx is None:
         root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]
         ctx = TargetContext.from_env(root)
+    # Allow `theme terminal-bg -40%` (argparse only auto-recognizes bare `-40`, not `-40%`)
+    if len(raw_argv) == 2 and raw_argv[0] == "terminal-bg" and raw_argv[1].startswith("-") and raw_argv[1].endswith("%"):
+        raw_argv = [raw_argv[0], "--", raw_argv[1]]
     parser = build_parser()
     args = parser.parse_args(raw_argv)
 

@@ -31,7 +31,7 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
 - **`↑ / ↓` (`j / k`, `PgUp / PgDn`, `g / G`)** — Browse palettes or Terminal Looks with debounced live preview (`zed`, `sublime`, `t3`, and local terminal OSC where applicable).
 - **`← / →` (`h / l`, `Tab`, `0–6`)** — Switch between **`Main`** (`0`), **`Looks`** (`1`, controlling Ghostty + shell via `Follow Main` or a saved Look), and individual editor tabs (`2–6`: `bat`, `zed`, `sublime`, `vscode`, `t3`). Look and editor tabs include **`Follow Main (<main>)`** to drop an exception.
 - **`Space`** — Stage the active tab's selection (`+`) and **stay open** to edit more tabs (staged tabs keep their live preview across tab switches while `*` stays on the saved choice).
-- **`u`** — Toggle **`App default` (unmanaged)** on an individual app tab (removes generated theme files for that app and silences `! Inactive`).
+- **`u`** — Toggle **`App default` (unmanaged)** on an editor tab (`2–6`, removes generated theme files for that app and silences `! Inactive`).
 - **`Backspace`** — Unstage the current tab back to its saved (`*`) choice without losing other staged tabs.
 - **`Enter`** — Save all staged choices **plus** the active tab to `~/.config/dot/theme.toml`, apply to installed targets, and exit.
 - **`Esc` / `q` / `Ctrl-C`** — Cancel everything: leaves `~/.config/dot/theme.toml` untouched and rolls back every live-previewed file and terminal OSC color.
@@ -58,7 +58,7 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
 | `theme diff [--app a[,b]]` | Read-only dry-run preview of files that `theme apply` would create, update, or remove. |
 | `theme explain [--app a[,b]]` | Show per-app palette provenance, `[terminal]` override status, managed output paths, and embedded-terminal host/shell pairs. |
 | `theme import <file> [--id SLUG] [--name NAME] [--force] [--dry-run]` | Convert a VS Code JSON/JSONC, iTerm2 `.itermcolors`, Ghostty, or Zed theme into a validated `~/.config/dot/palettes/<id>.toml` and lint it immediately. |
-| `theme apply [--app a[,b]] [-v]` | Re-render generated files without changing config (`-v` prints per-target file paths; emits live OSC to local TTYs and bumps `theme.gen`). |
+| `theme apply [--app a[,b]] [-v]` | Re-render generated files without changing config (`-v` prints per-target file paths; emits live OSC to local TTYs and bumps `theme.gen` when files change). |
 | `theme reset` | Delete `~/.config/dot/theme.toml` and fall back to the repo starter seed (`themes/active.toml`). |
 | `theme seed [<id> \| --from-local] [--t3-base <id>]` | Update Git-tracked `themes/active.toml` (CLI-only; rejects private and private-shadowed IDs). |
 | `theme t3-base <id \| default>` | Change this machine's T3 Code UI base theme JSON (or `"default"` synthetic dark base). |
@@ -69,8 +69,8 @@ Standalone, zero-dependency (Python 3.9+ stdlib) theme switcher that renders one
   - `(own theme: <id>)` — kept on a per-app exception
   - `(already on <id>)` — already matched the target palette
   - `(not installed)` — skipped because the app isn't installed on this machine
-- Yellow **`! Inactive`** — installed apps whose `global-theme` file was written, but the app itself isn't currently configured for **`Global Theme`** (also shown as a `!` tab badge inside `theme`).
-- Cyan **`→ Reload`** — OS-aware reload hints (`Cmd+Shift+,` on macOS, `Ctrl+Shift+,` on Linux, `Shell (apply_palette)` when T3 reloads alongside `shell`) shown only when needed.
+- Yellow **`! Inactive`** — installed apps whose `global-theme` file was written, but the app itself isn't currently configured for **`Global Theme`** (also shown as a `!` tab badge inside `theme tui`).
+- Cyan **`→ Reload`** — OS-aware reload hints (`Cmd+Shift+,` on macOS, `Ctrl+Shift+,` on Linux, `Shell (auto-syncs on next prompt or apply_palette)` when T3 reloads alongside `shell`) shown only when needed.
 
 ---
 
@@ -81,18 +81,18 @@ Every app's Git-tracked config points once at **`Global Theme`** / **`global-the
 | Target | Generated output(s) | Install detection (macOS / Linux) | Reload behavior |
 | :--- | :--- | :--- | :--- |
 | **`ghostty`** | `~/.config/ghostty/themes/global-theme` (included by `ghostty/config`) | `ghostty` binary or `Ghostty.app` | Auto-reloads via `SIGUSR2` on Linux (Ghostty 1.2+); prints `Cmd+Shift+,` reload hint on macOS |
-| **`shell`** | `~/.config/dot/palette.sh` + `~/.config/dot/starship.toml` + `~/.config/dot/dircolors.sh` (sourced/wired by `shell/.palette.sh`) | Always available | Live OSC 4 on CLI/picker + fork-free `PROMPT_COMMAND` auto-sync (`theme.gen` + `STARSHIP_CONFIG` + `LS_COLORS`) — Starship & `LS_COLORS` update on next prompt |
+| **`shell`** | `~/.config/dot/palette.sh` + `~/.config/dot/starship.toml` + `~/.config/dot/dircolors.sh` (sourced/wired by `shell/.palette.sh`) | Always available | Live OSC 4 on CLI/TUI + fork-free `PROMPT_COMMAND` auto-sync (`theme.gen` + `STARSHIP_CONFIG` + `LS_COLORS`) — Starship & `LS_COLORS` update on next prompt |
 | **`bat`** | `~/.config/bat/themes/global-theme.tmTheme`, `~/.cache/bat/themes.bin`, `~/.config/bat/config`, `~/.config/dot/delta.gitconfig` | `bat` / `batcat` binary (`delta` wired independently if present) | Rebuilds `bat cache --build` automatically; takes effect immediately |
 | **`zed`** | `~/.config/zed/themes/global-theme.json` | `zed` / `zeditor` binary, `Zed.app`, or `~/.local/zed.app` | Live-reloads immediately |
 | **`sublime`** | `Packages/Dot/global-theme.sublime-color-scheme` + `Packages/Dot/Preferences.sublime-settings` | `subl` / `sublime_text`, `Sublime Text.app`, or `/opt/sublime_text` | Live-reloads immediately *(unless `Packages/User/Preferences.sublime-settings` hardcodes `color_scheme`; flagged as `! Inactive`)* |
 | **`vscode`** | Installs local VSIX `dot.dot-theme` once, then updates `themes/global-theme.json` in place | `code` CLI (reports `code CLI not in PATH` if `.app` exists without CLI) | Best-effort `_watch: true`; run `Developer: Reload Window` if needed |
 | **`t3`** | `~/.t3/userdata/themes/global-theme.json` (regular file, `O_NOFOLLOW`-safe) | `${T3CODE_HOME:-~/.t3}/userdata` directory | Live-reloads immediately via T3 server folder watcher |
 
-### Integrated Terminals (`shell` vs. Host App)
+### Integrated Terminals (`Looks` vs. Host App)
 For terminals embedded inside **T3 Code**, **VS Code**, and **Zed**, colors split cleanly into two halves:
-1. **Background, default text, cursor & selection** → set by the **host app's tab** (`t3`, `vscode`, `zed`).
-2. **16 ANSI colors (`0..15` — prompt, `eza`/`ls`, `git`, CLI tools)** → set by the **`shell` tab** (`~/.config/dot/palette.sh`) via OSC 4 whenever a local interactive Bash shell opens.
-   - **Ghostty** intentionally skips `shell/.palette.sh` so the **`ghostty` tab** stays authoritative for all colors in Ghostty.
+1. **Background, default text, cursor & selection** → set by the **host editor app** (`t3`, `vscode`, `zed`), with `terminal_bg_shift` and `[surface]` overrides from your active **Terminal Look**.
+2. **16 ANSI colors (`0..15` — prompt, `eza`/`ls`, `git`, CLI tools)** → set by your active **Terminal Look** (`~/.config/dot/palette.sh`) via OSC 4 whenever a local interactive Bash shell opens.
+   - **Ghostty** intentionally skips `shell/.palette.sh` so Ghostty's own generated theme file stays authoritative for all colors in Ghostty.
    - SSH sessions, `tmux`, `screen`, and `TERM=dumb|linux` also skip OSC 4.
    - **T3 Code quirk:** when T3 live-reloads `global-theme.json`, it resets its embedded terminal's ANSI colors to defaults — `shell/.palette.sh`'s fork-free `PROMPT_COMMAND` hook watches `~/.local/state/dot/theme.gen` and auto-reapplies your `shell` palette on your next prompt (or run `apply_palette` immediately).
 

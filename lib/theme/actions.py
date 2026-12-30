@@ -152,8 +152,7 @@ def build_state_payload(
     hist_entries = peek_history(ctx.xdg_state_home)
     last_undo = ""
     if hist_entries and not public_only:
-        raw_lbl = str(hist_entries[-1].get("label") or "").strip()
-        last_undo = _redact_text(raw_lbl, catalog, public_only=public_only)
+        last_undo = str(hist_entries[-1].get("label") or "").strip()
 
     return {
         "main": _redact_id(effective.main_palette, catalog, public_only=public_only),
@@ -749,7 +748,9 @@ def apply_terminal_action(
                 resolved_look_name = lk.name
 
         shift_val = validate_terminal_bg_shift(
-            cur_eff.terminal_bg_shift if bg_shift is None else bg_shift,
+            0
+            if (follow_main and bg_shift is None)
+            else (cur_eff.terminal_bg_shift if bg_shift is None else bg_shift),
             label="bg_shift",
         )
 
@@ -788,11 +789,11 @@ def apply_terminal_action(
                 unset=True,
                 terminal_look=None,
                 terminal_bg_shift=shift_val,
-                reset_surface=clean_surface is not None,
+                reset_surface=True,
                 surface_updates=clean_surface,
-                reset_prompt=clean_prompt is not None,
+                reset_prompt=True,
                 prompt_updates=clean_prompt,
-                reset_dircolors=clean_dc is not None,
+                reset_dircolors=True,
                 dircolor_updates=clean_dc,
             )
             desc = f"Terminal → follow Main ({_redact_id(cur_eff.main_palette, catalog, public_only=public_only)})"
