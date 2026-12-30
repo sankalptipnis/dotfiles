@@ -17,7 +17,12 @@ from theme.config import (
 from theme.looks import LookCatalog
 from theme.palettes import Palette, PaletteCatalog, hex_to_rgb
 from theme.roles import blend_hex as _mix_hex
-from theme.shell_specimen import CALM_SCHEME, ShellScheme, render_picker_shell_lines
+from theme.shell_specimen import (
+    CALM_SCHEME,
+    ShellScheme,
+    _prompt_role_escape,
+    render_picker_shell_lines,
+)
 from theme.targets import LIVE_PREVIEW_APPS
 
 FOLLOW_MAIN_ROW = "__follow_main__"
@@ -505,6 +510,90 @@ def _build_left_sidebar(
     return rows[:height]
 
 
+def _build_terminal_cli_preview(
+    pal: Palette,
+    *,
+    prompt_roles: Mapping[str, str] | None = None,
+    surface_roles: Mapping[str, str] | None = None,
+    terminal_bg_shift: int = 0,
+) -> list[str]:
+    sf = resolve_surface_colors(pal, bg_shift=terminal_bg_shift, surface_roles=surface_roles)
+    a = pal.terminal_ansi
+    bg_esc = _bg(sf["bg"])
+    fg_esc = _fg(sf["fg"])
+    rst = f"{_RESET}{bg_esc}{fg_esc}"
+    roles = dict(DEFAULT_PROMPT_ROLES)
+    if prompt_roles:
+        for k, v in prompt_roles.items():
+            if k in roles:
+                roles[k] = v
+
+    def _p(seg: str, text: str) -> str:
+        return f"{_prompt_role_escape(pal, roles[seg])}{text}{rst}"
+
+    def _a(idx: int, text: str, *, bold: bool = False) -> str:
+        b = _BOLD if bold else ""
+        return f"{b}{_fg(a[f'c{idx}'])}{text}{rst}"
+
+    rg_query = '"apply"'
+    return [
+        (
+            f" {_p('directory', '~/olympus')} on {_p('git_branch', 'main')} "
+            f"{_p('jobs', '✦1')} {_p('cmd_duration', 'took 4.2s')}"
+        ),
+        f" {_p('character_err', '$')} rg -n {_a(2, rg_query)} lib/up/",
+        f" {_a(5, 'lib/up/cli.py')}:{_a(2, '182')}:  {_a(1, 'apply', bold=True)}_upgrades(plan)",
+        f" {_a(5, 'lib/up/probes.py')}:{_a(2, '94')}:  # read-only before {_a(1, 'apply', bold=True)}",
+        f" {_p('character_ok', '$')} dot diff && up diff",
+        (
+            f" {_a(2, '✓')} links {_a(8, '(23 synced)')}  "
+            f"{_a(6, '+')} brew {_a(8, '(1 new)')}  "
+            f"{_a(3, '~')} defaults {_a(8, '(2 drifted)')}"
+        ),
+        (
+            f" {_a(1, '!')} conflict {_a(8, '~/.ssh/config')}  "
+            f"{_a(8, '· yazi [skipped: no package.toml]')}"
+        ),
+    ]
+
+
+def _build_terminal_ansi_preview(
+    pal: Palette,
+    *,
+    surface_roles: Mapping[str, str] | None = None,
+    terminal_bg_shift: int = 0,
+) -> list[str]:
+    sf = resolve_surface_colors(pal, bg_shift=terminal_bg_shift, surface_roles=surface_roles)
+    a = pal.terminal_ansi
+    bg_esc = _bg(sf["bg"])
+    fg_esc = _fg(sf["fg"])
+    rst = f"{_RESET}{bg_esc}{fg_esc}"
+    mu = _fg(pal.ui["fg_subtle"])
+
+    norm_names = ("blk", "red", "grn", "ylw", "blu", "mag", "cyn", "wht")
+    norm_line = " ".join(
+        f"{_fg(a[f'c{i}'])}● {i:02d} {norm_names[i]}{rst}" for i in range(8)
+    )
+    bright_line = " ".join(
+        f"{_fg(a[f'c{i}'])}● {i:02d} {norm_names[i - 8]}{rst}" for i in range(8, 16)
+    )
+    bold_line = " ".join(
+        f"{_BOLD}{_fg(a[f'c{i}'])}B{i:02d} {norm_names[i]}{rst}" for i in range(1, 7)
+    )
+    surf_line = (
+        f"{mu}bg {sf['bg']}  "
+        f"{_bg(sf['fg'])}  {rst}{mu} fg {sf['fg']}  "
+        f"{_bg(sf['cursor'])}  {rst}{mu} cur {sf['cursor']}  "
+        f"{_bg(sf['selection'])}  {rst}{mu} sel {sf['selection']}"
+    )
+    return [
+        f" {mu}normal:{rst} {norm_line}",
+        f" {mu}bright:{rst} {bright_line}",
+        f" {mu}bold:  {rst} {bold_line}",
+        f" {surf_line}",
+    ]
+
+
 def _build_right_preview(
     *,
     pal: Palette,
@@ -515,7 +604,7 @@ def _build_right_preview(
     dircolor_roles: Mapping[str, str] | None = None,
     surface_roles: Mapping[str, str] | None = None,
     terminal_bg_shift: int = 0,
-    terminal_first: bool = False,
+    preview_mode: str = "full",
 ) -> list[str]:
     u = pal.ui
     s = pal.syntax
@@ -524,20 +613,29 @@ def _build_right_preview(
     inner_w = max(16, card_w - 2)
     rows: list[str] = []
 
-    py_lines = _build_python_preview(pal, inner_w)
-    diff_lines = _build_diff_preview(pal, inner_w)
-    term_lines = _build_terminal_preview(
-        pal,
-        shell_scheme,
-        prompt_roles,
-        dircolor_roles=dircolor_roles,
-        surface_roles=surface_roles,
-        terminal_bg_shift=terminal_bg_shift,
-    )
-
-    if terminal_first:
+    if preview_mode == "terminal":
+        term_lines = _build_terminal_preview(
+            pal,
+            shell_scheme,
+            prompt_roles,
+            dircolor_roles=dircolor_roles,
+            surface_roles=surface_roles,
+            terminal_bg_shift=terminal_bg_shift,
+        )
+        cli_lines = _build_terminal_cli_preview(
+            pal,
+            prompt_roles=prompt_roles,
+            surface_roles=surface_roles,
+            terminal_bg_shift=terminal_bg_shift,
+        )
+        ansi_lines = _build_terminal_ansi_preview(
+            pal,
+            surface_roles=surface_roles,
+            terminal_bg_shift=terminal_bg_shift,
+        )
         term_sf = resolve_surface_colors(pal, bg_shift=terminal_bg_shift, surface_roles=surface_roles)
         shift_lbl = f"bg {terminal_bg_shift:+d}% · {term_sf['bg']}" if terminal_bg_shift else term_sf["bg"]
+
         term_budget = max(3, min(len(term_lines), height - 3))
         term_card = _box_card(
             f"{_fg(u['fg'])}{_BOLD}terminal & shell{_RESET}  {_fg(u['fg_muted'])}starship · eza · git",
@@ -553,23 +651,60 @@ def _build_right_preview(
 
         if len(rows) + 7 <= height:
             rows.append(_fill("", width, bg))
-            diff_budget = max(3, min(len(diff_lines), height - len(rows) - 3))
-            diff_card = _box_card(
-                f"{_fg(u['fg'])}{_BOLD}lib/theme/io_safety.py{_RESET}  {_fg(u['fg_muted'])}git diff (delta)",
-                f"{_fg(s['added'])}+3 {_fg(s['deleted'])}-2",
-                diff_lines[:diff_budget],
+            cli_budget = max(3, min(len(cli_lines), height - len(rows) - 3))
+            cli_card = _box_card(
+                f"{_fg(u['fg'])}{_BOLD}cli & commands{_RESET}  {_fg(u['fg_muted'])}prompt · rg · dot · up",
+                f"{_fg(u['fg_subtle'])}{(shell_scheme.label if shell_scheme else CALM_SCHEME.label)}",
+                cli_lines[:cli_budget],
                 width=card_w,
                 palette=pal,
                 bg_outer=bg,
+                bg_body=term_sf["bg"],
             )
-            for ln in diff_card:
+            for ln in cli_card:
                 rows.append(_fill(f" {ln}", width, bg))
+
+        if len(rows) + 6 <= height:
+            rows.append(_fill("", width, bg))
+            ansi_budget = max(2, min(len(ansi_lines), height - len(rows) - 3))
+            ansi_hdr = "ansi 0–15 [terminal]" if pal.has_terminal_overrides else "ansi 0–15"
+            ansi_card = _box_card(
+                f"{_fg(u['fg'])}{_BOLD}{ansi_hdr}{_RESET}  {_fg(u['fg_muted'])}paint pots on terminal bg",
+                f"{_fg(u['fg_subtle'])}{term_sf['bg']}",
+                ansi_lines[:ansi_budget],
+                width=card_w,
+                palette=pal,
+                bg_outer=bg,
+                bg_body=term_sf["bg"],
+            )
+            for ln in ansi_card:
+                rows.append(_fill(f" {ln}", width, bg))
+
+        while len(rows) < height:
+            rows.append(_fill("", width, bg))
+        return rows[:height]
+
+    py_lines = _build_python_preview(pal, inner_w)
+    diff_lines = _build_diff_preview(pal, inner_w)
+
+    if preview_mode == "bat":
+        diff_budget = max(3, min(len(diff_lines), height - 3))
+        diff_card = _box_card(
+            f"{_fg(u['fg'])}{_BOLD}lib/theme/io_safety.py{_RESET}  {_fg(u['fg_muted'])}git diff (delta)",
+            f"{_fg(s['added'])}+3 {_fg(s['deleted'])}-2",
+            diff_lines[:diff_budget],
+            width=card_w,
+            palette=pal,
+            bg_outer=bg,
+        )
+        for ln in diff_card:
+            rows.append(_fill(f" {ln}", width, bg))
 
         if len(rows) + 7 <= height:
             rows.append(_fill("", width, bg))
             py_budget = max(3, min(len(py_lines), height - len(rows) - 3))
             py_card = _box_card(
-                f"{_fg(u['fg'])}{_BOLD}train.py{_RESET}  {_fg(u['fg_muted'])}Python",
+                f"{_fg(u['fg'])}{_BOLD}train.py{_RESET}  {_fg(u['fg_muted'])}bat · Python",
                 f"{_fg(u['accent'])}● {_fg(u['fg_muted'])}{pal.name}",
                 py_lines[:py_budget],
                 width=card_w,
@@ -582,6 +717,15 @@ def _build_right_preview(
         while len(rows) < height:
             rows.append(_fill("", width, bg))
         return rows[:height]
+
+    term_lines = _build_terminal_preview(
+        pal,
+        shell_scheme,
+        prompt_roles,
+        dircolor_roles=dircolor_roles,
+        surface_roles=surface_roles,
+        terminal_bg_shift=terminal_bg_shift,
+    )
 
     include_term = height >= 26
     include_diff = height >= 16
@@ -961,6 +1105,12 @@ def render_picker_frame(
     body_h = max(4, rows_total - 4)
     body_rows: list[str] = []
 
+    preview_mode = (
+        "terminal"
+        if tab_app in (LOOKS_TAB, "ghostty", "shell")
+        else ("bat" if tab_app == "bat" else "full")
+    )
+
     if show_help:
         body_rows = _render_help_body(pal, cols, body_h)
     elif cols >= 92:
@@ -988,7 +1138,7 @@ def render_picker_frame(
             dircolor_roles=eff_dircolor_roles,
             surface_roles=eff_surface_roles,
             terminal_bg_shift=eff_bg_shift,
-            terminal_first=(tab_app == LOOKS_TAB),
+            preview_mode=preview_mode,
         )
         sep = f"{_bg(u['bg_chrome'])}{_fg(u['border'])}│{_RESET}"
         for lr, rr in zip(left_rows, right_rows):
@@ -1021,7 +1171,7 @@ def render_picker_frame(
                 dircolor_roles=eff_dircolor_roles,
                 surface_roles=eff_surface_roles,
                 terminal_bg_shift=eff_bg_shift,
-                terminal_first=(tab_app == LOOKS_TAB),
+                preview_mode=preview_mode,
             )
         )
     else:

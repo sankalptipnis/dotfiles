@@ -3522,6 +3522,24 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
                 for idx, ln in enumerate(lines):
                     self.assertEqual(_vis_len(ln), cols, f"Looks width mismatch row {idx} at {cols}x{rows}")
                 self.assertIn("TERMINAL LOOKS", frame)
+                self.assertIn("terminal & shell", frame)
+                self.assertNotIn("train.py", frame)
+
+            # Ghostty and shell tabs also render terminal-only previews (no Python editor card)
+            for term_tab_idx in (2, 3):  # ghostty, shell
+                tframe = render_picker_frame(
+                    ordered_ids=cat.ordered_ids(),
+                    catalog=cat,
+                    tab_idx=term_tab_idx,
+                    cursor=1,
+                    main_palette_id="monokai-pro-spectrum",
+                    exceptions={"ghostty": "ember-dread", "shell": "ember-dread"},
+                    look_catalog=looks,
+                    size=(130, 36),
+                )
+                self.assertIn("terminal & shell", tframe)
+                self.assertIn("cli & commands", tframe)
+                self.assertNotIn("train.py", tframe)
 
             # Switch to last look (velvet-dream) via Looks tab (`app="looks"`)
             out_switch = io.StringIO()
