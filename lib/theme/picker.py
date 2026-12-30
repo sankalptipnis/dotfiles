@@ -46,6 +46,7 @@ from theme.output import (
 )
 from theme.palettes import Palette, PaletteCatalog
 from theme.picker_view import (
+    CUSTOM_LOOK_ROW,
     FOLLOW_MAIN_ROW,
     LOOKS_TAB,
     TABS,
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
     from typing import Self
 
 __all__ = [
+    "CUSTOM_LOOK_ROW",
     "DEBOUNCE_SECONDS",
     "ESC_SEQ_TIMEOUT",
     "FOLLOW_MAIN_ROW",
@@ -473,10 +475,31 @@ def run_picker(
         )
         req_tab = LOOKS_TAB if app == "looks" else app
         tab_idx = TABS.index(req_tab) if req_tab in TABS else 0
-        draft_local = materialize_local(seed, local, effective=initial_eff)
+        init_local_mat = materialize_local(seed, local, effective=initial_eff)
+        draft_local = init_local_mat
         draft_eff = resolve_effective(seed, draft_local, catalog, local_exists=True)
 
         _terminal_host_apps: tuple[str, ...] = ("ghostty", "shell", "zed", "vscode", "t3")
+
+        def _is_custom_terminal(cur_eff: EffectiveSelection) -> bool:
+            if cur_eff.terminal_look is not None:
+                return False
+            return bool(
+                "ghostty" in cur_eff.exceptions
+                or "shell" in cur_eff.exceptions
+                or cur_eff.terminal_bg_shift != 0
+                or cur_eff.prompt_overrides
+                or cur_eff.dircolor_overrides
+                or cur_eff.surface_overrides
+            )
+
+        init_is_custom = _is_custom_terminal(initial_eff)
+
+        def _has_custom_look_row(cur_eff: EffectiveSelection) -> bool:
+            return init_is_custom or _is_custom_terminal(cur_eff)
+
+        def _custom_reference_eff() -> EffectiveSelection:
+            return draft_eff if _is_custom_terminal(draft_eff) else initial_eff
 
         def _terminal_knobs_changed(cur_eff: EffectiveSelection) -> bool:
             return (
@@ -492,7 +515,10 @@ def run_picker(
             if cur_eff.main_palette != initial_eff.main_palette:
                 staged[None] = cur_eff.main_palette
             if _terminal_knobs_changed(cur_eff):
-                staged[LOOKS_TAB] = cur_eff.terminal_look or FOLLOW_MAIN_ROW
+                staged[LOOKS_TAB] = (
+                    cur_eff.terminal_look
+                    or (CUSTOM_LOOK_ROW if _is_custom_terminal(cur_eff) else FOLLOW_MAIN_ROW)
+                )
             for a in VALID_APPS:
                 init_val = initial_eff.exceptions.get(a)
                 cur_val = cur_eff.exceptions.get(a)
@@ -502,11 +528,21 @@ def run_picker(
 
         def _default_cursor_for_tab(t_idx: int) -> int:
             t_app = TABS[t_idx]
-            items = _items_for_tab(ordered_ids, t_app, look_ids)
+            items = _items_for_tab(
+                ordered_ids,
+                t_app,
+                look_ids,
+                include_custom_look=_has_custom_look_row(draft_eff),
+            )
             if t_app is None:
                 saved = draft_eff.main_palette
             elif t_app == LOOKS_TAB:
-                saved = draft_eff.terminal_look or FOLLOW_MAIN_ROW
+                if draft_eff.terminal_look:
+                    saved = draft_eff.terminal_look
+                elif _is_custom_terminal(draft_eff):
+                    saved = CUSTOM_LOOK_ROW
+                else:
+                    saved = FOLLOW_MAIN_ROW
             else:
                 saved = draft_eff.exceptions.get(t_app, FOLLOW_MAIN_ROW)
             return items.index(saved) if saved in items else 0
@@ -555,6 +591,26 @@ def run_picker(
         last_osc_mode = "none"
         action = "cancel"
 
+        def _restore_initial_terminal_local(base_local: SelectionDoc) -> SelectionDoc:
+            restored = with_updated_selection(
+                base_local,
+                terminal_look=initial_eff.terminal_look,
+                terminal_bg_shift=initial_eff.terminal_bg_shift,
+                reset_surface=True,
+                surface_updates=init_local_mat.surface_dict() or None,
+                reset_prompt=True,
+                prompt_updates=init_local_mat.prompt_dict() or None,
+                reset_dircolors=True,
+                dircolor_updates=init_local_mat.dircolors_dict() or None,
+            )
+            for term_app in ("ghostty", "shell"):
+                init_exc = initial_eff.exceptions.get(term_app)
+                if init_exc is None:
+                    restored = with_updated_selection(restored, app=term_app, unset=True)
+                else:
+                    restored = with_updated_selection(restored, palette_id=init_exc, app=term_app)
+            return restored
+
         def _candidate_local_and_apps(
             base_local: SelectionDoc,
             base_eff: EffectiveSelection,
@@ -562,7 +618,12 @@ def run_picker(
             cur_pos: int,
         ) -> tuple[SelectionDoc, tuple[str, ...]]:
             t_app = TABS[t_idx]
-            chosen = _items_for_tab(ordered_ids, t_app, look_ids)[cur_pos]
+            chosen = _items_for_tab(
+                ordered_ids,
+                t_app,
+                look_ids,
+                include_custom_look=_has_custom_look_row(base_eff),
+            )[cur_pos]
             if t_app is None:
                 following = base_eff.following_apps()
                 clear_look = any(a in APP_GROUPS["terminal"] for a in following) and chosen != base_eff.main_palette
@@ -573,7 +634,12 @@ def run_picker(
                 )
                 target_apps = following
             elif t_app == LOOKS_TAB:
-                if chosen == FOLLOW_MAIN_ROW:
+                if chosen == CUSTOM_LOOK_ROW:
+                    if _is_custom_terminal(base_eff):
+                        cand_local = base_local
+                    else:
+                        cand_local = _restore_initial_terminal_local(base_local)
+                elif chosen == FOLLOW_MAIN_ROW:
                     cand_local = with_updated_selection(
                         base_local,
                         apps=("ghostty", "shell"),
@@ -761,6 +827,7 @@ def run_picker(
                     action = "cancel"
                     break
 
+                custom_ref = _custom_reference_eff()
                 frame = render_picker_frame(
                     ordered_ids=ordered_ids,
                     catalog=catalog,
@@ -785,6 +852,13 @@ def run_picker(
                     look_catalog=look_catalog,
                     active_look_id=draft_eff.terminal_look,
                     saved_look_id=initial_eff.terminal_look,
+                    has_custom_look=_has_custom_look_row(draft_eff),
+                    saved_is_custom_look=init_is_custom,
+                    custom_look_palette_id=custom_ref.per_app["ghostty"],
+                    custom_prompt_roles=custom_ref.prompt_roles,
+                    custom_dircolor_roles=custom_ref.dircolor_roles,
+                    custom_surface_roles=custom_ref.surface_roles,
+                    custom_terminal_bg_shift=custom_ref.terminal_bg_shift,
                 )
                 _safe_write_tty(out_stream, frame)
 
@@ -816,7 +890,12 @@ def run_picker(
 
                 error_msg = None
                 notice_msg = None
-                items = _items_for_tab(ordered_ids, TABS[tab_idx], look_ids)
+                items = _items_for_tab(
+                    ordered_ids,
+                    TABS[tab_idx],
+                    look_ids,
+                    include_custom_look=_has_custom_look_row(draft_eff),
+                )
                 prev_cursor = cursor
 
                 if key == "help":
@@ -842,7 +921,9 @@ def run_picker(
                     if cur_tab is None:
                         notice_msg = f"Staged Main → {chosen} · keep browsing or press Enter to apply"
                     elif cur_tab == LOOKS_TAB:
-                        if chosen == FOLLOW_MAIN_ROW:
+                        if chosen == CUSTOM_LOOK_ROW:
+                            notice_msg = "Kept current custom (unsaved) terminal · press Enter to apply"
+                        elif chosen == FOLLOW_MAIN_ROW:
                             notice_msg = f"Staged Terminal → follow main ({draft_eff.main_palette}) · press Enter to apply"
                         else:
                             lk_name = look_catalog.looks[chosen].name
@@ -887,24 +968,7 @@ def run_picker(
                             draft_local = with_updated_selection(draft_local, palette_id=initial_eff.main_palette)
                             label = "Main"
                         elif cur_tab == LOOKS_TAB:
-                            init_local_mat = materialize_local(seed, local, effective=initial_eff)
-                            draft_local = with_updated_selection(
-                                draft_local,
-                                terminal_look=initial_eff.terminal_look,
-                                terminal_bg_shift=initial_eff.terminal_bg_shift,
-                                reset_surface=True,
-                                surface_updates=init_local_mat.surface_dict() or None,
-                                reset_prompt=True,
-                                prompt_updates=init_local_mat.prompt_dict() or None,
-                                reset_dircolors=True,
-                                dircolor_updates=init_local_mat.dircolors_dict() or None,
-                            )
-                            for term_app in ("ghostty", "shell"):
-                                init_exc = initial_eff.exceptions.get(term_app)
-                                if init_exc is None:
-                                    draft_local = with_updated_selection(draft_local, app=term_app, unset=True)
-                                else:
-                                    draft_local = with_updated_selection(draft_local, palette_id=init_exc, app=term_app)
+                            draft_local = _restore_initial_terminal_local(draft_local)
                             label = "Looks"
                         else:
                             init_exc = initial_eff.exceptions.get(cur_tab)
@@ -984,7 +1048,12 @@ def run_picker(
 
         # Commit accumulated staged changes + current tab choice (rollback if local save fails!)
         tab_app = TABS[tab_idx]
-        chosen_item = _items_for_tab(ordered_ids, tab_app, look_ids)[cursor]
+        chosen_item = _items_for_tab(
+            ordered_ids,
+            tab_app,
+            look_ids,
+            include_custom_look=_has_custom_look_row(draft_eff),
+        )[cursor]
         if cur_tab_unmanaged and tab_app not in (None, LOOKS_TAB):
             final_local = draft_local
             cur_target_apps: tuple[str, ...] = (tab_app,)
@@ -1131,7 +1200,9 @@ def run_picker(
         elif tab_app is None:
             print(f"{style('Main theme', BOLD)} → {_fmt_pal(final_eff.main_palette)}")
         elif tab_app == LOOKS_TAB:
-            if chosen_item == FOLLOW_MAIN_ROW:
+            if chosen_item == CUSTOM_LOOK_ROW:
+                print(f"{style('Terminal', BOLD)} → Current (unsaved) ({_fmt_pal(final_eff.per_app['ghostty'])})")
+            elif chosen_item == FOLLOW_MAIN_ROW:
                 print(f"{style('Terminal', BOLD)} → follows main ({_fmt_pal(final_eff.main_palette)})")
             else:
                 lk = look_catalog.looks[chosen_item]

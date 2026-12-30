@@ -26,6 +26,7 @@ from theme.shell_specimen import (
 from theme.targets import LIVE_PREVIEW_APPS
 
 FOLLOW_MAIN_ROW = "__follow_main__"
+CUSTOM_LOOK_ROW = "__custom_look__"
 LOOKS_TAB = "__looks__"
 
 # Tab 0 = Main theme; Tab 1 = Terminal Looks; Tabs 2..8 = individual apps in canonical order
@@ -250,6 +251,7 @@ def _render_tab_bar(
     inactive_apps: Mapping[str, str] | None = None,
     installed_apps: Mapping[str, bool] | None = None,
     active_look_id: str | None = None,
+    has_custom_look: bool = False,
 ) -> str:
     u = pal.ui
     s = pal.syntax
@@ -274,11 +276,15 @@ def _render_tab_bar(
                 has_exc = False
             elif tab_app == LOOKS_TAB:
                 prefix = "+" if is_staged else ""
-                has_exc = active_look_id is not None
+                has_exc = active_look_id is not None or has_custom_look
                 if active_look_id and not compact:
                     short_lk = active_look_id if len(active_look_id) <= 10 else active_look_id[:9] + "…"
                     label = f"{prefix}Looks·{short_lk}"
                 elif active_look_id:
+                    label = f"{prefix}Looks*"
+                elif has_custom_look and not compact:
+                    label = f"{prefix}Looks·custom"
+                elif has_custom_look:
                     label = f"{prefix}Looks*"
                 else:
                     label = f"{prefix}Looks"
@@ -368,7 +374,8 @@ def _build_left_sidebar(
     if tab_app is None:
         title = f" {_fg(u['fg_muted'])}{_BOLD}MAIN PALETTE{_RESET} {_fg(u['fg_subtle'])}({len(items)}){staged_tag}"
     elif tab_app == LOOKS_TAB:
-        title = f" {_fg(u['fg_muted'])}{_BOLD}TERMINAL LOOKS{_RESET} {_fg(u['fg_subtle'])}({max(0, len(items) - 1)}){staged_tag}"
+        look_count = sum(1 for x in items if x not in (FOLLOW_MAIN_ROW, CUSTOM_LOOK_ROW))
+        title = f" {_fg(u['fg_muted'])}{_BOLD}TERMINAL LOOKS{_RESET} {_fg(u['fg_subtle'])}({look_count}){staged_tag}"
     else:
         title = f" {_fg(u['fg_muted'])}{_BOLD}{tab_app.upper()} PALETTE{_RESET} {_fg(u['fg_subtle'])}({len(items) - 1}){staged_tag}"
     rows.append(_fill(title, width, bg))
@@ -399,6 +406,12 @@ def _build_left_sidebar(
         arrow = "▸" if is_sel else " "
         row_bg = u["selection"] if is_sel else bg
         arr_c = _fg(u["accent"]) if is_sel else _fg(u["fg_subtle"])
+
+        if item == CUSTOM_LOOK_ROW:
+            lbl_c = f"{_BOLD}{_fg(s['warning'])}" if is_sel else _fg(s["warning"])
+            line = f" {arr_c}{arrow} {mark_c}{mark} {lbl_c}◆ Current (unsaved)"
+            rows.append(_fill(line, width, row_bg))
+            continue
 
         if item == FOLLOW_MAIN_ROW:
             lbl_c = f"{_BOLD}{_fg(u['accent'])}" if is_sel else _fg(u["accent"])
@@ -833,11 +846,14 @@ def _items_for_tab(
     ordered_ids: Sequence[str],
     tab_app: str | None,
     look_ids: Sequence[str] = (),
+    *,
+    include_custom_look: bool = False,
 ) -> tuple[str, ...]:
     if tab_app is None:
         return tuple(ordered_ids)
     if tab_app == LOOKS_TAB:
-        return (FOLLOW_MAIN_ROW,) + tuple(look_ids)
+        prefix: tuple[str, ...] = (CUSTOM_LOOK_ROW, FOLLOW_MAIN_ROW) if include_custom_look else (FOLLOW_MAIN_ROW,)
+        return prefix + tuple(look_ids)
     return (FOLLOW_MAIN_ROW,) + tuple(ordered_ids)
 
 
@@ -848,7 +864,11 @@ def _preview_palette_for_item(
     *,
     tab_app: str | None = None,
     look_catalog: LookCatalog | None = None,
+    custom_look_palette_id: str | None = None,
 ) -> Palette:
+    if item == CUSTOM_LOOK_ROW:
+        pid = custom_look_palette_id if custom_look_palette_id in catalog.palettes else main_palette_id
+        return catalog.palettes[pid]
     if item == FOLLOW_MAIN_ROW:
         return catalog.palettes[main_palette_id]
     if tab_app == LOOKS_TAB and look_catalog is not None and item in look_catalog.looks:
@@ -865,6 +885,8 @@ def _format_staged_entry(tab_app: str | None, value: str) -> str:
         label = tab_app
     if value == FOLLOW_MAIN_ROW:
         return f"{label}→main"
+    if value == CUSTOM_LOOK_ROW:
+        return f"{label}→custom"
     return f"{label}→{value}"
 
 
@@ -934,6 +956,10 @@ def _build_impact_line(
         return f" {_fg(u['fg'])}Changes {following_n} apps  {_fg(s['warning'])}· {exc_txt}{staged_suffix}{inact_suffix}"
 
     if tab_app == LOOKS_TAB:
+        if selected_item == CUSTOM_LOOK_ROW:
+            base = f" {_fg(s['warning'])}Current unsaved terminal ({pal.id})"
+            tail = staged_suffix or f"  {_fg(u['fg_subtle'])}· run 'theme look save <name>' to save as a Look"
+            return f"{base}{tail}"
         if selected_item == FOLLOW_MAIN_ROW:
             base = f" {_fg(u['accent'])}Makes terminal (ghostty + shell) follow main ({main_palette_id})"
             tail = staged_suffix or (
@@ -1016,11 +1042,18 @@ def render_picker_frame(
     look_catalog: LookCatalog | None = None,
     active_look_id: str | None = None,
     saved_look_id: str | None = None,
+    has_custom_look: bool = False,
+    saved_is_custom_look: bool = False,
+    custom_look_palette_id: str | None = None,
+    custom_prompt_roles: Mapping[str, str] | None = None,
+    custom_dircolor_roles: Mapping[str, str] | None = None,
+    custom_surface_roles: Mapping[str, str] | None = None,
+    custom_terminal_bg_shift: int | None = None,
 ) -> str:
     tab_app = TABS[tab_idx]
     staged = staged_tabs or {}
     look_ids = look_catalog.ordered_ids() if look_catalog is not None else ()
-    items = _items_for_tab(ordered_ids, tab_app, look_ids)
+    items = _items_for_tab(ordered_ids, tab_app, look_ids, include_custom_look=has_custom_look)
     selected_item = items[cursor]
     pal = _preview_palette_for_item(
         selected_item,
@@ -1028,6 +1061,7 @@ def render_picker_frame(
         catalog,
         tab_app=tab_app,
         look_catalog=look_catalog,
+        custom_look_palette_id=custom_look_palette_id,
     )
 
     eff_prompt_roles = prompt_roles
@@ -1036,7 +1070,16 @@ def render_picker_frame(
     eff_bg_shift = terminal_bg_shift
     hovered_look = None
     if tab_app == LOOKS_TAB:
-        if selected_item == FOLLOW_MAIN_ROW:
+        if selected_item == CUSTOM_LOOK_ROW:
+            if custom_prompt_roles is not None:
+                eff_prompt_roles = custom_prompt_roles
+            if custom_dircolor_roles is not None:
+                eff_dircolor_roles = custom_dircolor_roles
+            if custom_surface_roles is not None:
+                eff_surface_roles = custom_surface_roles
+            if custom_terminal_bg_shift is not None:
+                eff_bg_shift = custom_terminal_bg_shift
+        elif selected_item == FOLLOW_MAIN_ROW:
             eff_prompt_roles = DEFAULT_PROMPT_ROLES
             eff_dircolor_roles = DEFAULT_DIRCOLOR_ROLES
             eff_surface_roles = DEFAULT_SURFACE_ROLES
@@ -1053,7 +1096,13 @@ def render_picker_frame(
     if tab_app is None:
         saved_item = disk_main
     elif tab_app == LOOKS_TAB:
-        saved_item = (saved_look_id if saved_look_id is not None else active_look_id) or FOLLOW_MAIN_ROW
+        disk_look = saved_look_id if saved_look_id is not None else active_look_id
+        if disk_look:
+            saved_item = disk_look
+        elif saved_is_custom_look:
+            saved_item = CUSTOM_LOOK_ROW
+        else:
+            saved_item = FOLLOW_MAIN_ROW
     else:
         saved_item = disk_exc.get(tab_app, FOLLOW_MAIN_ROW)
     staged_item = staged.get(tab_app)
@@ -1079,6 +1128,12 @@ def render_picker_frame(
             f" {badge}  {_fg(u['fg'])}{_BOLD}{hovered_look.name}{_RESET}"
             f" {_fg(u['fg_muted'])}· {hovered_look.palette}{lk_shift} [{hovered_look.source}]"
         )
+    elif tab_app == LOOKS_TAB and selected_item == CUSTOM_LOOK_ROW:
+        cust_shift = f" · bg {eff_bg_shift:+d}%" if eff_bg_shift else ""
+        hdr_left = (
+            f" {badge}  {_fg(s['warning'])}{_BOLD}Current (unsaved){_RESET}"
+            f" {_fg(u['fg_muted'])}· {pal.id}{cust_shift} [custom]"
+        )
     else:
         hdr_left = (
             f" {badge}  {_fg(u['fg'])}{_BOLD}{pal.name}{_RESET}"
@@ -1100,6 +1155,7 @@ def render_picker_frame(
         inactive_apps=inactive_apps,
         installed_apps=installed_apps,
         active_look_id=active_look_id,
+        has_custom_look=has_custom_look and active_look_id is None,
     )
 
     body_h = max(4, rows_total - 4)

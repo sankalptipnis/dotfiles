@@ -3597,6 +3597,30 @@ class PhaseC2StudioWorkbenchTests(unittest.TestCase):
             self.assertNotIn("ghostty", loc_follow.apps_dict())
             self.assertNotIn("shell", loc_follow.apps_dict())
 
+            # Custom unsaved terminal (ghostty pinned with no Look) shows `Current (unsaved)` row
+            # and pressing Enter immediately keeps the custom combo instead of resetting to Main!
+            with mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(theme_main(["set", "panda-syntax", "--app", "ghostty"], ctx=ctx), 0)
+                self.assertEqual(theme_main(["terminal-bg", "-20"], ctx=ctx), 0)
+            custom_tty = io.StringIO()
+            with mock.patch("sys.stdout", io.StringIO()):
+                keys_keep = iter(["enter"])
+                self.assertEqual(
+                    run_picker(
+                        ctx,
+                        app="looks",
+                        stdout=custom_tty,
+                        env={"TERM": "xterm-256color"},
+                        read_key_fn=lambda _fd, _to: next(keys_keep, "cancel"),
+                    ),
+                    0,
+                )
+            self.assertIn("Current (unsaved)", custom_tty.getvalue())
+            loc_custom, _ = load_local_config(local_config_path(ctx.xdg_config_home))
+            self.assertIsNone(loc_custom.terminal_look)
+            self.assertEqual(loc_custom.apps_dict()["ghostty"], "panda-syntax")
+            self.assertEqual(loc_custom.terminal_bg_shift, -20)
+
 
 if __name__ == "__main__":
     unittest.main()
